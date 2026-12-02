@@ -26,6 +26,7 @@ struct PopoverMenuItem {
     var shortcut: String? = nil
     var isDestructive: Bool = false
     var isEnabled = true
+    var centersFilterLabel = false
     var isChecked = false
 
     @MainActor
@@ -101,6 +102,7 @@ struct PopoverMenuItem {
             icon = .symbol(filter.symbolName)
             isChecked = filter == kindFilter
         case .setStackFilter(let stack):
+            centersFilterLabel = stack == nil || stack?.isFavorites == true
             if let stack {
                 title = stack.isFavorites ? "Favorites" : stack.name
                 verbatimTitle = stack.isFavorites ? nil : stack.name
@@ -108,7 +110,7 @@ struct PopoverMenuItem {
                 isChecked = stackFilter == stack.id
             } else {
                 title = "Clipboard"
-                icon = .symbol("clock.arrow.circlepath")
+                icon = .symbol("list.clipboard")
                 isChecked = stackFilter == nil
             }
         case .newStack:
@@ -534,6 +536,7 @@ private final class NativeStackNameRow: NSView, NSTextFieldDelegate {
 private final class NativeMenuRow: NSControl {
     private var title = ""
     private var icon: NSImage?
+    private var centeredLabel: CTLine?
     private var symbol = false
     private var shortcut: [String] = []
     private var checked = false
@@ -575,6 +578,9 @@ private final class NativeMenuRow: NSControl {
         case .file(let path): icon = IconCache.icon(forFile: path); symbol = false
         case nil: icon = nil; symbol = false
         }
+        centeredLabel = item.centersFilterLabel ? CTLineCreateWithAttributedString(
+            NSAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: NSColor.labelColor])
+        ) : nil
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(title)
@@ -595,7 +601,9 @@ private final class NativeMenuRow: NSControl {
                 // Symbol images retain their configured hierarchy when drawn at their natural aspect ratio
                 let size = icon.size
                 let scale = min(1, rect.width / size.width, rect.height / size.height)
-                let fitted = NSRect(x: rect.midX - size.width * scale / 2, y: rect.midY - size.height * scale / 2,
+                let originY = rect.midY - size.height * scale / 2
+                let fitted = NSRect(x: rect.midX - size.width * scale / 2,
+                                    y: centeredLabel == nil ? originY : floor(originY),
                                     width: size.width * scale, height: size.height * scale)
                 icon.draw(in: fitted, from: .zero, operation: .sourceOver, fraction: opacity,
                           respectFlipped: true, hints: nil)
@@ -632,9 +640,21 @@ private final class NativeMenuRow: NSControl {
             }
             if !shortcut.isEmpty { trailing -= 4 }
         }
+        let leading: CGFloat = reservesIcons ? 34 : 8
+        if let centeredLabel, let context = NSGraphicsContext.current?.cgContext {
+            // Use visible glyph bounds so fallback CJK fonts and Latin descenders share the icon axis
+            let ink = CTLineGetBoundsWithOptions(centeredLabel, .useGlyphPathBounds)
+            context.saveGState()
+            context.translateBy(x: leading, y: bounds.midY + ink.midY)
+            context.scaleBy(x: 1, y: -1)
+            context.textMatrix = .identity
+            context.textPosition = .zero
+            CTLineDraw(centeredLabel, context)
+            context.restoreGState()
+            return
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let leading: CGFloat = reservesIcons ? 34 : 8
         let height = ceil(rowFont.ascender - rowFont.descender + rowFont.leading)
         (title as NSString).draw(in: NSRect(x: leading, y: (bounds.height - height) / 2,
             width: max(0, trailing - leading), height: height), withAttributes: [
