@@ -670,7 +670,7 @@ private struct ClipboardInfoSection: View {
         if let stackID = store.stackID(for: item.id),
             let stack = store.stacks.first(where: { $0.id == stackID })
         {
-            rows.append(InfoRow(label: "Stack", value: stack.name))
+            rows.append(InfoRow(label: "Stack", value: stack.displayName(locale: settings.language.locale)))
         }
         // Keep loading geometry stable, then omit metadata that a finished load cannot provide
         switch item.kind {

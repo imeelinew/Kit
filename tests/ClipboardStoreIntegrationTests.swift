@@ -282,7 +282,7 @@ enum ClipboardStoreIntegrationTests {
         }
         try TestSupport.expect(first.name == "工作 🗂️", "stack name is trimmed")
         try TestSupport.expect(
-            store.stacks.map(\.name) == ["工作 🗂️", "档案 🗄️"],
+            store.stacks.map(\.name) == ["Favorites", "工作 🗂️", "档案 🗄️"],
             "stack creation order is observable")
 
         guard let moved = store.addText("moved member", kind: .text, sourceBundleID: nil),
@@ -291,6 +291,11 @@ enum ClipboardStoreIntegrationTests {
         else {
             throw FixtureFailure.invalidFixture("stack member fixtures were not created")
         }
+        store.assign(moved.id, to: ClipboardStack.favoritesID)
+        try TestSupport.expect(!store.deleteStack(ClipboardStack.favoritesID)
+                               && store.stackID(for: moved.id) == ClipboardStack.favoritesID
+                               && store.item(id: moved.id) != nil,
+                               "Deleting Favorites is rejected before deleting its contents")
         store.assign(moved.id, to: first.id)
         store.assign(removedMember.id, to: first.id)
         store.assign(moved.id, to: second.id)
@@ -310,7 +315,7 @@ enum ClipboardStoreIntegrationTests {
 
         let reopened = makeStore(in: directory)
         try TestSupport.expect(
-            reopened.stacks.map(\.name) == ["重命名 📚", "档案 🗄️"],
+            reopened.stacks.map(\.name) == ["Favorites", "重命名 📚", "档案 🗄️"],
             "stacks and their order survive reload")
         try TestSupport.expect(
             reopened.stackID(for: moved.id) == second.id,
@@ -338,7 +343,7 @@ enum ClipboardStoreIntegrationTests {
 
         let afterCascade = makeStore(in: directory)
         try TestSupport.expect(
-            afterCascade.stacks.map(\.id) == [first.id],
+            afterCascade.stacks.map(\.id) == [ClipboardStack.favoritesID, first.id],
             "stack removal persists")
         try TestSupport.expect(
             afterCascade.item(id: moved.id) == nil && afterCascade.item(id: survivor.id) != nil,
@@ -433,7 +438,7 @@ enum ClipboardStoreIntegrationTests {
         store.clearAll()
         try TestSupport.expect(store.items.isEmpty, "clear all removes every history item")
         try TestSupport.expect(
-            store.stacks.map(\.id) == [stack.id],
+            store.stacks.map(\.id) == [ClipboardStack.favoritesID, stack.id],
             "clear all keeps empty stacks available")
         try TestSupport.expect(store.stackID(for: bundle.id) == nil, "clear all removes memberships")
         try TestSupport.expect(!store.canUndoDeletion, "clear all invalidates undo")
@@ -453,7 +458,7 @@ enum ClipboardStoreIntegrationTests {
 
         let reopened = makeStore(in: storeDirectory)
         try TestSupport.expect(reopened.items.isEmpty, "clear all remains empty after reload")
-        try TestSupport.expect(reopened.stacks.map(\.name) == ["Files"], "kept stack persists after reload")
+        try TestSupport.expect(reopened.stacks.map(\.name) == ["Favorites", "Files"], "kept stack persists after reload")
     }
 
     @MainActor

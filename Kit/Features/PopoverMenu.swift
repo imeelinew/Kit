@@ -80,6 +80,9 @@ struct PopoverMenuItem {
             icon = .symbol("trash")
             isDestructive = true
             shortcut = "⌃⌫"
+        case .addToFavorites:
+            title = "Add to Favorites"
+            icon = .symbol("star")
         case .addToStack(let item):
             let currentStack = AppCore.shared.clipboardStore.stackID(for: item.id)
             title = currentStack == nil ? "Add to Stack" : "Move to Another Stack"
@@ -89,9 +92,9 @@ struct PopoverMenuItem {
             title = "Remove from Stack"
             icon = .symbol("rectangle.stack.badge.minus")
         case .assignToStack(let item, let stack):
-            title = "Add to Stack"
-            verbatimTitle = stack.name
-            icon = nil
+            title = stack.isFavorites ? "Favorites" : stack.name
+            verbatimTitle = stack.isFavorites ? nil : stack.name
+            icon = stack.isFavorites ? .symbol("star") : nil
             isChecked = AppCore.shared.clipboardStore.stackID(for: item.id) == stack.id
         case .setKindFilter(let filter):
             title = filter.kind?.typeLabel ?? "All Types"
@@ -99,9 +102,9 @@ struct PopoverMenuItem {
             isChecked = filter == kindFilter
         case .setStackFilter(let stack):
             if let stack {
-                title = "Add to Stack"
-                verbatimTitle = stack.name
-                icon = nil
+                title = stack.isFavorites ? "Favorites" : stack.name
+                verbatimTitle = stack.isFavorites ? nil : stack.name
+                icon = stack.isFavorites ? .symbol("star") : nil
                 isChecked = stackFilter == stack.id
             } else {
                 title = "Clipboard"

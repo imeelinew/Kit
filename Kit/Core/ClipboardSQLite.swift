@@ -346,6 +346,8 @@ extension ClipboardSQLite {
               name TEXT NOT NULL,
               position INTEGER NOT NULL
             );
+            INSERT INTO stacks(id, name, position) VALUES('\(ClipboardStack.favoritesID.uuidString)', 'Favorites', -1)
+              ON CONFLICT(id) DO NOTHING;
             CREATE TABLE IF NOT EXISTS stack_items(
               item_id TEXT NOT NULL UNIQUE,
               stack_id TEXT NOT NULL

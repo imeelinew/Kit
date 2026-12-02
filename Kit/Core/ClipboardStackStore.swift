@@ -38,7 +38,7 @@ extension ClipboardStore {
 
     func renameStack(_ id: ClipboardStack.ID, to name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = stacks.firstIndex(where: { $0.id == id }) else {
+        guard id != ClipboardStack.favoritesID, !trimmed.isEmpty, let index = stacks.firstIndex(where: { $0.id == id }) else {
             return false
         }
         if stacks[index].name == trimmed { return true }
@@ -55,7 +55,7 @@ extension ClipboardStore {
     /// Remove a stack together with every history row assigned to it.
     @discardableResult
     func deleteStack(_ id: ClipboardStack.ID) -> Bool {
-        guard stacks.contains(where: { $0.id == id }) else { return false }
+        guard id != ClipboardStack.favoritesID, stacks.contains(where: { $0.id == id }) else { return false }
         var contents: (itemIDs: Set<ClipboardItem.ID>, imageURLs: [URL])?
         guard transaction({
             contents = deleteStackItems(id)

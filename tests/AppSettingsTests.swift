@@ -192,6 +192,14 @@ enum AppSettingsTests {
                                "Chinese retention translation comes from the Chinese resource")
         try TestSupport.expect(CopySoundEffect.crispPing.title(locale: chinese) == "清脆短叮",
                                "Chinese sound title uses its localized resource")
+        let favorites = ClipboardStack(id: ClipboardStack.favoritesID, name: "Favorites")
+        let custom = ClipboardStack(id: UUID(), name: "Favorites")
+        try TestSupport.expect(favorites.displayName(locale: chinese) == "收藏夹"
+                               && favorites.displayName(locale: english) == "Favorites"
+                               && custom.displayName(locale: chinese) == "Favorites",
+                               "Only the system Favorites stack follows the selected language")
+        try TestSupport.expect(AppLocalization.string("Add to Favorites", locale: chinese) == "添加到收藏夹",
+                               "The Favorites shortcut follows the selected language")
         let missingKey = "Missing AppSettingsTests localization key"
         try TestSupport.expect(AppLocalization.string(missingKey, locale: english) == missingKey,
                                "Missing English key falls back to the key")

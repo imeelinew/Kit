@@ -71,6 +71,7 @@ enum PaletteMenuAction: Equatable {
     case pinToScreen(ClipboardItem)
     case revealInFinder(ClipboardItem)
     case delete(ClipboardItem)
+    case addToFavorites(ClipboardItem)
     case addToStack(ClipboardItem)
     case assignToStack(ClipboardItem, ClipboardStack)
     case removeFromStack(ClipboardItem)
@@ -157,7 +158,7 @@ final class PaletteViewModel {
         if let stackFilter,
             let stack = core.clipboardStore.stacks.first(where: { $0.id == stackFilter })
         {
-            return stack.name
+            return stack.displayName(locale: core.settings.language.locale)
         }
         return AppLocalization.string("Clipboard", locale: core.settings.language.locale)
     }
@@ -300,6 +301,9 @@ final class PaletteViewModel {
                 actions.append(.revealInFinder(item))
             }
             let currentStack = core.clipboardStore.stackID(for: item.id)
+            if currentStack != ClipboardStack.favoritesID {
+                actions.append(.addToFavorites(item))
+            }
             if core.clipboardStore.stacks.contains(where: { $0.id != currentStack }) {
                 actions.append(.addToStack(item))
             }
@@ -338,6 +342,7 @@ final class PaletteViewModel {
     }
 
     func openStackActions(_ stack: ClipboardStack) {
+        guard !stack.isFavorites else { return }
         openMenu(.stackActions(stack.id))
     }
 
@@ -607,6 +612,9 @@ final class PaletteViewModel {
         case .revealInFinder(let item):
             closeMenu()
             core.revealClipboardItem(item)
+        case .addToFavorites(let item):
+            closeMenu()
+            core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
         case .addToStack(let item):
             openMenu(.addToStack(item.id))
         case .assignToStack(let item, let stack):

@@ -188,6 +188,10 @@ enum ClipboardRetention: Int, CaseIterable, Identifiable, Sendable {
 
 /// A named group. An item belongs to at most one stack.
 struct ClipboardStack: Identifiable, Equatable, Hashable, Sendable {
+    static let favoritesID = UUID(uuidString: "06B436E3-A20C-4A35-BC75-CE46FC877F42")!
+
     let id: UUID
     var name: String
+
+    var isFavorites: Bool { id == Self.favoritesID }
 }

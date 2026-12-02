@@ -10,6 +10,7 @@ enum PaletteInteractionTests {
 
     private static func navigation(in directory: URL) async throws {
         let store = ClipboardStore(directory: directory)
+        store.load()
         let oldest = store.addText("oldest", kind: .text, sourceBundleID: nil)!
         let markdown = store.addText("# Heading", kind: .markdown, sourceBundleID: nil)!
         let newest = store.addText("newest", kind: .text, sourceBundleID: nil)!
@@ -51,24 +52,36 @@ enum PaletteInteractionTests {
         vm.openActions(for: newest.id)
         try TestSupport.expect(vm.menuActions.contains(.addToStack(newest)), "Stacks enable assignment actions")
         try TestSupport.expect(!vm.menuActions.contains(.removeFromStack(newest)), "Non-members omit removal actions")
+        let favorites = store.stacks.first!
+        try TestSupport.expect(favorites.isFavorites && vm.menuActions.firstIndex(of: .addToFavorites(newest))
+                               == vm.menuActions.firstIndex(of: .addToStack(newest))! - 1,
+                               "The Favorites shortcut precedes stack assignment")
+        vm.activateMenuItem(at: vm.menuActions.firstIndex(of: .addToFavorites(newest))!)
+        try await ready(vm)
+        vm.openActions(for: newest.id)
+        try TestSupport.expect(store.stackID(for: newest.id) == favorites.id
+                               && !vm.menuActions.contains(.addToFavorites(newest)),
+                               "Favoriting assigns the item and hides the redundant shortcut")
         vm.openActions(for: markdown.id)
-        try TestSupport.expect(!vm.menuActions.contains(.addToStack(markdown)),
-                               "Single stack hides assignment when the item is already in it")
+        try TestSupport.expect(vm.menuActions.contains(.addToStack(markdown)),
+                               "Favorites remains available as a destination")
         try TestSupport.expect(vm.menuActions.contains(.removeFromStack(markdown)), "Members expose removal actions")
         try TestSupport.expect(vm.menuActions.contains(.pinToScreen(markdown)), "Markdown exposes screen pin action")
         let second = store.createStack(name: "Personal")!
         vm.activateMenuItem(at: vm.menuActions.firstIndex(of: .addToStack(markdown))!)
         try TestSupport.expect(vm.overlay == .addToStack(markdown.id)
-                               && vm.menuActions == [.assignToStack(markdown, second)],
+                               && vm.menuActions == [.assignToStack(markdown, favorites), .assignToStack(markdown, second)],
                                "Assignment excludes the current stack")
         vm.handle(.cancel)
         try TestSupport.expect(vm.overlay == .actions(markdown.id), "Escape returns from assignment to item actions")
         vm.handle(.cancel)
         try TestSupport.expect(vm.overlay == .none, "Escape closes item actions")
         vm.toggleStackFilter()
+        vm.openStackActions(favorites)
+        try TestSupport.expect(vm.overlay == .stackFilter, "Favorites has no management actions")
         vm.openStackActions(stack)
         vm.handle(.cancel)
-        try TestSupport.expect(vm.overlay == .stackFilter && vm.menuSelection == 1,
+        try TestSupport.expect(vm.overlay == .stackFilter && vm.menuSelection == 2,
                                "Escape from stack actions restores the stack menu row")
         vm.activateMenuItem(at: -1)
         vm.activateMenuItem(at: 999)
@@ -92,8 +105,14 @@ enum PaletteInteractionTests {
         vm.handle(.cycleType(1))
         vm.handle(.cycleStack(1))
         try await ready(vm)
+        try TestSupport.expect(vm.stackFilter == favorites.id && vm.results.map(\.id) == [newest.id],
+                               "Favorites filters to its assigned items")
+        vm.handle(.cycleStack(1))
+        try await ready(vm)
         try TestSupport.expect(vm.stackFilter == stack.id && vm.results.map(\.id) == [markdown.id],
                                "Stack filters restrict the result set")
+        vm.handle(.cycleStack(-1))
+        try await ready(vm)
         vm.handle(.cycleStack(-1))
         try await ready(vm)
         try TestSupport.expect(vm.stackFilter == nil && vm.results.count == 3, "Reverse cycling returns to clipboard")
@@ -130,6 +149,7 @@ enum PaletteInteractionTests {
 
     private static func naming(in directory: URL) async throws {
         let store = ClipboardStore(directory: directory)
+        store.load()
         let item = store.addText("member", kind: .text, sourceBundleID: nil)!
         let core = AppCore(clipboardStore: store)
         let vm = PaletteViewModel(core: core)
@@ -140,13 +160,13 @@ enum PaletteInteractionTests {
         vm.beginStackName()
         vm.stackNameDraft = " \n "
         vm.commitStackName()
-        try TestSupport.expect(vm.isNamingStack && store.stacks.isEmpty, "Blank stack names keep the editor open")
+        try TestSupport.expect(vm.isNamingStack && store.stacks.map(\.id) == [ClipboardStack.favoritesID], "Blank stack names keep the editor open")
         vm.handle(.delete)
         try TestSupport.expect(store.item(id: item.id) != nil, "Naming suppresses item deletion")
         vm.stackNameDraft = "  项目  "
         vm.commitStackName()
         try await ready(vm)
-        let stack = store.stacks.first!
+        let stack = store.stacks.last!
         try TestSupport.expect(stack.name == "项目" && vm.stackFilter == stack.id && !vm.menuOpen,
                                "Committing trims the name and selects the new stack")
         vm.beginRename(stack)
@@ -154,13 +174,13 @@ enum PaletteInteractionTests {
                                "Rename opens the stack menu with the current name")
         vm.stackNameDraft = "Renamed"
         vm.commitStackName()
-        try TestSupport.expect(store.stacks.first?.name == "Renamed" && vm.stackFilterTitle == "Renamed",
+        try TestSupport.expect(store.stacks.last?.name == "Renamed" && vm.stackFilterTitle == "Renamed",
                                "Renaming updates the selected stack title")
         vm.toggleStackFilter()
         vm.beginStackName()
         vm.stackNameDraft = "Discard"
         vm.cancelStackName()
-        try TestSupport.expect(!vm.isNamingStack && vm.stackNameDraft.isEmpty && store.stacks.count == 1,
+        try TestSupport.expect(!vm.isNamingStack && vm.stackNameDraft.isEmpty && store.stacks.count == 2,
                                "Cancelling a stack name does not write storage")
         vm.closeMenu()
         await store.waitForSearchMetadata()

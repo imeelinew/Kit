@@ -43,6 +43,12 @@ enum AppLocalization {
     }
 }
 
+extension ClipboardStack {
+    func displayName(locale: Locale) -> String {
+        isFavorites ? AppLocalization.string("Favorites", locale: locale) : name
+    }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system
     case light
