@@ -20,7 +20,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
         case .shortcuts: return "keyboard"
         case .appearance: return "sun.max"
         case .sound: return "speaker.wave.2"
-        case .clipboard: return "clipboard"
+        case .clipboard: return "tray"
         case .about: return "info.circle"
         }
     }
