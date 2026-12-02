@@ -185,7 +185,7 @@ struct RootPaletteView: View {
         Button(action: { vm.toggleStackFilter() }) {
             HStack(spacing: Theme.Spacing.sm) {
                 if vm.stackFilter == nil || vm.stackFilter == ClipboardStack.favoritesID {
-                    Image(systemName: vm.stackFilter == nil ? "list.clipboard" : "star")
+                    Image(systemName: vm.stackFilter == nil ? "tray" : "star")
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 }

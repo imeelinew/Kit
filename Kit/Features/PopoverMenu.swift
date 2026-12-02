@@ -110,7 +110,7 @@ struct PopoverMenuItem {
                 isChecked = stackFilter == stack.id
             } else {
                 title = "Clipboard"
-                icon = .symbol("list.clipboard")
+                icon = .symbol("tray")
                 isChecked = stackFilter == nil
             }
         case .newStack:
@@ -603,7 +603,7 @@ private final class NativeMenuRow: NSControl {
                 let scale = min(1, rect.width / size.width, rect.height / size.height)
                 let originY = rect.midY - size.height * scale / 2
                 let fitted = NSRect(x: rect.midX - size.width * scale / 2,
-                                    y: centeredLabel == nil ? originY : floor(originY),
+                                    y: centeredLabel == nil ? originY : ceil(originY),
                                     width: size.width * scale, height: size.height * scale)
                 icon.draw(in: fitted, from: .zero, operation: .sourceOver, fraction: opacity,
                           respectFlipped: true, hints: nil)
