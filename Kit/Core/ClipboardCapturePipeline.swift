@@ -9,6 +9,7 @@ struct PasteboardSnapshot: Sendable {
     let fileURLs: [URL]
     let sourceBundleID: String?
     let generation: UInt64
+    var isUniversalClipboard = false
     var fileBookmarks: [String: Data] = [:]
 }
 
@@ -71,6 +72,7 @@ actor ClipboardCapturePipeline {
 enum ClipboardCapturePolicy {
     /// Marker attached to Kit's own writes so monitoring ignores them.
     static let internalType = NSPasteboard.PasteboardType("com.eli.Kit.internal")
+    static let remoteType = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
     /// Marker identifying a copied text selection from Kit's own interface.
     static let selectionType = NSPasteboard.PasteboardType("com.eli.Kit.selection")
 

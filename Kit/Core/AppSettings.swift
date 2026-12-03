@@ -153,6 +153,7 @@ final class AppSettings {
         static let showMenuBarIcon = "showMenuBarIcon"
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
+        static let universalClipboardSoundEnabled = "universalClipboardSoundEnabled"
         static let copySoundEffect = "copySoundEffect"
         static let hapticFeedbackEnabled = "hapticFeedbackEnabled"
     }
@@ -244,6 +245,10 @@ final class AppSettings {
 
     var soundEffectsEnabled: Bool {
         didSet { defaults.set(soundEffectsEnabled, forKey: Key.soundEffectsEnabled) }
+    }
+
+    var universalClipboardSoundEnabled: Bool {
+        didSet { defaults.set(universalClipboardSoundEnabled, forKey: Key.universalClipboardSoundEnabled) }
     }
 
     var copySoundEffect: CopySoundEffect {
@@ -345,6 +350,7 @@ final class AppSettings {
         animateMenuBarIconOnCopy =
             defaults.object(forKey: Key.animateMenuBarIconOnCopy) as? Bool ?? true
         soundEffectsEnabled = defaults.object(forKey: Key.soundEffectsEnabled) as? Bool ?? true
+        universalClipboardSoundEnabled = defaults.bool(forKey: Key.universalClipboardSoundEnabled)
         copySoundEffect =
             defaults.object(forKey: Key.copySoundEffect) == nil
             ? .woodTap

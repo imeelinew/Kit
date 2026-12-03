@@ -92,6 +92,9 @@ struct SoundSettingsView: View {
             Section("Sound Effects") {
                 Toggle("Enable Sound Effects", isOn: $settings.soundEffectsEnabled)
 
+                Toggle("Universal Clipboard Sound", isOn: $settings.universalClipboardSoundEnabled)
+                    .disabled(!settings.soundEffectsEnabled)
+
                 PreferencesRow(label: "Sound Effect") {
                     Picker("Sound Effect", selection: $settings.copySoundEffect) {
                         ForEach(CopySoundEffect.allCases) { option in

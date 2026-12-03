@@ -87,6 +87,15 @@ enum CaptureBoundaryTests {
             }
         }
 
+        for remote in [false, true] {
+            let types: [NSPasteboard.PasteboardType] = remote ? [.string, .init("com.apple.is-remote-clipboard")] : [.string]
+            pasteboard.declareTypes(types, owner: nil)
+            pasteboard.setString("copied text", forType: .string)
+            let snapshot = await beginRead().value
+            try TestSupport.expect(snapshot?.isUniversalClipboard == remote && snapshot?.text == "copied text",
+                                   "Remote and local copies preserve their content and sound origin")
+        }
+
         // A browser can advertise an image before supplying its bytes or even its final types
         for initialTypes: [NSPasteboard.PasteboardType] in [[.png], [.png, .string], []] {
             pasteboard.declareTypes(initialTypes, owner: nil)

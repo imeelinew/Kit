@@ -46,8 +46,6 @@ final class ClipboardStore {
 
     /// Item id to the single stack that owns it.
     @ObservationIgnored var stackMembership: [ClipboardItem.ID: ClipboardStack.ID] = [:]
-    /// Fired after a successful external capture, including recopies of existing content.
-    @ObservationIgnored var onItemCaptured: (() -> Void)?
     @ObservationIgnored private(set) var captureGeneration: UInt64 = 0
     @ObservationIgnored var updateHistoryAfterAction = true
     @ObservationIgnored private(set) var hasDeferredHistoryUpdates = false
@@ -233,20 +231,21 @@ final class ClipboardStore {
         return item
     }
 
+    @discardableResult
     func addImage(
         _ data: Data, sourceBundleID: String?, expectedGeneration: UInt64? = nil
-    ) async {
+    ) async -> Bool {
         let generation = expectedGeneration ?? captureGeneration
-        guard !Task.isCancelled, generation == captureGeneration else { return }
+        guard !Task.isCancelled, generation == captureGeneration else { return false }
         let fingerprint = await Task.detached(priority: .utility) {
             ImageFingerprint.digest(data: data)
         }.value
-        guard !Task.isCancelled, generation == captureGeneration else { return }
+        guard !Task.isCancelled, generation == captureGeneration else { return false }
         if let existing = image(matching: fingerprint) {
-            refresh(existing.recopied(sourceBundleID: sourceBundleID))
+            guard refresh(existing.recopied(sourceBundleID: sourceBundleID)) else { return false }
             if let url = imageURL(for: existing) { warmImageRow(url) }
             startImageOCRWorkerIfNeeded()
-            return
+            return true
         }
         let url = imagesDir.appendingPathComponent(UUID().uuidString + ".png")
         let item = ClipboardItem(
@@ -255,12 +254,13 @@ final class ClipboardStore {
         let wrote = await Task.detached(priority: .utility) {
             (try? data.write(to: url, options: .atomic)) != nil
         }.value
-        guard wrote else { return }
+        guard wrote else { return false }
         guard !Task.isCancelled, generation == captureGeneration, insert(item) else {
             try? FileManager.default.removeItem(at: url)
-            return
+            return false
         }
         warmImageRow(url)
+        return true
     }
 
     private func warmImageRow(_ url: URL) {
@@ -286,7 +286,7 @@ final class ClipboardStore {
         guard let existing = loadItem(id: id) else { return false }
         return refresh(
             existing.recopied(at: date, sourceBundleID: existing.sourceBundleID),
-            externalCapture: false, deferPublication: deferPublication)
+            deferPublication: deferPublication)
     }
 
     /// Keep the visible list and preview stable until the palette closes
@@ -476,7 +476,7 @@ final class ClipboardStore {
     /// Copy metadata and history position commit together before feedback
     @discardableResult
     private func refresh(
-        _ updated: ClipboardItem, externalCapture: Bool = true, deferPublication: Bool = false,
+        _ updated: ClipboardItem, deferPublication: Bool = false,
         resetImageOCR: Bool = false
     ) -> Bool {
         guard let stmt = resetImageOCR ? refreshImageOCRStmt : refreshStmt else { return false }
@@ -500,7 +500,6 @@ final class ClipboardStore {
         // Publish one complete revision, without briefly removing the selected item.
         items = [updated] + items.lazy.filter { $0.id != updated.id }.prefix(Self.memoryWindow - 1)
         pruneIfDue()
-        if externalCapture { onItemCaptured?() }
         return true
     }
 
@@ -513,7 +512,6 @@ final class ClipboardStore {
         scheduleSearchMetadataUpdate(for: item)
         if item.hasImagePreview { startImageOCRWorkerIfNeeded() }
         recordStackAddition(to: nil)
-        onItemCaptured?()
         return true
     }
 

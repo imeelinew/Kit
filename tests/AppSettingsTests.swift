@@ -67,6 +67,11 @@ enum AppSettingsTests {
                                    "Missing menu bar animation preference defaults to true")
             try TestSupport.expect(settings.soundEffectsEnabled,
                                    "Missing sound preference defaults to true")
+            try TestSupport.expect(!settings.universalClipboardSoundEnabled,
+                                   "Universal Clipboard copies default to silent")
+            settings.universalClipboardSoundEnabled = true
+            try TestSupport.expect(AppSettings(defaults: defaults).universalClipboardSoundEnabled,
+                                   "Universal Clipboard sound preference survives reload")
             try TestSupport.expect(settings.copySoundEffect == .woodTap,
                                    "Missing sound effect defaults to wood tap")
             try TestSupport.expect(settings.hapticFeedbackEnabled,
