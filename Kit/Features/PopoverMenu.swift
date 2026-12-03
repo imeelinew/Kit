@@ -570,7 +570,8 @@ private final class NativeMenuRow: NSControl {
         shortcut = item.shortcut.map { $0.map(String.init) } ?? []
         switch item.icon {
         case .symbol(let name):
-            let configuration = NSImage.SymbolConfiguration(pointSize: rowFont.pointSize, weight: .regular)
+            let configuration = NSImage.SymbolConfiguration(
+                pointSize: rowFont.pointSize, weight: item.centersFilterLabel ? .medium : .regular)
                 .applying(.init(hierarchicalColor: destructive ? .systemRed : .secondaryLabelColor))
             icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration)
@@ -579,7 +580,8 @@ private final class NativeMenuRow: NSControl {
         case nil: icon = nil; symbol = false
         }
         centeredLabel = item.centersFilterLabel ? CTLineCreateWithAttributedString(
-            NSAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: NSColor.labelColor])
+            NSAttributedString(string: title, attributes: [
+                .font: rowFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(1)])
         ) : nil
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
@@ -603,7 +605,7 @@ private final class NativeMenuRow: NSControl {
                 let scale = min(1, rect.width / size.width, rect.height / size.height)
                 let originY = rect.midY - size.height * scale / 2
                 let fitted = NSRect(x: rect.midX - size.width * scale / 2,
-                                    y: centeredLabel == nil ? originY : ceil(originY),
+                                    y: centeredLabel == nil ? originY : ceil(originY) - 1,
                                     width: size.width * scale, height: size.height * scale)
                 icon.draw(in: fitted, from: .zero, operation: .sourceOver, fraction: opacity,
                           respectFlipped: true, hints: nil)
