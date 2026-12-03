@@ -195,21 +195,22 @@ struct RootPaletteView: View {
                     .font(Theme.Typography.bar)
                     .foregroundStyle(Color(nsColor: .labelColor))
                     .lineLimit(1)
+                    .overlay(alignment: .topTrailing) {
+                        if !store.unreadStacks.isEmpty {
+                            Circle()
+                                .fill(Color(nsColor: .systemBlue))
+                                .frame(width: 6, height: 6)
+                                .offset(x: 7, y: -2)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
         }
         .buttonStyle(FilterButtonStyle(isPresented: showStackFilter))
-        .overlay(alignment: .topTrailing) {
-            if !store.unreadStacks.isEmpty {
-                Circle()
-                    .fill(Color(nsColor: .systemBlue))
-                    .frame(width: 6, height: 6)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
         .fixedSize()
         .background {
             GeometryReader { proxy in

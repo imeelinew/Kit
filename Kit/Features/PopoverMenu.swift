@@ -619,11 +619,6 @@ private final class NativeMenuRow: NSControl {
             }
         }
         var trailing = bounds.width - 8
-        if hasNewItems {
-            NSColor.systemBlue.setFill()
-            NSBezierPath(ovalIn: NSRect(x: trailing - 6, y: 7, width: 6, height: 6)).fill()
-            trailing -= 12
-        }
         if checked {
             let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: rowFont.pointSize, weight: .regular)
@@ -652,6 +647,15 @@ private final class NativeMenuRow: NSControl {
             if !shortcut.isEmpty { trailing -= 4 }
         }
         let leading: CGFloat = reservesIcons ? 34 : 8
+        if hasNewItems {
+            let ink = centeredLabel.map { CTLineGetBoundsWithOptions($0, .useGlyphPathBounds) }
+            let titleEnd = ink?.maxX ?? (title as NSString).size(withAttributes: [.font: rowFont]).width
+            let titleTop = bounds.midY - (ink?.height ?? rowFont.capHeight) / 2
+            let dotX = min(leading + ceil(titleEnd) + 1, trailing - 6)
+            NSColor.systemBlue.setFill()
+            NSBezierPath(ovalIn: NSRect(x: dotX, y: floor(titleTop) - 3, width: 6, height: 6)).fill()
+            trailing -= 12
+        }
         if let centeredLabel, let context = NSGraphicsContext.current?.cgContext {
             // Use visible glyph bounds so fallback CJK fonts and Latin descenders share the icon axis
             let ink = CTLineGetBoundsWithOptions(centeredLabel, .useGlyphPathBounds)
