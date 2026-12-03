@@ -58,6 +58,8 @@ enum PaletteInteractionTests {
                                "The Favorites shortcut precedes stack assignment")
         vm.activateMenuItem(at: vm.menuActions.firstIndex(of: .addToFavorites(newest))!)
         try await ready(vm)
+        try TestSupport.expect(store.unreadStacks == [stack.id, favorites.id],
+                               "Each background stack with an addition has its own indicator")
         vm.openActions(for: newest.id)
         try TestSupport.expect(store.stackID(for: newest.id) == favorites.id
                                && !vm.menuActions.contains(.addToFavorites(newest)),
@@ -105,10 +107,13 @@ enum PaletteInteractionTests {
         vm.handle(.cycleType(1))
         vm.handle(.cycleStack(1))
         try await ready(vm)
+        try TestSupport.expect(store.unreadStacks == [stack.id],
+                               "Visiting Favorites clears only its indicator")
         try TestSupport.expect(vm.stackFilter == favorites.id && vm.results.map(\.id) == [newest.id],
                                "Favorites filters to its assigned items")
         vm.handle(.cycleStack(1))
         try await ready(vm)
+        try TestSupport.expect(store.unreadStacks.isEmpty, "Visiting the last unread stack clears all indicators")
         try TestSupport.expect(vm.stackFilter == stack.id && vm.results.map(\.id) == [markdown.id],
                                "Stack filters restrict the result set")
         vm.handle(.cycleStack(-1))

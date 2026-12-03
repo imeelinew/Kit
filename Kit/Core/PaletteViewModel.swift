@@ -148,7 +148,9 @@ final class PaletteViewModel {
     }
     private(set) var kindFilter: ClipboardKindFilter = .all
     /// `nil` shows the whole clipboard. A stack id shows only items in that stack.
-    private(set) var stackFilter: ClipboardStack.ID?
+    private(set) var stackFilter: ClipboardStack.ID? {
+        didSet { core.clipboardStore.viewedStackID = stackFilter }
+    }
     var stackNameEdit: StackNameEdit?
     var stackNameDraft = ""
 

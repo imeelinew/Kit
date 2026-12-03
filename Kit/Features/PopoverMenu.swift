@@ -27,6 +27,7 @@ struct PopoverMenuItem {
     var isDestructive: Bool = false
     var isEnabled = true
     var centersFilterLabel = false
+    var hasNewItems = false
     var isChecked = false
 
     @MainActor
@@ -539,6 +540,7 @@ private final class NativeMenuRow: NSControl {
     private var centeredLabel: CTLine?
     private var symbol = false
     private var shortcut: [String] = []
+    private var hasNewItems = false
     private var checked = false
     private var destructive = false
     private var reservesIcons = false
@@ -566,6 +568,7 @@ private final class NativeMenuRow: NSControl {
         self.reservesIcons = reservesIcons
         destructive = item.isDestructive
         isEnabled = item.isEnabled
+        hasNewItems = item.hasNewItems
         checked = item.isChecked
         shortcut = item.shortcut.map { $0.map(String.init) } ?? []
         switch item.icon {
@@ -586,7 +589,8 @@ private final class NativeMenuRow: NSControl {
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(title)
-        setAccessibilityValue(checked ? "✓" : nil)
+        let newItemsValue = hasNewItems ? AppLocalization.string("New items", locale: locale) : nil
+        setAccessibilityValue(checked ? "✓" : newItemsValue)
         setAccessibilityEnabled(isEnabled)
         needsDisplay = true
     }
@@ -615,6 +619,11 @@ private final class NativeMenuRow: NSControl {
             }
         }
         var trailing = bounds.width - 8
+        if hasNewItems {
+            NSColor.systemBlue.setFill()
+            NSBezierPath(ovalIn: NSRect(x: trailing - 6, y: 7, width: 6, height: 6)).fill()
+            trailing -= 12
+        }
         if checked {
             let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: rowFont.pointSize, weight: .regular)

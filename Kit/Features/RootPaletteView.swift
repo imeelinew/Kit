@@ -44,6 +44,8 @@ struct RootPaletteView: View {
                 action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
                 stackFilter: vm.stackFilter)
             switch action {
+            case .setStackFilter(let stack):
+                menuItem.hasNewItems = store.unreadStacks.contains(stack?.id)
             case .paste(let item):
                 menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
                 if let count = partialCopyableFileCount(for: item) {
@@ -199,6 +201,15 @@ struct RootPaletteView: View {
             }
         }
         .buttonStyle(FilterButtonStyle(isPresented: showStackFilter))
+        .overlay(alignment: .topTrailing) {
+            if !store.unreadStacks.isEmpty {
+                Circle()
+                    .fill(Color(nsColor: .systemBlue))
+                    .frame(width: 6, height: 6)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .fixedSize()
         .background {
             GeometryReader { proxy in

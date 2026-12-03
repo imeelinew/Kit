@@ -12,6 +12,7 @@ extension ClipboardStore {
         guard stackMembership[itemID] != stackID else { return }
         guard writeMembership(itemID, stackID: stackID) else { return }
         stackMembership[itemID] = stackID
+        recordStackAddition(to: stackID)
         revision &+= 1
     }
 
@@ -66,6 +67,7 @@ extension ClipboardStore {
         else { return false }
 
         if deletedEntry?.stackID == id { discardDeletion() }
+        clearStackIndicator(id)
         stacks.removeAll { $0.id == id }
         stackMembership = stackMembership.filter { $0.value != id }
         let remaining = items.filter { !contents.itemIDs.contains($0.id) }

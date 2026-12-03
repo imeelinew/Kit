@@ -28,6 +28,20 @@ final class ClipboardStore {
     }
     /// Named stacks shown in the palette.
     var stacks: [ClipboardStack] = []
+    // The clipboard uses nil in the stack picker
+    private(set) var unreadStacks: Set<ClipboardStack.ID?> = []
+    @ObservationIgnored var viewedStackID: ClipboardStack.ID? {
+        didSet { unreadStacks.remove(viewedStackID) }
+    }
+
+    func recordStackAddition(to stackID: ClipboardStack.ID?) {
+        if stackID != viewedStackID { unreadStacks.insert(stackID) }
+    }
+
+    func clearStackIndicator(_ stackID: ClipboardStack.ID) {
+        unreadStacks.remove(stackID)
+    }
+
     var imageTextIndexState: ImageTextIndexState = .none
 
     /// Item id to the single stack that owns it.
@@ -407,6 +421,7 @@ final class ClipboardStore {
         pendingSearchMetadata.removeAll()
         discardDeletion()
         hasDeferredHistoryUpdates = false
+        unreadStacks.removeAll()
         stackMembership.removeAll()
         items = []
         try? FileManager.default.removeItem(at: imagesDir)
@@ -497,6 +512,7 @@ final class ClipboardStore {
         pruneIfDue()
         scheduleSearchMetadataUpdate(for: item)
         if item.hasImagePreview { startImageOCRWorkerIfNeeded() }
+        recordStackAddition(to: nil)
         onItemCaptured?()
         return true
     }
