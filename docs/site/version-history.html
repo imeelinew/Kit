@@ -110,6 +110,37 @@
     <body>
         <main>
             <section>
+                <span class="tag">v0.6.0</span>
+                <p class="date">2026 年 12 月 7 日</p>
+                <div class="group">
+                    <h3>新增</h3>
+                    <ul>
+                        <li>新增内置「收藏夹」分组，支持快速添加到收藏夹与移出收藏夹</li>
+                        <li>支持将文本与终端输出卡片置顶到屏幕，并支持边缘拖拽调整大小与引用高亮</li>
+                        <li>图片快速预览支持直接框选并复制识别文字，新增图片分享操作</li>
+                        <li>新增分组新条目未读圆点提示与通用剪贴板提示音开关</li>
+                    </ul>
+                </div>
+                <div class="group">
+                    <h3>改进</h3>
+                    <ul>
+                        <li>重写列表滚动体验，鼠标滚轮采用 ProMotion 刷新率同步平滑滚动，触摸板保持原生 1:1 跟手流畅</li>
+                        <li>全面优化 SQLite FTS5 与拼音搜索、冷启动、预览切换复用、菜单局部刷新、单遍语法高亮及快捷键与本地化缓存</li>
+                        <li>设置窗口迁移至 MacAppSettingsUI，统一 SF Symbols、筛选与托盘图标对齐</li>
+                        <li>剪贴板预览复用固定单元格宽的终端排版，并移除冗余的代码分类</li>
+                    </ul>
+                </div>
+                <div class="group">
+                    <h3>修复</h3>
+                    <ul>
+                        <li>修复全局快捷键长按重复触发、FTS5 迁移、失效图片删除与终端 CRLF 换行问题</li>
+                        <li>修复拖拽置顶卡片导致面板键盘焦点丢失以及未校验文件预览提前闪烁的问题</li>
+                        <li>增强对承诺型剪贴板图片数据的读取重试</li>
+                    </ul>
+                </div>
+            </section>
+
+            <section>
                 <span class="tag">v0.5.3</span>
                 <p class="date">2026 年 11 月 13 日</p>
                 <div class="group">
