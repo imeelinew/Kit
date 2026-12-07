@@ -73,6 +73,9 @@ struct PopoverMenuItem {
             title = "Pin to Screen"
             icon = .symbol("pin")
             shortcut = PaletteShortcut.pinToScreen.displayString
+        case .shareImage:
+            title = "Share…"
+            icon = .symbol("square.and.arrow.up")
         case .revealInFinder:
             title = "Show in Finder"
             icon = .symbol("folder")
@@ -85,6 +88,9 @@ struct PopoverMenuItem {
         case .addToFavorites:
             title = "Add to Favorites"
             icon = .symbol("star")
+        case .removeFromFavorites:
+            title = "Remove from Favorites"
+            icon = .symbol("star.slash")
         case .addToStack(let item):
             let currentStack = AppCore.shared.clipboardStore.stackID(for: item.id)
             title = currentStack == nil ? "Add to Stack" : "Move to Another Stack"

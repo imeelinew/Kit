@@ -69,9 +69,11 @@ enum PaletteMenuAction: Equatable {
     case pasteKeepingOpen(ClipboardItem)
     case copy(ClipboardItem)
     case pinToScreen(ClipboardItem)
+    case shareImage(ClipboardItem)
     case revealInFinder(ClipboardItem)
     case delete(ClipboardItem)
     case addToFavorites(ClipboardItem)
+    case removeFromFavorites(ClipboardItem)
     case addToStack(ClipboardItem)
     case assignToStack(ClipboardItem, ClipboardStack)
     case removeFromStack(ClipboardItem)
@@ -299,6 +301,9 @@ final class PaletteViewModel {
             if item.canPinToScreen {
                 actions.append(.pinToScreen(item))
             }
+            if item.hasImagePreview {
+                actions.append(.shareImage(item))
+            }
             if item.hasImagePreview || item.kind == .file || item.kind == .path {
                 actions.append(.revealInFinder(item))
             }
@@ -309,7 +314,9 @@ final class PaletteViewModel {
             if core.clipboardStore.stacks.contains(where: { $0.id != currentStack }) {
                 actions.append(.addToStack(item))
             }
-            if currentStack != nil {
+            if currentStack == ClipboardStack.favoritesID {
+                actions.append(.removeFromFavorites(item))
+            } else if currentStack != nil {
                 actions.append(.removeFromStack(item))
             }
             actions.append(.delete(item))
@@ -611,6 +618,9 @@ final class PaletteViewModel {
             guard item.canPinToScreen else { return }
             closeMenu()
             core.pinToScreen(item)
+        case .shareImage(let item):
+            closeMenu()
+            core.shareImage(item)
         case .revealInFinder(let item):
             closeMenu()
             core.revealClipboardItem(item)
@@ -622,7 +632,7 @@ final class PaletteViewModel {
         case .assignToStack(let item, let stack):
             closeMenu()
             core.clipboardStore.assign(item.id, to: stack.id)
-        case .removeFromStack(let item):
+        case .removeFromFavorites(let item), .removeFromStack(let item):
             closeMenu()
             if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
         case .delete(let item):

@@ -51,7 +51,9 @@ enum PaletteInteractionTests {
         try TestSupport.expect(!vm.menuOpen, "Unknown action targets are ignored")
         vm.openActions(for: newest.id)
         try TestSupport.expect(vm.menuActions.contains(.addToStack(newest)), "Stacks enable assignment actions")
-        try TestSupport.expect(!vm.menuActions.contains(.removeFromStack(newest)), "Non-members omit removal actions")
+        try TestSupport.expect(!vm.menuActions.contains(.removeFromStack(newest))
+                               && !vm.menuActions.contains(.removeFromFavorites(newest)),
+                               "Non-members omit removal actions")
         let favorites = store.stacks.first!
         try TestSupport.expect(favorites.isFavorites && vm.menuActions.firstIndex(of: .addToFavorites(newest))
                                == vm.menuActions.firstIndex(of: .addToStack(newest))! - 1,
@@ -62,12 +64,16 @@ enum PaletteInteractionTests {
                                "Each background stack with an addition has its own indicator")
         vm.openActions(for: newest.id)
         try TestSupport.expect(store.stackID(for: newest.id) == favorites.id
+                               && vm.menuActions.contains(.removeFromFavorites(newest))
+                               && !vm.menuActions.contains(.removeFromStack(newest))
                                && !vm.menuActions.contains(.addToFavorites(newest)),
-                               "Favoriting assigns the item and hides the redundant shortcut")
+                               "Favorites members expose only the Favorites removal action")
         vm.openActions(for: markdown.id)
         try TestSupport.expect(vm.menuActions.contains(.addToStack(markdown)),
                                "Favorites remains available as a destination")
-        try TestSupport.expect(vm.menuActions.contains(.removeFromStack(markdown)), "Members expose removal actions")
+        try TestSupport.expect(vm.menuActions.contains(.removeFromStack(markdown))
+                               && !vm.menuActions.contains(.removeFromFavorites(markdown)),
+                               "Custom stack members expose only the stack removal action")
         try TestSupport.expect(vm.menuActions.contains(.pinToScreen(markdown)), "Markdown exposes screen pin action")
         let second = store.createStack(name: "Personal")!
         vm.activateMenuItem(at: vm.menuActions.firstIndex(of: .addToStack(markdown))!)
@@ -149,6 +155,18 @@ enum PaletteInteractionTests {
         try TestSupport.expect(!vm.isPreviewActive && vm.preparedPreview == nil
                                && vm.scrollIntent.kind == .top && vm.query.isEmpty,
                                "Hidden reset clears preview and restores top scrolling")
+        vm.handle(.cycleStack(1))
+        try await ready(vm)
+        vm.openActions(for: newest.id)
+        guard let removeFavorite = vm.menuActions.firstIndex(of: .removeFromFavorites(newest)) else {
+            throw TestSupport.Failure(description: "The Favorites filter offers Favorites removal")
+        }
+        vm.activateMenuItem(at: removeFavorite)
+        try await TestSupport.eventually("Removing a favorite clears it from the filtered list") {
+            vm.results.isEmpty
+        }
+        try TestSupport.expect(store.stackID(for: newest.id) == nil && store.item(id: newest.id) == newest,
+                               "Removing a favorite preserves the clipboard entry")
         await store.waitForSearchMetadata()
     }
 
@@ -188,6 +206,40 @@ enum PaletteInteractionTests {
         try TestSupport.expect(!vm.isNamingStack && vm.stackNameDraft.isEmpty && store.stacks.count == 2,
                                "Cancelling a stack name does not write storage")
         vm.closeMenu()
+        await store.waitForSearchMetadata()
+    }
+
+    private static func imageShareActions(in directory: URL) async throws {
+        let store = ClipboardStore(directory: directory.appendingPathComponent("store"))
+        store.load()
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)!
+        var pixel = [28, 126, 255, 255]
+        bitmap.setPixel(&pixel, atX: 0, y: 0)
+        let png = bitmap.representation(using: .png, properties: [:])!
+        guard await store.addImage(png, sourceBundleID: nil), let captured = store.items.first else {
+            throw TestSupport.Failure(description: "The captured image enters the clipboard")
+        }
+        let photoURL = directory.appendingPathComponent("photo.png")
+        let documentURL = directory.appendingPathComponent("document.txt")
+        try write(png, to: photoURL)
+        try write(Data("document".utf8), to: documentURL)
+        let photo = store.addFiles([photoURL], sourceBundleID: nil)!
+        let document = store.addFiles([documentURL], sourceBundleID: nil)!
+        let text = store.addText("text", kind: .text, sourceBundleID: nil)!
+        let core = AppCore(clipboardStore: store)
+        let vm = PaletteViewModel(core: core)
+        try await ready(vm)
+        for (item, canShare) in [(captured, true), (photo, true), (document, false), (text, false)] {
+            vm.openActions(for: item.id)
+            let offersShare = vm.menuActions.contains { action in
+                guard case .shareImage(let target) = action else { return false }
+                return target.id == item.id
+            }
+            try TestSupport.expect(offersShare == canShare, "Only images offer sharing")
+        }
         await store.waitForSearchMetadata()
     }
 
@@ -452,6 +504,7 @@ enum PaletteInteractionTests {
         try await TestSupport.withTemporaryDirectory { root in
             try await navigation(in: root.appendingPathComponent("navigation"))
             try await naming(in: root.appendingPathComponent("naming"))
+            try await imageShareActions(in: root.appendingPathComponent("image-share"))
             try await previewCopyAvailability(in: root.appendingPathComponent("preview-copy"))
             try await permissionSensitiveCopy(in: root.appendingPathComponent("permission-copy"))
             try await paginationAndRaces(in: root.appendingPathComponent("pagination"))

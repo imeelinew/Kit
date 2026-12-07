@@ -227,6 +227,24 @@ final class AppCore {
         }
     }
 
+    func shareImage(_ item: ClipboardItem) {
+        guard item.hasImagePreview, windowController.isVisible else { return }
+        startTransfer { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            if item.isFileBacked {
+                guard let access = await ClipboardFileAccess.acquire(item, store: clipboardStore),
+                    let url = access.urls.first, !Task.isCancelled else { return }
+                windowController.showImageSharePicker(for: url, fileAccess: access)
+            } else if let url = clipboardStore.imageURL(for: item),
+                ClipboardFileAccess.availability(of: url) == .available
+            {
+                windowController.showImageSharePicker(for: url as NSURL)
+            } else {
+                ClipboardFileAccess.showUnavailable()
+            }
+        }
+    }
+
     func revealClipboardItem(_ item: ClipboardItem, dismissPalette: Bool = true) {
         if item.isFileBacked {
             startTransfer { [weak self] in

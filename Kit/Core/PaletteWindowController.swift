@@ -11,6 +11,10 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private(set) var isPresenting = false
     private var hiding = false
     private var modalAlertDepth = 0
+    private var sharePicker: NSSharingServicePicker?
+    private var sharePickerFileAccess: FileAccessLease?
+    // Keep security scopes open after the picker hands the file to a service
+    private var activeShareFileAccess: [NSSharingService: FileAccessLease] = [:]
     private(set) var previousApp: NSRunningApplication?
     private var previousTextField: TextFieldPasteTarget?
 
@@ -115,6 +119,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         presentationTask?.cancel()
         presentationTask = nil
         isPresenting = false
+        sharePicker?.close()
         // AppKit can redraw the parent while a popover closes or restores focus. Mask it
         // before any teardown, and keep it masked until show() has prepared the next frame.
         panel?.alphaValue = 0
@@ -156,8 +161,22 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, modalAlertDepth == 0 else { return }
+        guard isVisible, !hiding, modalAlertDepth == 0, sharePicker == nil else { return }
         core.hidePalette(restoreFocus: false)
+    }
+
+    func showImageSharePicker(for url: NSURL, fileAccess: FileAccessLease? = nil) {
+        guard let panel, panel.isVisible, let view = panel.contentView else { return }
+        sharePicker?.close()
+        let picker = NSSharingServicePicker(items: [url])
+        picker.delegate = self
+        sharePickerFileAccess = fileAccess
+        sharePicker = picker
+        let anchor = NSRect(
+            x: view.bounds.maxX - Theme.Size.bottomBarHeight,
+            y: view.isFlipped ? view.bounds.maxY - Theme.Size.bottomBarHeight : view.bounds.minY,
+            width: 1, height: Theme.Size.bottomBarHeight)
+        picker.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
     }
 
     /// The delete confirmation takes key focus. Keep the palette up until that alert closes.
@@ -204,5 +223,32 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private func targetScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
+}
+
+extension PaletteWindowController: @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+    func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker, delegateFor sharingService: NSSharingService
+    ) -> (any NSSharingServiceDelegate)? { self }
+
+    func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?
+    ) {
+        guard sharePicker === sharingServicePicker else { return }
+        if let service, let access = sharePickerFileAccess {
+            activeShareFileAccess[service] = access
+        }
+        sharePickerFileAccess = nil
+        sharePicker = nil
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        activeShareFileAccess[sharingService] = nil
+    }
+
+    func sharingService(
+        _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error
+    ) {
+        activeShareFileAccess[sharingService] = nil
     }
 }
