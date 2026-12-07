@@ -6,6 +6,15 @@
         <description>Sparkle appcast for Kit</description>
         <language>en</language>
         <item>
+            <title>0.6.0</title>
+            <pubDate>Mon, 07 Dec 2026 09:49:53 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>330</sparkle:version>
+            <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.6.0/Kit-0.6.0.zip" length="5696506" type="application/octet-stream" sparkle:edSignature="HTmHHr2esV9kZwO80biUixRYwMhUJNFCrGp43GhiRSkEMjAyRm5ET7PS6Igf43chZdX+pydwRX2kW+uVurA2CA=="/>
+        </item>
+        <item>
             <title>0.5.3</title>
             <pubDate>Fri, 13 Nov 2026 08:04:44 +0000</pubDate>
             <link>https://github.com/imeelinew/Kit</link>
