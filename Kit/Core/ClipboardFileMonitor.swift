@@ -31,21 +31,29 @@ extension ClipboardStore {
 
     /// Inspect persisted references too, so replacements made while Kit was closed invalidate OCR
     func refreshFileReferences() async {
-        guard let stmt = prepare("\(ClipboardSQLite.itemSelection) WHERE file_urls IS NOT NULL AND file_is_image = 1")
+        guard let stmt = prepare("""
+            SELECT id, kind, text, image_path, created_at, source_app,
+                   image_fingerprint, custom_title, first_copied_at,
+                   ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count,
+                   file_urls, file_is_image, file_signature
+            FROM items WHERE file_urls IS NOT NULL AND file_is_image = 1
+            """)
         else { return }
-        var references: [ClipboardItem] = []
+        var references: [(item: ClipboardItem, signature: String?)] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            if let item = ClipboardSQLite.row(stmt) { references.append(item) }
+            if let item = ClipboardSQLite.row(stmt) {
+                references.append((item, ClipboardSQLite.columnString(stmt, 16)))
+            }
         }
         sqlite3_finalize(stmt)
-        for item in references {
+        for entry in references {
             guard !Task.isCancelled else { return }
-            await refreshFileReference(item)
+            await refreshFileReference(entry.item, knownSignature: entry.signature)
         }
         startImageOCRWorkerIfNeeded()
     }
 
-    func refreshFileReference(_ item: ClipboardItem) async {
+    func refreshFileReference(_ item: ClipboardItem, knownSignature: String? = nil) async {
         guard item.isFileBacked, item.hasImagePreview, let url = imageURL(for: item) else { return }
         let generation = captureGeneration
         let bookmarks = fileBookmarks(for: item.id)
@@ -58,7 +66,9 @@ extension ClipboardStore {
         }.value
         defer { withExtendedLifetime(snapshot.0) {} }
         guard !Task.isCancelled, generation == captureGeneration else { return }
-        if reconcileFileSource(item, signature: snapshot.1) { startImageOCRWorkerIfNeeded() }
+        if knownSignature != snapshot.1, reconcileFileSource(item, signature: snapshot.1) {
+            startImageOCRWorkerIfNeeded()
+        }
         if snapshot.2 { NotificationCenter.default.post(name: ImageThumbnail.fileDidChange, object: nil) }
     }
 

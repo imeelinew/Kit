@@ -73,8 +73,13 @@ enum Pinyin {
             characters.countLimit = 4096
         }
 
+        private static let emptyIndex = SourceIndex(
+            forms: SearchForms(full: "", initials: ""),
+            sourceRanges: [], fullEnds: [], initialEnds: [])
+
         func index(for text: String) -> SourceIndex? {
             guard !Task.isCancelled else { return nil }
+            guard containsHan(text) else { return Self.emptyIndex }
             let key = Data(text.utf8) as NSData
             if let hit = sources.object(forKey: key) { return hit.value }
             var full = ""
@@ -133,14 +138,13 @@ enum Pinyin {
 
     /// True when `query` is ASCII letters/spaces/apostrophes — the shape of typed pinyin.
     static func queryLooksLatin(_ query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
         var sawLetter = false
-        for scalar in trimmed.unicodeScalars {
-            if CharacterSet.letters.contains(scalar) {
-                guard scalar.value <= 127 else { return false }
+        for byte in query.utf8 {
+            if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
                 sawLetter = true
-            } else if !(CharacterSet.whitespaces.contains(scalar) || scalar == "'") {
+            } else if byte == 32 || byte == 9 || byte == 10 || byte == 13 || byte == 39 {
+                continue
+            } else {
                 return false
             }
         }
@@ -173,22 +177,24 @@ enum Pinyin {
     }
 
     static func containsHan(_ text: String) -> Bool {
-        text.contains(where: containsHan)
+        if text.utf8.allSatisfy({ $0 < 0x80 }) { return false }
+        return text.unicodeScalars.contains(where: isHan)
     }
 
-    private static func compact(_ string: String) -> String {
+    static func compact(_ string: String) -> String {
         string.lowercased().filter(\.isLetter)
     }
 
-    private static func containsHan(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF,
-                0x20000...0x2FA1F:
-                return true
-            default:
-                return false
-            }
+    static func isHan(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F:
+            return true
+        default:
+            return false
         }
+    }
+
+    private static func containsHan(_ character: Character) -> Bool {
+        character.unicodeScalars.contains(where: isHan)
     }
 }

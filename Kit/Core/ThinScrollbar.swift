@@ -61,6 +61,7 @@ class KitScrollView: NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            cancelSmoothScroll()
             styleObserver = nil
             previousGeometry = nil
             indicator.reset()
@@ -102,7 +103,10 @@ class KitScrollView: NSScrollView {
         edgeDissolve.apply(to: contentView, mask: edgeMask, content: content)
     }
 
+    func cancelSmoothScroll() {}
+
     func scroll(toFraction fraction: CGFloat) {
+        cancelSmoothScroll()
         let clip = contentView
         var probe = clip.bounds
         probe.origin.y = -1_000_000_000
@@ -242,11 +246,19 @@ private final class ThinScrollbarView: NSView {
     }
 
     private func set(_ layer: CALayer, frame: CGRect, opacity: Float, color: CGColor, animation: Motion?) {
-        let targets: [(String, Any)] = [
-            ("bounds.size.width", frame.width), ("position.x", frame.midX),
-            ("cornerRadius", frame.width / 2), ("opacity", opacity), ("backgroundColor", color)]
-        let presentation = layer.presentation() ?? layer
-        let starts = targets.map { presentation.value(forKeyPath: $0.0) }
+        let targets: [(String, Any)]
+        let starts: [Any?]
+        if animation != nil {
+            targets = [
+                ("bounds.size.width", frame.width), ("position.x", frame.midX),
+                ("cornerRadius", frame.width / 2), ("opacity", opacity), ("backgroundColor", color),
+            ]
+            let presentation = layer.presentation() ?? layer
+            starts = targets.map { presentation.value(forKeyPath: $0.0) }
+        } else {
+            targets = []
+            starts = []
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.bounds = CGRect(origin: .zero, size: frame.size)

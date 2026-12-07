@@ -3,23 +3,23 @@ import SwiftUI
 
 @MainActor
 private struct PinnedCardBackground: View {
-    var body: some View {
-        Canvas { context, size in
-            let tile: CGFloat = 8
-            var squares = Path()
-            for row in 0..<Int(ceil(size.height / tile)) {
-                for column in stride(from: row % 2, to: Int(ceil(size.width / tile)), by: 2) {
-                    squares.addRect(CGRect(
-                        x: CGFloat(column) * tile, y: CGFloat(row) * tile,
-                        width: tile, height: tile))
-                }
-            }
-            context.fill(squares, with: .color(Color(white: 0.82)))
+    private static let tileImage: Image = {
+        let img = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            NSColor(white: 0.94, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 16, height: 16))
+            NSColor(white: 0.82, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 8, height: 8))
+            NSBezierPath.fill(NSRect(x: 8, y: 8, width: 8, height: 8))
+            return true
         }
-        .background(Color(white: 0.94))
-        .compositingGroup()
-        .opacity(0.65)
-        .ignoresSafeArea()
+        return Image(nsImage: img)
+    }()
+
+    var body: some View {
+        Rectangle()
+            .fill(ImagePaint(image: Self.tileImage))
+            .opacity(0.65)
+            .ignoresSafeArea()
     }
 }
 

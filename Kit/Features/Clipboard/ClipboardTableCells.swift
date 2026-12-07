@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import QuartzCore
 
 final class ClipboardSectionCellView: NSTableCellView {
@@ -87,13 +88,19 @@ final class ClipboardItemCellView: NSTableCellView {
         }
     }
 
+    private final class FixedTitleField: NSTextField {
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+    }
+
     private let highlightView = HighlightView()
     private let thumbnailView = ClipboardThumbnailView()
     private let missingFileIndicator = NSImageView()
     private var titleTrailingConstraint: NSLayoutConstraint!
     private var fileStatusTask: Task<Void, Never>?
 
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = FixedTitleField(labelWithString: "")
     private var fullTitle = NSAttributedString(string: "")
     private var standardConstraints: [NSLayoutConstraint] = []
     private var imageConstraints: [NSLayoutConstraint] = []
@@ -112,6 +119,9 @@ final class ClipboardItemCellView: NSTableCellView {
     private var selectionBeganAt: CFTimeInterval?
     private static let titleFont = ClipboardPreviewFont.regular(
         ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize + 1)
+    private static let missingFileSymbol = NSImage(
+        systemSymbolName: "exclamationmark.octagon", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -142,8 +152,7 @@ final class ClipboardItemCellView: NSTableCellView {
         addSubview(thumbnailView)
         addSubview(titleLabel)
 
-        missingFileIndicator.image = NSImage(systemSymbolName: "exclamationmark.octagon", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        missingFileIndicator.image = Self.missingFileSymbol
         missingFileIndicator.contentTintColor = .secondaryLabelColor
         missingFileIndicator.translatesAutoresizingMaskIntoConstraints = false
         missingFileIndicator.isHidden = true
@@ -335,40 +344,63 @@ final class ClipboardItemCellView: NSTableCellView {
             font: Self.titleFont)
     }
 
+    private static let ellipsisText = NSAttributedString(
+        string: "…", attributes: [.font: titleFont, .foregroundColor: NSColor.labelColor])
+    private static let ellipsisWidth: CGFloat = {
+        let line = CTLineCreateWithAttributedString(ellipsisText)
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }()
+
     private static func truncatedTitle(
         _ full: NSAttributedString, toFit width: CGFloat, fromHead: Bool, font: NSFont
     ) -> NSAttributedString {
-        guard full.size().width > width else { return full }
-        let ellipsis = NSAttributedString(
-            string: "…", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
-        let source = full.string
-        let boundaries = Array(source.indices) + [source.endIndex]
-        let count = boundaries.count - 1
-        var best: NSAttributedString = ellipsis
-        var low = 0
-        var high = count
+        guard full.length > 0 else { return full }
+        let line = CTLineCreateWithAttributedString(full)
+        let fullWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        guard fullWidth > width else { return full }
 
-        while low <= high {
-            let kept = (low + high) / 2
-            let range = fromHead
-                ? NSRange(boundaries[count - kept]..<source.endIndex, in: source)
-                : NSRange(source.startIndex..<boundaries[kept], in: source)
-            let candidate = NSMutableAttributedString(attributedString: ellipsis)
-            let visible = full.attributedSubstring(from: range)
-            if fromHead {
-                candidate.append(visible)
-            } else {
-                candidate.setAttributedString(visible)
-                candidate.append(ellipsis)
+        let available = max(0, width - ellipsisWidth)
+        guard available > 0 else { return ellipsisText }
+        let nsString = full.string as NSString
+        let length = full.length
+
+        if fromHead {
+            let dropX = fullWidth - available
+            var start = CTLineGetStringIndexForPosition(line, CGPoint(x: dropX, y: 0))
+            if start == kCFNotFound { start = length }
+            start = max(0, min(length, start))
+            if start < length {
+                let cluster = nsString.rangeOfComposedCharacterSequence(at: start)
+                if cluster.location < start { start = NSMaxRange(cluster) }
             }
-            if candidate.size().width <= width {
-                best = candidate
-                low = kept + 1
-            } else {
-                high = kept - 1
+            while start < length {
+                let offset = CTLineGetOffsetForStringIndex(line, start, nil)
+                if fullWidth - offset <= available + 0.25 { break }
+                start = NSMaxRange(nsString.rangeOfComposedCharacterSequence(at: start))
             }
+            guard start < length else { return ellipsisText }
+            let result = NSMutableAttributedString(attributedString: ellipsisText)
+            result.append(full.attributedSubstring(from: NSRange(location: start, length: length - start)))
+            return result
+        } else {
+            var end = CTLineGetStringIndexForPosition(line, CGPoint(x: available, y: 0))
+            if end == kCFNotFound { end = 0 }
+            end = max(0, min(length, end))
+            if end > 0, end < length {
+                let cluster = nsString.rangeOfComposedCharacterSequence(at: end)
+                if cluster.location < end { end = cluster.location }
+            }
+            while end > 0 {
+                let offset = CTLineGetOffsetForStringIndex(line, end, nil)
+                if offset <= available + 0.25 { break }
+                end = nsString.rangeOfComposedCharacterSequence(at: end - 1).location
+            }
+            guard end > 0 else { return ellipsisText }
+            let result = NSMutableAttributedString(
+                attributedString: full.attributedSubstring(from: NSRange(location: 0, length: end)))
+            result.append(ellipsisText)
+            return result
         }
-        return best
     }
 
     private static func listTitle(
@@ -592,39 +624,69 @@ private final class ClipboardThumbnailView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private static let kindSymbols: [ClipboardItem.Kind: NSImage] = {
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        var map: [ClipboardItem.Kind: NSImage] = [:]
+        for kind in [ClipboardItem.Kind.text, .markdown, .link, .path, .image, .file] {
+            if let img = NSImage(systemSymbolName: kind.symbolName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+            {
+                img.isTemplate = true
+                map[kind] = img
+            }
+        }
+        return map
+    }()
+
+    private let imageLayer = CALayer()
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        layer?.contentsScale = window?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? 2
+        layer?.contentsScale = scale
+        imageLayer.contentsScale = scale
         refreshAppearance()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        layer?.contentsScale = window?.backingScaleFactor ?? 2
-        needsDisplay = true
+        let scale = window?.backingScaleFactor ?? 2
+        layer?.contentsScale = scale
+        imageLayer.contentsScale = scale
+        layoutImageLayer()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard let image = displayedImage, image.size.width > 0, image.size.height > 0 else {
+    override func layout() {
+        super.layout()
+        layoutImageLayer()
+    }
+
+    private func layoutImageLayer() {
+        guard let image = displayedImage, image.size.width > 0, image.size.height > 0,
+            bounds.width > 0, bounds.height > 0
+        else {
+            imageLayer.isHidden = true
             return
+        }
+        if imageLayer.superlayer == nil {
+            imageLayer.masksToBounds = true
+            imageLayer.contentsGravity = .resizeAspectFill
+            layer?.addSublayer(imageLayer)
         }
         let factor = min(bounds.width / image.size.width, bounds.height / image.size.height)
         let size = NSSize(width: image.size.width * factor, height: image.size.height * factor)
         let destination = NSRect(
             x: bounds.minX, y: bounds.midY - size.height / 2,
             width: size.width, height: size.height)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current?.imageInterpolation = .high
         let radius = min(Theme.Radius.thumbnail, min(size.width, size.height) / 2)
-        let outline = NSBezierPath(roundedRect: destination, xRadius: radius, yRadius: radius)
-        outline.addClip()
-        NSColor.labelColor.withAlphaComponent(0.04).setFill()
-        outline.fill()
-        image.draw(
-            in: destination, from: .zero, operation: .sourceOver, fraction: 1,
-            respectFlipped: true, hints: nil)
-        NSGraphicsContext.restoreGraphicsState()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.isHidden = false
+        imageLayer.frame = destination
+        imageLayer.cornerRadius = radius
+        imageLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+        imageLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+        CATransaction.commit()
     }
 
     func configure(item: ClipboardItem, imageURL: URL?, store: ClipboardStore? = nil) {
@@ -718,17 +780,13 @@ private final class ClipboardThumbnailView: NSView {
         placeholderKind = kind
         displayedImage = nil
         displayedFileIcon = nil
-        layer?.contents = nil
+        imageLayer.isHidden = true
+        imageLayer.contents = nil
         layer?.cornerRadius = Theme.Radius.thumbnail
         layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
-        needsDisplay = true
         symbolView.isHidden = false
         symbolView.contentTintColor = .labelColor
-        let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        let image = NSImage(systemSymbolName: kind.symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration)
-        image?.isTemplate = true
-        symbolView.image = image
+        symbolView.image = Self.kindSymbols[kind]
     }
 
     private func showImage(_ image: NSImage) {
@@ -736,8 +794,7 @@ private final class ClipboardThumbnailView: NSView {
         displayedFileIcon = nil
         symbolView.isHidden = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.contents = nil
-        needsDisplay = true
+        layoutImageLayer()
     }
 
     private func showFileIcon(_ image: NSImage) {
@@ -745,10 +802,10 @@ private final class ClipboardThumbnailView: NSView {
         symbolHeightConstraint.constant = Theme.Size.rowIcon
         displayedImage = nil
         displayedFileIcon = image
-        layer?.contents = nil
+        imageLayer.isHidden = true
+        imageLayer.contents = nil
         layer?.cornerRadius = Theme.Radius.thumbnail
         layer?.backgroundColor = NSColor.clear.cgColor
-        needsDisplay = true
         symbolView.isHidden = false
         symbolView.contentTintColor = nil
         image.isTemplate = false

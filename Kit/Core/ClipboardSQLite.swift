@@ -22,6 +22,13 @@ enum ClipboardSQLite {
         FROM items
         """
 
+    static let itemSelectionWithRowID = """
+        SELECT id, kind, text, image_path, created_at, source_app,
+               image_fingerprint, custom_title, first_copied_at,
+               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count, file_urls, file_is_image, rowid
+        FROM items
+        """
+
     static func transaction(in db: OpaquePointer?, _ body: () -> Bool) -> Bool {
         guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
         if body(), sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK { return true }
@@ -118,7 +125,7 @@ enum ClipboardSQLite {
     }
 
     static func encodedFileURLs(_ urls: [URL]) -> String? {
-        guard let data = try? JSONEncoder().encode(urls.map(\.absoluteString)) else {
+        guard let data = try? JSONSerialization.data(withJSONObject: urls.map(\.absoluteString)) else {
             return nil
         }
         return String(data: data, encoding: .utf8)
@@ -129,7 +136,7 @@ enum ClipboardSQLite {
     ) -> [URL]? {
         guard let raw else { return kind == .file ? nil : [] }
         guard let data = raw.data(using: .utf8),
-            let values = try? JSONDecoder().decode([String].self, from: data)
+            let values = (try? JSONSerialization.jsonObject(with: data)) as? [String]
         else { return nil }
         var urls: [URL] = []
         urls.reserveCapacity(values.count)
@@ -137,14 +144,9 @@ enum ClipboardSQLite {
             guard let url = URL(string: value), url.isFileURL else { return nil }
             urls.append(url.standardizedFileURL)
         }
-        if kind == .file {
-            return urls.isEmpty ? nil : urls
-        }
-        if kind == .image, imagePath == nil {
-            return urls.count == 1 ? urls : nil
-        }
-        if !urls.isEmpty { return nil }
-        return urls
+        if kind == .file { return urls.isEmpty ? nil : urls }
+        if kind == .image, imagePath == nil { return urls.count == 1 ? urls : nil }
+        return urls.isEmpty ? urls : nil
     }
 
     static func columnString(_ stmt: OpaquePointer?, _ index: Int32) -> String? {
@@ -158,12 +160,15 @@ extension ClipboardSQLite {
     private struct Schema {
         let database: OpaquePointer
 
-        private static let currentUserVersion = 2
+        private static var currentUserVersion: Int32 {
+            Int32(300 + ClipboardImageTextRecognition.version)
+        }
 
         func prepare() -> Bool {
-            guard execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=1000;"),
-                execute(Self.coreSchema), let tableInfo = itemsTableInfo()
+            guard execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=1000;")
             else { return false }
+            if userVersion() == Self.currentUserVersion { return true }
+            guard execute(Self.coreSchema), let tableInfo = itemsTableInfo() else { return false }
             let hadItemsFTS = tableExists("items_fts")
             let hadImageOCRFTS = tableExists("image_ocr_fts")
             return ClipboardSQLite.transaction(in: database) {
@@ -189,12 +194,9 @@ extension ClipboardSQLite {
                     """)
                 else { return false }
 
-                let rebuiltItemsTable: Bool
-                if !tableInfo.hasIntegerPrimaryKey {
+                let rebuiltItemsTable = !tableInfo.hasIntegerPrimaryKey
+                if rebuiltItemsTable {
                     guard rebuildItemsWithIntegerPrimaryKey() else { return false }
-                    rebuiltItemsTable = true
-                } else {
-                    rebuiltItemsTable = false
                 }
 
                 guard execute(Self.coreIndexes),
@@ -219,6 +221,15 @@ extension ClipboardSQLite {
                 }
                 return execute("PRAGMA user_version = \(Self.currentUserVersion);")
             }
+        }
+
+        private func userVersion() -> Int32 {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(database, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK,
+                sqlite3_step(stmt) == SQLITE_ROW
+            else { return 0 }
+            return sqlite3_column_int(stmt, 0)
         }
 
         private struct TableInfo {
@@ -362,8 +373,9 @@ extension ClipboardSQLite {
         private static let coreIndexes = """
             CREATE INDEX IF NOT EXISTS items_created_at ON items(created_at);
             CREATE INDEX IF NOT EXISTS items_kind ON items(kind);
-            CREATE INDEX IF NOT EXISTS items_text_content
-              ON items(text, created_at DESC) WHERE kind != 'image';
+            DROP INDEX IF EXISTS items_text_content;
+            CREATE INDEX IF NOT EXISTS items_custom_title
+              ON items(custom_title) WHERE custom_title IS NOT NULL;
             CREATE UNIQUE INDEX IF NOT EXISTS items_image_fingerprint
               ON items(image_fingerprint) WHERE image_fingerprint IS NOT NULL;
             CREATE INDEX IF NOT EXISTS items_image_path
@@ -376,8 +388,7 @@ extension ClipboardSQLite {
               WHERE text IS NOT NULL AND kind != 'image' AND file_urls IS NULL;
             CREATE INDEX IF NOT EXISTS items_file_source
               ON items(file_urls, source_app) WHERE file_urls IS NOT NULL;
-            CREATE INDEX IF NOT EXISTS items_owned_image
-              ON items(created_at) WHERE kind = 'image' AND image_path IS NOT NULL;
+            DROP INDEX IF EXISTS items_owned_image;
             """
 
         private static let searchSchema = """

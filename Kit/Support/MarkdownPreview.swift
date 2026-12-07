@@ -1,93 +1,61 @@
 import AppKit
 import SwiftUI
 
-/// Lives outside `MarkdownPreview` so the byte-bounded parse cache is not MainActor-isolated.
 private enum MarkdownPreviewCache {
-    final class Key: NSObject {
-        let source: String
-        let fontSize: CGFloat?
-
-        init(source: String, fontSize: CGFloat?) {
-            self.source = source
-            self.fontSize = fontSize
-        }
-
-        override var hash: Int {
-            var hasher = Hasher()
-            hasher.combine(source)
-            hasher.combine(fontSize)
-            return hasher.finalize()
-        }
-
-        override func isEqual(_ object: Any?) -> Bool {
-            guard let other = object as? Key else { return false }
-            return source == other.source && fontSize == other.fontSize
-        }
-    }
-
-    final class Entry: NSObject {
+    final class Entry {
         let markdown: NSAttributedString?
-        init(markdown: NSAttributedString?) { self.markdown = markdown }
+        init(_ markdown: NSAttributedString?) { self.markdown = markdown }
     }
 
-    // NSCache synchronizes access, entries are immutable after insertion
     final class Store: @unchecked Sendable {
-        let values = NSCache<Key, Entry>()
+        let values: NSCache<NSString, Entry> = {
+            let c = NSCache<NSString, Entry>()
+            c.totalCostLimit = 16 * 1024 * 1024
+            return c
+        }()
     }
 
-    static let shared: Store = {
-        let cache = Store()
-        cache.values.totalCostLimit = 16 * 1024 * 1024
-        return cache
-    }()
+    static let shared = Store()
+
+    static func key(source: String, fontSize: CGFloat?) -> NSString {
+        "\(fontSize.map { Int(($0 * 10).rounded()) } ?? -1)|\(source)" as NSString
+    }
 }
 
-/// GitHub-flavored Markdown preview for stored Markdown items. Parsed documents are cached in
-/// `MarkdownPreviewCache` so first-frame layout and search highlight updates never flash or jump.
+/// GitHub-flavored Markdown preview for stored Markdown items.
 struct MarkdownPreview: View, Equatable {
     let source: String
     var query: String = ""
     var fontSize: CGFloat? = nil
 
-    private enum Rendered {
-        case plainText
-        case appKit(NSAttributedString)
-    }
-
     nonisolated static func prewarm(_ source: String, fontSize: CGFloat? = nil) {
         _ = render(source, fontSize: fontSize)
     }
 
-    private nonisolated static func render(
-        _ source: String,
-        fontSize: CGFloat?
-    ) -> Rendered {
-        let key = MarkdownPreviewCache.Key(source: source, fontSize: fontSize)
-        let markdown: NSAttributedString?
+    private nonisolated static func render(_ source: String, fontSize: CGFloat?) -> NSAttributedString? {
+        let key = MarkdownPreviewCache.key(source: source, fontSize: fontSize)
         if let cached = MarkdownPreviewCache.shared.values.object(forKey: key) {
-            markdown = cached.markdown
-        } else {
-            markdown = MarkdownAttributedRenderer.render(source, basePointSize: fontSize)
-            MarkdownPreviewCache.shared.values.setObject(
-                MarkdownPreviewCache.Entry(markdown: markdown), forKey: key,
-                cost: max(source.utf8.count, markdown?.length ?? 0))
+            return cached.markdown
         }
-        if let markdown { return .appKit(markdown) }
-        return .plainText
+        let markdown = MarkdownAttributedRenderer.render(source, basePointSize: fontSize)
+        MarkdownPreviewCache.shared.values.setObject(
+            MarkdownPreviewCache.Entry(markdown), forKey: key,
+            cost: max(source.utf8.count, markdown?.length ?? 0))
+        return markdown
     }
 
     var body: some View {
-        switch Self.render(source, fontSize: fontSize) {
-        case .appKit(let value):
-            AttributedTextPreview(
-                nsAttributed: SearchHighlight.applying(to: value, query: query),
-                contentID: PreviewContentID(source: source, query: query),
-                fontSize: fontSize)
-        case .plainText:
-            AttributedTextPreview(
-                attributed: SearchHighlight.attributed(source, query: query),
-                contentID: PreviewContentID(source: source, query: query),
-                fontSize: fontSize)
+        let attributed: NSAttributedString
+        if let markdown = Self.render(source, fontSize: fontSize) {
+            attributed = SearchHighlight.applying(to: markdown, query: query)
+        } else {
+            let size = fontSize ?? NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+            attributed = SearchHighlight.nsAttributed(
+                source, query: query, font: ClipboardPreviewFont.regular(ofSize: size))
         }
+        return AttributedTextPreview(
+            nsAttributed: attributed,
+            contentID: PreviewContentID(source: source, query: query),
+            fontSize: fontSize)
     }
 }

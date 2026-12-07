@@ -222,6 +222,7 @@ final class ClipboardManager {
         // `NSImage` understands additional browser and AppKit representations (including
         // promised data) that are not necessarily declared as a UTI conforming to `public.image`.
         if imageData == nil,
+            pasteboard.canReadObject(forClasses: [NSImage.self], options: nil),
             let image = (pasteboard.readObjects(forClasses: [NSImage.self], options: nil)
                 as? [NSImage])?.first,
             let tiff = image.tiffRepresentation, !tiff.isEmpty

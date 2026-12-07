@@ -96,6 +96,10 @@ final class ClipboardStore {
     @ObservationIgnored var upsertMembershipStmt: OpaquePointer?
     @ObservationIgnored var deleteMembershipStmt: OpaquePointer?
     @ObservationIgnored var pendingSearchMetadata: [SearchMetadataUpdate] = []
+    @ObservationIgnored var inFlightSearchMetadataIDs: Set<ClipboardItem.ID> = []
+    @ObservationIgnored var residentRowIDs: [ClipboardItem.ID: Int64] = [:]
+    @ObservationIgnored var hasLoadedResidentItems = false
+    @ObservationIgnored var loadedDataVersion: Int32 = -1
     @ObservationIgnored var searchMetadataTask: Task<Void, Never>?
     @ObservationIgnored var imageOCRTask: Task<Void, Never>?
     @ObservationIgnored var fileRefreshTask: Task<Void, Never>?
@@ -167,13 +171,20 @@ final class ClipboardStore {
         guard let stmt = loadStmt else { return }
         ClipboardSQLite.bindInt(Self.memoryWindow, to: stmt, at: 1)
         var loaded: [ClipboardItem] = []
+        var rowIDs: [ClipboardItem.ID: Int64] = [:]
         var status = sqlite3_step(stmt)
         while status == SQLITE_ROW {
-            if let item = ClipboardSQLite.row(stmt) { loaded.append(item) }
+            if let item = ClipboardSQLite.row(stmt) {
+                loaded.append(item)
+                rowIDs[item.id] = sqlite3_column_int64(stmt, 16)
+            }
             status = sqlite3_step(stmt)
         }
         ClipboardSQLite.reset(stmt)
         guard status == SQLITE_DONE else { return }
+        residentRowIDs = rowIDs
+        hasLoadedResidentItems = true
+        loadedDataVersion = currentDataVersion()
         items = loaded
         // Age passes while the app isn't running; insert-time pruning alone can't catch that.
         enforceLimits()
@@ -383,6 +394,9 @@ final class ClipboardStore {
             if let copiedImage { try? FileManager.default.removeItem(at: copiedImage) }
             return nil
         }
+        if existing == nil {
+            residentRowIDs[restored.id] = sqlite3_last_insert_rowid(db)
+        }
         discardDeletion()
         if let stackID { stackMembership[restored.id] = stackID }
         items = Array(ClipboardSearch.displayOrder(
@@ -419,6 +433,10 @@ final class ClipboardStore {
         thumbnailWarmTask = nil
         imageOCRRebuildIDs = nil
         pendingSearchMetadata.removeAll()
+        inFlightSearchMetadataIDs.removeAll()
+        residentRowIDs.removeAll()
+        hasLoadedResidentItems = true
+        loadedDataVersion = currentDataVersion()
         discardDeletion()
         hasDeferredHistoryUpdates = false
         unreadStacks.removeAll()
@@ -446,14 +464,34 @@ final class ClipboardStore {
         after cursor: ClipboardSearchCursor?, limit: Int
     ) async -> ClipboardSearchPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let membership = stackMembership
+
+        // Serve empty-query page 1 directly from the in-memory window when synchronized with SQLite
+        if trimmed.isEmpty, cursor == nil, !hasDeferredHistoryUpdates,
+            hasLoadedResidentItems, currentDataVersion() == loadedDataVersion
+        {
+            var matched: [ClipboardItem] = []
+            matched.reserveCapacity(min(limit + 1, items.count))
+            for item in items {
+                if let kind, item.kind != kind { continue }
+                if let stackID, membership[item.id] != stackID { continue }
+                matched.append(item)
+                if matched.count > limit { break }
+            }
+            if matched.count > limit, let last = matched.dropLast().last, let rowID = residentRowIDs[last.id] {
+                return ClipboardSearchPage(
+                    items: Array(matched.prefix(limit)),
+                    nextCursor: ClipboardSearchCursor(lastCopiedAt: last.lastCopiedAt, rowID: rowID))
+            }
+            if items.count < Self.memoryWindow {
+                return ClipboardSearchPage(items: matched, nextCursor: nil)
+            }
+        }
+
         let path = dbURL.path
         let includesImageText = imageTextSearchEnabled
         let imageGeneration = imageTextSearchGeneration
-        let membership = stackMembership
-        let resident = cursor == nil && !trimmed.isEmpty ? items.filter {
-            (kind == nil || $0.kind == kind)
-                && (stackID == nil || membership[$0.id] == stackID)
-        } : []
+        let resident = residentOverlay(for: trimmed, kind: kind, stackID: stackID, cursor: cursor)
         let searchTask = Task.detached(priority: .userInitiated) {
             ClipboardSearch.query(
                 path: path, query: trimmed, kind: kind, stackID: stackID,
@@ -469,6 +507,40 @@ final class ClipboardStore {
             return ClipboardSearchPage(items: [], nextCursor: nil, failed: true)
         }
         return page
+    }
+
+    private func residentOverlay(
+        for query: String, kind: ClipboardItem.Kind?,
+        stackID: ClipboardStack.ID?, cursor: ClipboardSearchCursor?
+    ) -> [ClipboardItem] {
+        guard cursor == nil, !query.isEmpty else { return [] }
+        var pendingIDs = inFlightSearchMetadataIDs
+        for update in pendingSearchMetadata {
+            if let id = UUID(uuidString: update.id) { pendingIDs.insert(id) }
+        }
+        let latinQuery = Pinyin.queryLooksLatin(query)
+        let needsUnicodeCaseScan = query.count < 3 && query.unicodeScalars.contains {
+            $0.value > 127 && !Pinyin.isHan($0)
+        }
+        guard !pendingIDs.isEmpty || latinQuery || needsUnicodeCaseScan else { return [] }
+        let membership = stackMembership
+        return items.filter { item in
+            if let kind, item.kind != kind { return false }
+            if let stackID, membership[item.id] != stackID { return false }
+            if needsUnicodeCaseScan || pendingIDs.contains(item.id) { return true }
+            // Custom titles aren't indexed in the pinyin column; check only titled Han items
+            if latinQuery, let title = item.customTitle, Pinyin.containsHan(title) { return true }
+            return false
+        }
+    }
+
+    func currentDataVersion() -> Int32 {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &stmt, nil) == SQLITE_OK,
+            sqlite3_step(stmt) == SQLITE_ROW
+        else { return -1 }
+        return sqlite3_column_int(stmt, 0)
     }
 
     // MARK: - Internal / Private Helpers
@@ -506,6 +578,7 @@ final class ClipboardStore {
     @discardableResult
     private func insert(_ item: ClipboardItem) -> Bool {
         guard let stmt = insertStmt, bindAndInsert(stmt, item) else { return false }
+        residentRowIDs[item.id] = sqlite3_last_insert_rowid(db)
         publishDeferredHistoryUpdates()
         items = [item] + items.lazy.filter { $0.id != item.id }.prefix(Self.memoryWindow - 1)
         pruneIfDue()
@@ -601,7 +674,7 @@ final class ClipboardStore {
         )
         loadStmt = prepare(
             """
-            \(ClipboardSQLite.itemSelection) ORDER BY created_at DESC, rowid DESC LIMIT ?
+            \(ClipboardSQLite.itemSelectionWithRowID) ORDER BY created_at DESC, rowid DESC LIMIT ?
             """)
         refreshStmt = prepare(
             "UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5, file_is_image = ?8 WHERE id = ?3")
@@ -659,6 +732,7 @@ final class ClipboardStore {
     }
 
     private func closeDatabase() {
+        ClipboardSearch.closeConnections(for: dbURL.path)
         [
             insertStmt, loadStmt, refreshStmt, refreshImageOCRStmt, deleteByIDStmt,
             staleImagesStmt, deleteStaleStmt, imageByFingerprintStmt, textByContentStmt,

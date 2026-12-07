@@ -130,89 +130,51 @@ final class MenuBarController: NSObject {
         let locale = settings.language.locale
         let menu = NSMenu()
 
-        let aboutItem = NSMenuItem(
-            title: AppLocalization.string("About Kit", locale: locale),
-            action: #selector(showAbout),
-            keyEquivalent: ""
-        )
-        aboutItem.target = self
-        menu.addItem(aboutItem)
-
-        let settingsItem = NSMenuItem(
-            title: AppLocalization.string("Settings…", locale: locale),
-            action: #selector(openSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        settingsItem.image = NSImage(systemSymbolName: "gear", accessibilityDescription: nil)
-        if #available(macOS 27.0, *) {
-            // AppKit hides menu images automatically unless visibility is explicit
-            settingsItem.preferredImageVisibility = .visible
+        func item(
+            _ title: String, action: Selector?, key: String = "", symbol: String? = nil,
+            representedObject: Any? = nil
+        ) -> NSMenuItem {
+            let entry = NSMenuItem(
+                title: AppLocalization.string(title, locale: locale),
+                action: action, keyEquivalent: key)
+            entry.target = action == nil ? nil : self
+            entry.representedObject = representedObject
+            if let symbol {
+                entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                if #available(macOS 27.0, *) { entry.preferredImageVisibility = .visible }
+            }
+            return entry
         }
-        menu.addItem(settingsItem)
 
+        menu.addItem(item("About Kit", action: #selector(showAbout)))
+        menu.addItem(item("Settings…", action: #selector(openSettings), key: ",", symbol: "gear"))
         menu.addItem(.separator())
 
         if core.isClipboardPaused {
-            let resumeItem = NSMenuItem(
-                title: AppLocalization.string("Resume Kit", locale: locale),
-                action: #selector(resumeClipboard),
-                keyEquivalent: ""
-            )
-            resumeItem.target = self
-            menu.addItem(resumeItem)
+            menu.addItem(item("Resume Kit", action: #selector(resumeClipboard)))
         } else {
-            let pauseItem = NSMenuItem(
-                title: AppLocalization.string("Pause Kit", locale: locale),
-                action: nil,
-                keyEquivalent: ""
-            )
+            let pauseItem = item("Pause Kit", action: nil)
             let pauseMenu = NSMenu()
-            pauseMenu.addItem(pauseOption("Pause", duration: nil, locale: locale))
+            pauseMenu.addItem(item("Pause", action: #selector(pauseClipboard(_:))))
             pauseMenu.addItem(.separator())
-            pauseMenu.addItem(pauseOption("For 15 Minutes", duration: 15 * 60, locale: locale))
-            pauseMenu.addItem(pauseOption("For 30 Minutes", duration: 30 * 60, locale: locale))
-            pauseMenu.addItem(pauseOption("For 1 Hour", duration: 60 * 60, locale: locale))
-            pauseMenu.addItem(pauseOption("For 3 Hours", duration: 3 * 60 * 60, locale: locale))
-            pauseMenu.addItem(pauseOption("For 8 Hours", duration: 8 * 60 * 60, locale: locale))
+            let durations: [(String, Double)] = [
+                ("For 15 Minutes", 900), ("For 30 Minutes", 1_800),
+                ("For 1 Hour", 3_600), ("For 3 Hours", 10_800), ("For 8 Hours", 28_800),
+            ]
+            for (title, seconds) in durations {
+                pauseMenu.addItem(item(
+                    title, action: #selector(pauseClipboard(_:)),
+                    representedObject: NSNumber(value: seconds)))
+            }
             pauseItem.submenu = pauseMenu
             menu.addItem(pauseItem)
         }
 
         menu.addItem(.separator())
-
-        let updateItem = NSMenuItem(
-            title: AppLocalization.string("Check for Updates", locale: locale),
-            action: #selector(checkForUpdates),
-            keyEquivalent: ""
-        )
-        updateItem.target = self
-        menu.addItem(updateItem)
-
+        menu.addItem(item("Check for Updates", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(
-            title: AppLocalization.string("Quit Kit…", locale: locale),
-            action: #selector(quit),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
-
+        menu.addItem(item("Quit Kit…", action: #selector(quit), key: "q"))
         return menu
-    }
-
-    private func pauseOption(
-        _ title: String, duration: TimeInterval?, locale: Locale
-    ) -> NSMenuItem {
-        let item = NSMenuItem(
-            title: AppLocalization.string(title, locale: locale),
-            action: #selector(pauseClipboard(_:)),
-            keyEquivalent: ""
-        )
-        item.target = self
-        if let duration { item.representedObject = NSNumber(value: duration) }
-        return item
     }
 
     @objc private func pauseClipboard(_ sender: NSMenuItem) {

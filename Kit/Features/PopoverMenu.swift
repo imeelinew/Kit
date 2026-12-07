@@ -17,7 +17,7 @@ enum PopoverMenuIcon: Equatable {
 }
 
 /// Display metadata derived from the same semantic action the palette state machine executes.
-struct PopoverMenuItem {
+struct PopoverMenuItem: Equatable {
     let title: String
     /// User-entered stack names stay literal so they are not looked up as localization keys.
     var verbatimTitle: String? = nil
@@ -230,12 +230,14 @@ final class PaletteMenuOverlayView: NSView {
             self.menuView = menuView
             presentationPending = true
         }
-        menuView?.update(
+        let layoutChanged = menuView?.update(
             items: items, selection: selection, namingRow: namingRow, namingEdit: namingEdit,
             namingText: namingText, locale: locale, onSelect: onSelect, onActivate: onActivate,
-            onRightClick: nextPlacement == 3 ? onRightClick : nil, onNameChange: onNameChange)
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+            onRightClick: nextPlacement == 3 ? onRightClick : nil, onNameChange: onNameChange) ?? true
+        if layoutChanged || presentationPending {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
         schedulePresentation()
     }
 
@@ -427,12 +429,21 @@ private final class NativePopoverMenu: NSGlassEffectView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private var lastItems: [PopoverMenuItem] = []
+    private var lastLocale: Locale?
+    private var lastSelection: Int = -1
+
+    @discardableResult
     func update(
         items: [PopoverMenuItem], selection: Int, namingRow: Int?, namingEdit: StackNameEdit?,
         namingText: String, locale: Locale, onSelect: @escaping (Int) -> Void,
         onActivate: @escaping (Int) -> Void, onRightClick: ((Int) -> Void)?,
         onNameChange: @escaping (String) -> Void
-    ) {
+    ) -> Bool {
+        let structureChanged = rows.count != items.count
+            || self.namingEdit != namingEdit || self.namingRow != namingRow
+        let contentChanged = structureChanged || lastItems != items || lastLocale != locale
+
         if rows.count != items.count {
             rows.forEach { $0.removeFromSuperview() }
             rows = items.map { _ in
@@ -441,16 +452,25 @@ private final class NativePopoverMenu: NSGlassEffectView {
                 return row
             }
         }
-        let reservesIcons = items.contains { $0.icon != nil }
-        for (index, item) in items.enumerated() {
-            let row = rows[index]
-            row.configure(item: item, locale: locale, reservesIcons: reservesIcons)
-            row.selected = index == selection
-            row.onHover = { onSelect(index) }
-            row.onActivate = { onActivate(index) }
-            row.onRightClick = onRightClick.map { handler in { handler(index) } }
-            row.isHidden = index == namingRow
+        if contentChanged {
+            lastItems = items
+            lastLocale = locale
+            let reservesIcons = items.contains { $0.icon != nil }
+            for (index, item) in items.enumerated() {
+                let row = rows[index]
+                row.configure(item: item, locale: locale, reservesIcons: reservesIcons)
+                row.selected = index == selection
+                row.onHover = { onSelect(index) }
+                row.onActivate = { onActivate(index) }
+                row.onRightClick = onRightClick.map { handler in { handler(index) } }
+                row.isHidden = index == namingRow
+            }
+        } else if lastSelection != selection {
+            if rows.indices.contains(lastSelection) { rows[lastSelection].selected = false }
+            if rows.indices.contains(selection) { rows[selection].selected = true }
         }
+        lastSelection = selection
+
         if self.namingEdit != namingEdit || self.namingRow != namingRow {
             nameRow?.removeFromSuperview()
             nameRow = nil
@@ -463,7 +483,8 @@ private final class NativePopoverMenu: NSGlassEffectView {
         self.namingEdit = namingEdit
         self.namingRow = namingRow
         nameRow?.update(text: namingText, edit: namingEdit, locale: locale, onChange: onNameChange)
-        needsLayout = true
+        if structureChanged { needsLayout = true }
+        return structureChanged
     }
 
     override func layout() {
@@ -601,6 +622,18 @@ private final class NativeMenuRow: NSControl {
         needsDisplay = true
     }
 
+    private static let checkmarkImage: NSImage? = {
+        let size = NSFont.preferredFont(forTextStyle: .body).pointSize
+        return NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .regular)
+                .applying(.init(hierarchicalColor: .secondaryLabelColor)))
+    }()
+    private static let truncatingParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
     override func draw(_ dirtyRect: NSRect) {
         if selected {
             NSColor.labelColor.withAlphaComponent(0.10).setFill()
@@ -626,10 +659,7 @@ private final class NativeMenuRow: NSControl {
         }
         var trailing = bounds.width - 8
         if checked {
-            let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: rowFont.pointSize, weight: .regular)
-                    .applying(.init(hierarchicalColor: .secondaryLabelColor)))
-            if let image {
+            if let image = Self.checkmarkImage {
                 image.draw(in: NSRect(x: trailing - 10 - image.size.width / 2,
                     y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height),
                     from: .zero, operation: .sourceOver, fraction: opacity, respectFlipped: true, hints: nil)
@@ -674,13 +704,11 @@ private final class NativeMenuRow: NSControl {
             context.restoreGState()
             return
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
         let height = ceil(rowFont.ascender - rowFont.descender + rowFont.leading)
         (title as NSString).draw(in: NSRect(x: leading, y: (bounds.height - height) / 2,
             width: max(0, trailing - leading), height: height), withAttributes: [
                 .font: rowFont, .foregroundColor: (destructive ? NSColor.systemRed : .labelColor).withAlphaComponent(opacity),
-                .paragraphStyle: paragraph])
+                .paragraphStyle: Self.truncatingParagraph])
     }
 
     override func updateTrackingAreas() {

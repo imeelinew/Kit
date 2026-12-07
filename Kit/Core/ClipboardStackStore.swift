@@ -134,7 +134,8 @@ extension ClipboardStore {
         }
         stacks = loadedStacks
         ClipboardSQLite.execute(
-            "DELETE FROM stack_items WHERE item_id NOT IN (SELECT id FROM items)", in: db)
+            "DELETE FROM stack_items WHERE NOT EXISTS (SELECT 1 FROM items WHERE items.id = stack_items.item_id)",
+            in: db)
         if let stmt = prepare("SELECT item_id, stack_id FROM stack_items") {
             let known = Set(stacks.map(\.id))
             while sqlite3_step(stmt) == SQLITE_ROW {

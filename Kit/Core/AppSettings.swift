@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import Synchronization
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system
@@ -29,17 +30,24 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 /// AppKit strings must use the selected language's .lproj bundle explicitly.
 /// `String(localized:locale:)` only uses its locale for formatting interpolated values.
 enum AppLocalization {
+    private static let enBundle = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
+    private static let zhHansBundle = Bundle.main.path(forResource: "zh-Hans", ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
+    private static let cache = Mutex<[String: [String: String]]>([:])
+
     static func string(_ key: String, locale: Locale) -> String {
-        let language: String?
+        let code: String
+        let bundle: Bundle
         switch locale.identifier {
-        case "en": language = "en"
-        case "zh-Hans": language = "zh-Hans"
-        default: language = nil
+        case "en": (code, bundle) = ("en", enBundle)
+        case "zh-Hans": (code, bundle) = ("zh-Hans", zhHansBundle)
+        default: (code, bundle) = ("main", .main)
         }
-        let bundle = language.flatMap { code in
-            Bundle.main.path(forResource: code, ofType: "lproj").flatMap(Bundle.init(path:))
-        } ?? .main
-        return bundle.localizedString(forKey: key, value: key, table: nil)
+        return cache.withLock { tables in
+            if let hit = tables[code]?[key] { return hit }
+            let value = bundle.localizedString(forKey: key, value: key, table: nil)
+            tables[code, default: [:]][key] = value
+            return value
+        }
     }
 }
 
@@ -131,12 +139,28 @@ enum CopySoundEffect: Int, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class AppSettings {
+    @MainActor
+    private final class Observers<Value> {
+        private var handlers: [UUID: (Value) -> Void] = [:]
+
+        func notify(_ value: Value) {
+            for handler in handlers.values { handler(value) }
+        }
+
+        func add(initial: Value?, _ handler: @escaping (Value) -> Void) -> ObservationToken {
+            let id = UUID()
+            handlers[id] = handler
+            if let initial { handler(initial) }
+            return ObservationToken { [weak self] in self?.handlers.removeValue(forKey: id) }
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var reconcilingLaunchAtLogin = false
-    @ObservationIgnored private var imageTextSearchObservers: [UUID: (Bool) -> Void] = [:]
-    @ObservationIgnored private var updateHistoryAfterActionObservers: [UUID: (Bool) -> Void] = [:]
-    @ObservationIgnored private var languageObservers: [UUID: (AppLanguage) -> Void] = [:]
-    @ObservationIgnored private var showMenuBarIconObservers: [UUID: (Bool) -> Void] = [:]
+    @ObservationIgnored private let imageTextSearchObservers = Observers<Bool>()
+    @ObservationIgnored private let updateHistoryAfterActionObservers = Observers<Bool>()
+    @ObservationIgnored private let languageObservers = Observers<AppLanguage>()
+    @ObservationIgnored private let showMenuBarIconObservers = Observers<Bool>()
 
     private enum Key {
         static let clipboardRetention = "clipboardRetentionDays"
@@ -165,9 +189,7 @@ final class AppSettings {
     var updateHistoryAfterAction: Bool {
         didSet {
             defaults.set(updateHistoryAfterAction, forKey: Key.updateHistoryAfterAction)
-            for observer in updateHistoryAfterActionObservers.values {
-                observer(updateHistoryAfterAction)
-            }
+            updateHistoryAfterActionObservers.notify(updateHistoryAfterAction)
         }
     }
 
@@ -204,18 +226,14 @@ final class AppSettings {
     var imageTextSearchEnabled: Bool {
         didSet {
             defaults.set(imageTextSearchEnabled, forKey: Key.imageTextSearchEnabled)
-            for observer in imageTextSearchObservers.values {
-                observer(imageTextSearchEnabled)
-            }
+            imageTextSearchObservers.notify(imageTextSearchEnabled)
         }
     }
 
     var language: AppLanguage {
         didSet {
             defaults.set(language.rawValue, forKey: Key.language)
-            for observer in languageObservers.values {
-                observer(language)
-            }
+            languageObservers.notify(language)
         }
     }
 
@@ -233,9 +251,7 @@ final class AppSettings {
     var showMenuBarIcon: Bool {
         didSet {
             defaults.set(showMenuBarIcon, forKey: Key.showMenuBarIcon)
-            for observer in showMenuBarIconObservers.values {
-                observer(showMenuBarIcon)
-            }
+            showMenuBarIconObservers.notify(showMenuBarIcon)
         }
     }
 
@@ -263,45 +279,25 @@ final class AppSettings {
     func observeImageTextSearchEnabled(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
-        let id = UUID()
-        imageTextSearchObservers[id] = handler
-        if initial { handler(imageTextSearchEnabled) }
-        return ObservationToken { [weak self] in
-            self?.imageTextSearchObservers.removeValue(forKey: id)
-        }
+        imageTextSearchObservers.add(initial: initial ? imageTextSearchEnabled : nil, handler)
     }
 
     func observeUpdateHistoryAfterAction(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
-        let id = UUID()
-        updateHistoryAfterActionObservers[id] = handler
-        if initial { handler(updateHistoryAfterAction) }
-        return ObservationToken { [weak self] in
-            self?.updateHistoryAfterActionObservers.removeValue(forKey: id)
-        }
+        updateHistoryAfterActionObservers.add(initial: initial ? updateHistoryAfterAction : nil, handler)
     }
 
     func observeLanguage(
         initial: Bool = true, _ handler: @escaping (AppLanguage) -> Void
     ) -> ObservationToken {
-        let id = UUID()
-        languageObservers[id] = handler
-        if initial { handler(language) }
-        return ObservationToken { [weak self] in
-            self?.languageObservers.removeValue(forKey: id)
-        }
+        languageObservers.add(initial: initial ? language : nil, handler)
     }
 
     func observeShowMenuBarIcon(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
-        let id = UUID()
-        showMenuBarIconObservers[id] = handler
-        if initial { handler(showMenuBarIcon) }
-        return ObservationToken { [weak self] in
-            self?.showMenuBarIconObservers.removeValue(forKey: id)
-        }
+        showMenuBarIconObservers.add(initial: initial ? showMenuBarIcon : nil, handler)
     }
 
     var savedClipboardPause: (isPaused: Bool, until: Date?) {

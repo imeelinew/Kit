@@ -33,10 +33,11 @@ struct ClipboardPreview: View {
             (vm.preparedPreview?.matches(item) == true ? vm.preparedPreview : nil)
                 ?? ClipboardPreviewPayload.cached(for: item)
         }
+        let _ = store.revision
         let information = item.map {
             ClipboardInfoSection(
-                item: $0, details: payload?.details ?? .init(), store: store,
-                storeRevision: store.revision, settings: settings)
+                rows: ClipboardInfoSection.makeRows(
+                    item: $0, details: payload?.details ?? .init(), store: store, settings: settings))
         }
         ClipboardPreviewContainer(
             itemID: item?.id, kind: item.map { $0.hasImagePreview ? .image : $0.kind }, informationHeight: information?.contentHeight ?? 0,
@@ -391,22 +392,26 @@ private final class ClipboardPreviewContainerView: NSView {
         self.reduceMotion = reduceMotion
         let hadCurrent = current != nil
         let changed = current?.itemID != itemID
-        if changed, let old = current {
-            old.retireSelection()
-            old.clear()
-            old.removeFromSuperview()
-            current = nil
-        }
         if let itemID, let kind {
-            if current == nil {
+            if let pane = current {
+                if changed { pane.switchItem(to: itemID) }
+                pane.update(kind: kind, informationHeight: informationHeight,
+                            reduceMotion: reduceMotion, locale: locale,
+                            content: content, information: information)
+            } else {
                 let pane = ClipboardPreviewPane(itemID: itemID, kind: kind)
                 pane.frame = bounds
                 addSubview(pane)
                 current = pane
-            }
-            current?.update(kind: kind, informationHeight: informationHeight,
+                pane.update(kind: kind, informationHeight: informationHeight,
                             reduceMotion: reduceMotion, locale: locale,
                             content: content, information: information)
+            }
+        } else if let old = current {
+            old.retireSelection()
+            old.clear()
+            old.removeFromSuperview()
+            current = nil
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -448,7 +453,7 @@ private final class ClipboardPreviewContainerView: NSView {
 }
 
 private final class ClipboardPreviewPane: NSView, PreviewSelectionOwner {
-    let itemID: ClipboardItem.ID
+    private(set) var itemID: ClipboardItem.ID
     private var kind: ClipboardItem.Kind
     private var content = NSHostingController(rootView: AnyView(EmptyView()))
     private let information = PreviewInformationScrollView()
@@ -461,6 +466,20 @@ private final class ClipboardPreviewPane: NSView, PreviewSelectionOwner {
         guard !isRetiring else { return false }
         guard let panel = window as? PalettePanel else { return true }
         return panel.paletteViewModel?.selectedID == itemID
+    }
+
+    func switchItem(to nextID: ClipboardItem.ID) {
+        itemID = nextID
+        isRetiring = false
+        func resetTextView(in view: NSView) {
+            if let text = view as? PreviewTextView {
+                text.setSelectedRange(NSRange(location: 0, length: 0))
+            }
+            view.subviews.forEach { resetTextView(in: $0) }
+        }
+        resetTextView(in: content.view)
+        information.contentView.scroll(to: .zero)
+        information.reflectScrolledClipView(information.contentView)
     }
 
     func retireSelection() {
@@ -533,16 +552,19 @@ private final class ClipboardPreviewPane: NSView, PreviewSelectionOwner {
         super.layout()
         let width = max(0, bounds.width - 40)
         let padding: CGFloat = kind == .image ? 0 : 12
-        // Preserve the original layout proposal and information cap exactly
-        let measured = content.sizeThatFits(in: CGSize(
-            width: width, height: max(0, bounds.height * 0.6 - padding * 2))).height + padding * 2
+        let initialAvailable = max(0, bounds.height * 0.6 - padding * 2)
+        let firstFit = content.sizeThatFits(in: CGSize(width: width, height: initialAvailable))
+        let measured = firstFit.height + padding * 2
         let infoHeight = min(informationHeight, max(bounds.height * 0.4, bounds.height - measured))
         let previewHeight = max(0, bounds.height - infoHeight)
         let available = max(0, previewHeight - padding * 2)
-        let fitted = content.sizeThatFits(in: CGSize(width: width, height: available))
-        content.view.frame = NSRect(x: 20, y: padding, width: width, height: min(available, fitted.height))
-        title.frame = NSRect(x: 26, y: previewHeight + 12 + (28 - title.intrinsicContentSize.height) / 2,
-                             width: max(0, width - 16), height: title.intrinsicContentSize.height)
+        let fittedHeight = abs(available - initialAvailable) < 0.5
+            ? firstFit.height
+            : content.sizeThatFits(in: CGSize(width: width, height: available)).height
+        content.view.frame = NSRect(x: 20, y: padding, width: width, height: min(available, fittedHeight))
+        let titleHeight = title.intrinsicContentSize.height
+        title.frame = NSRect(x: 26, y: previewHeight + 12 + (28 - titleHeight) / 2,
+                             width: max(0, width - 16), height: titleHeight)
         information.frame = NSRect(x: 20, y: previewHeight + 40,
                                     width: width, height: max(0, infoHeight - 40))
     }
@@ -592,25 +614,21 @@ private final class PreviewInformationDocument: NSView {
 struct ClipboardTextPreview: View, Equatable {
     let text: String
     let query: String
-    var fontSize: CGFloat? = nil
 
     var body: some View {
+        let size = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
         AttributedTextPreview(
-            attributed: SearchHighlight.attributed(text, query: query),
-            contentID: PreviewContentID(source: text, query: query), fontSize: fontSize)
+            nsAttributed: SearchHighlight.nsAttributed(
+                text, query: query, font: ClipboardPreviewFont.regular(ofSize: size)),
+            contentID: PreviewContentID(source: text, query: query))
     }
 }
 
 /// Information rows keep their geometry while the complete preview payload loads off-main.
 private struct ClipboardInfoSection: View {
-    let item: ClipboardItem
-    let details: ClipboardPreviewPayload.Details
+    let rows: [InfoRow]
 
-    let store: ClipboardStore
-    let storeRevision: UInt64
-    let settings: AppSettings
-
-    private struct InfoRow: Identifiable {
+    struct InfoRow: Identifiable {
         let label: String
         let value: String
         var localizesValue = false
@@ -618,7 +636,6 @@ private struct ClipboardInfoSection: View {
         var id: String { label }
     }
 
-    /// Relative day name plus exact time ("Today at 1:22:57 AM"); shared because `DateFormatter` is expensive to build.
     @MainActor private static let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -633,7 +650,6 @@ private struct ClipboardInfoSection: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let rows = self.rows
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 HStack(spacing: Theme.Spacing.sm) {
                     Text(LocalizedStringKey(row.label)).foregroundStyle(.secondary)
@@ -665,34 +681,41 @@ private struct ClipboardInfoSection: View {
             }
         }
     }
-    private var rows: [InfoRow] {
+
+    @MainActor
+    static func makeRows(
+        item: ClipboardItem, details: ClipboardPreviewPayload.Details,
+        store: ClipboardStore, settings: AppSettings
+    ) -> [InfoRow] {
+        let locale = settings.language.locale
         var rows: [InfoRow] = []
-        if let source {
-            rows.append(InfoRow(label: "Source", value: source.name, icon: source.icon))
+        if let bundleID = item.sourceBundleID,
+            let url = IconCache.applicationURL(forBundleIdentifier: bundleID)
+        {
+            rows.append(InfoRow(
+                label: "Source", value: url.deletingPathExtension().lastPathComponent,
+                icon: IconCache.icon(forFile: url.path)))
         }
-        rows.append(
-            InfoRow(
-                label: "Type",
-                value: item.typeLabel,
-                localizesValue: true))
+        rows.append(InfoRow(label: "Type", value: item.typeLabel, localizesValue: true))
         if let stackID = store.stackID(for: item.id),
             let stack = store.stacks.first(where: { $0.id == stackID })
         {
-            rows.append(InfoRow(label: "Stack", value: stack.displayName(locale: settings.language.locale)))
+            rows.append(InfoRow(label: "Stack", value: stack.displayName(locale: locale)))
         }
-        // Keep loading geometry stable, then omit metadata that a finished load cannot provide
+        let filePathRow = InfoRow(label: "Path", value: item.fileURLs.map(\.path).joined(separator: ", "))
+        let sizeRow = InfoRow(label: "Size", value: details.fileBytes.map {
+            Int64($0).formatted(.byteCount(style: .file).locale(locale))
+        } ?? "—")
         switch item.kind {
         case .text, .markdown, .link, .path:
             rows.append(InfoRow(label: "Characters", value: details.characters.map {
-                $0.formatted(.number.locale(settings.language.locale))
+                $0.formatted(.number.locale(locale))
             } ?? "—"))
             rows.append(InfoRow(label: "Words", value: details.words.map {
-                $0.formatted(.number.locale(settings.language.locale))
+                $0.formatted(.number.locale(locale))
             } ?? "—"))
         case .image:
-            if item.isFileBacked {
-                rows.append(filePathRow)
-            }
+            if item.isFileBacked { rows.append(filePathRow) }
             if details.contentState == .loading || details.pixelSize != nil {
                 rows.append(InfoRow(label: "Dimensions", value: details.pixelSize.map {
                     "\(Int($0.width))×\(Int($0.height))"
@@ -706,44 +729,19 @@ private struct ClipboardInfoSection: View {
                 } ?? "—"))
             }
             if item.fileURLs.count > 1 {
-                rows.append(
-                    InfoRow(
-                        label: "Count", value: item.fileURLs.count.formatted(
-                            .number.locale(settings.language.locale))))
+                rows.append(InfoRow(label: "Count", value: item.fileURLs.count.formatted(.number.locale(locale))))
             }
             rows.append(filePathRow)
             if details.contentState == .loading || details.fileBytes != nil { rows.append(sizeRow) }
         }
-        Self.timestampFormatter.locale = settings.language.locale
+        Self.timestampFormatter.locale = locale
         if item.copyCount > 1 {
-            rows.append(InfoRow(label: "Times copied", value: item.copyCount.formatted(.number.locale(settings.language.locale))))
-            rows.append(
-                InfoRow(label: "Last copied", value: Self.timestampFormatter.string(from: item.lastCopiedAt)))
-            rows.append(
-                InfoRow(label: "First copied", value: Self.timestampFormatter.string(from: item.firstCopiedAt)))
+            rows.append(InfoRow(label: "Times copied", value: item.copyCount.formatted(.number.locale(locale))))
+            rows.append(InfoRow(label: "Last copied", value: Self.timestampFormatter.string(from: item.lastCopiedAt)))
+            rows.append(InfoRow(label: "First copied", value: Self.timestampFormatter.string(from: item.firstCopiedAt)))
         } else {
-            rows.append(
-                InfoRow(label: "Copied", value: Self.timestampFormatter.string(from: item.lastCopiedAt)))
+            rows.append(InfoRow(label: "Copied", value: Self.timestampFormatter.string(from: item.lastCopiedAt)))
         }
         return rows
     }
-
-    private var filePathRow: InfoRow {
-        InfoRow(label: "Path", value: item.fileURLs.map(\.path).joined(separator: ", "))
-    }
-
-    private var sizeRow: InfoRow {
-        InfoRow(label: "Size", value: details.fileBytes.map {
-            Int64($0).formatted(.byteCount(style: .file).locale(settings.language.locale))
-        } ?? "—")
-    }
-
-    /// Source app name + icon from the recorded bundle ID; the Launch Services lookup is a quick main-thread call and the icon comes from the shared `IconCache`.
-    private var source: (name: String, icon: NSImage)? {
-        guard let bundleID = item.sourceBundleID,
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        else { return nil }
-        return (url.deletingPathExtension().lastPathComponent, IconCache.icon(forFile: url.path))
-    }
-
 }

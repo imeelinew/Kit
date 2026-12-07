@@ -15,12 +15,14 @@ private struct PreviewFixtureView: View {
     var body: some View {
         let id = PreviewContentID(source: fixture.source, query: fixture.query)
         AttributedTextPreview(
-            attributed: highlightedSource(), contentID: id, fontSize: fixture.fontSize)
+            nsAttributed: highlightedSource(), contentID: id, fontSize: fixture.fontSize)
     }
 
-    private func highlightedSource() -> AttributedString {
-        var value = CodeSyntaxHighlighter.highlight(fixture.source)
-        SearchHighlight.apply(to: &value, source: fixture.source, query: fixture.query)
+    private func highlightedSource() -> NSAttributedString {
+        let font = ClipboardPreviewFont.regular(ofSize: fixture.fontSize)
+        let value = CodeSyntaxHighlighter.highlight(
+            fixture.source, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        SearchHighlight.apply(to: value, query: fixture.query)
         return value
     }
 }
@@ -141,12 +143,20 @@ struct ClipboardPreviewTests {
         precondition(NerdSymbolsFont.privateUseRanges(in: "\u{D7FF}\u{F900}\u{FFFFE}\u{10FFFE}").isEmpty)
 
         let limit = CodeSyntaxHighlighter.maximumHighlightedBytes
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+            .foregroundColor: NSColor.labelColor,
+        ]
         let oversize = "let value = 42\n" + String(repeating: "x", count: limit)
-        let fallback = CodeSyntaxHighlighter.highlight(oversize)
-        precondition(String(fallback.characters) == oversize && fallback.runs.count == 1,
+        let fallback = CodeSyntaxHighlighter.highlight(oversize, attributes: baseAttrs)
+        var effective = NSRange()
+        _ = fallback.attributes(at: 0, effectiveRange: &effective)
+        precondition(fallback.string == oversize && effective.length == fallback.length,
                      "Oversized code keeps its complete payload without syntax scanning")
         let unicodeOversize = String(repeating: "中", count: limit / 3 + 1)
-        precondition(CodeSyntaxHighlighter.highlight(unicodeOversize).runs.count == 1,
+        let unicodeFallback = CodeSyntaxHighlighter.highlight(unicodeOversize, attributes: baseAttrs)
+        _ = unicodeFallback.attributes(at: 0, effectiveRange: &effective)
+        precondition(effective.length == unicodeFallback.length,
                      "The render limit counts UTF-8 bytes")
         print("PASS: incremental preview layout, bridge highlight and font invalidation, latest async code/Markdown render, PUA range mapping, code byte limits")
     }

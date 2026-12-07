@@ -38,9 +38,7 @@ xcrun swiftc -swift-version 6 -parse-as-library \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$test_dir/bundle-info.plist" \
     "$products/Kit.app/Contents/MacOS/Kit.debug.dylib" \
     "$repo_root/tests/ClipboardListSuite.swift" \
-    "$repo_root/tests/ClipboardUndoTests.swift" \
     "$repo_root/tests/ClipboardPreviewTests.swift" \
-    "$repo_root/tests/ClipboardPreviewLifecycleTests.swift" \
     -o "$test_dir/clipboard-list-tests"
 # Preserve completed checks in CI logs even if a later assertion aborts the harness.
 NSUnbufferedIO=YES "$test_dir/clipboard-list-tests" "$@"

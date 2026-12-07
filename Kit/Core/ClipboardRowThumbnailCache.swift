@@ -71,10 +71,14 @@ final class ClipboardRowThumbnailCache: Sendable {
                 let values = try? freshURL.resourceValues(forKeys: Self.fileKeys),
                 values.isRegularFile == true, values.isSymbolicLink != true
             else { return nil }
-            // Persist recency so eviction remains useful after restarting the app.
+            // Persist recency so eviction remains useful after restarting the app, throttled to avoid per-hit writes.
             let now = Date()
-            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: ticket.destination.path)
-            state.directories[Self.directory(for: ticket.source)]?[ticket.destination]?.accessed = now
+            let directory = Self.directory(for: ticket.source)
+            let lastAccessed = state.directories[directory]?[ticket.destination]?.accessed
+            if lastAccessed == nil || now.timeIntervalSince(lastAccessed!) >= 60 {
+                try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: ticket.destination.path)
+                state.directories[directory]?[ticket.destination]?.accessed = now
+            }
             return ticket.destination
         }
     }

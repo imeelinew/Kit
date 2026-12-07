@@ -489,7 +489,7 @@ enum ImageThumbnail {
     }
 
     private static let decodeCoordinator = DecodeCoordinator(
-        limit: 2,
+        limit: min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)),
         previewLimit: 1,
         decode: { load($0.url, maxPixel: $0.maxPixel) },
         cache: { request, result in
@@ -604,7 +604,11 @@ enum ImageThumbnail {
                     !Task.isCancelled
                 else { return .empty }
                 cgImage = decoded
-                if let ticket { rowDiskCache.store(cgImage, for: ticket) }
+                if let ticket {
+                    Task.detached(priority: .utility) {
+                        rowDiskCache.store(decoded, for: ticket)
+                    }
+                }
             }
             guard !Task.isCancelled else { return .empty }
             let image = NSImage(

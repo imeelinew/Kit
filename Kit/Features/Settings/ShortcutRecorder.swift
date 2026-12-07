@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
+import Synchronization
 
 extension KeyboardShortcuts.Name {
     static let toggleClipboard = Self(
@@ -57,21 +58,47 @@ enum PaletteShortcut: String, CaseIterable {
         }
     }
 
+    private struct CacheKey: Hashable {
+        let defaultsID: ObjectIdentifier
+        let shortcut: PaletteShortcut
+    }
+    private static let shortcutCache = Mutex<[CacheKey: KeyboardShortcuts.Shortcut?]>([:])
+
+    static func invalidateCache(for defaults: UserDefaults? = nil) {
+        shortcutCache.withLock { cache in
+            if let defaults {
+                let id = ObjectIdentifier(defaults)
+                cache = cache.filter { $0.key.defaultsID != id }
+            } else {
+                cache.removeAll()
+            }
+        }
+    }
+
     var shortcut: KeyboardShortcuts.Shortcut? {
         shortcut(from: .standard)
     }
 
     func shortcut(from defaults: UserDefaults) -> KeyboardShortcuts.Shortcut? {
-        guard let stored = defaults.object(forKey: storageKey) else {
-            return defaultShortcut
+        let key = CacheKey(defaultsID: ObjectIdentifier(defaults), shortcut: self)
+        if let hit = Self.shortcutCache.withLock({ $0[key] }) {
+            return hit
         }
-        guard let json = stored as? String,
-            let data = json.data(using: .utf8),
-            let decoded = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: data)
-        else {
-            return nil
+        let resolved: KeyboardShortcuts.Shortcut?
+        if let stored = defaults.object(forKey: storageKey) {
+            if let json = stored as? String,
+                let data = json.data(using: .utf8),
+                let decoded = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: data)
+            {
+                resolved = decoded
+            } else {
+                resolved = nil
+            }
+        } else {
+            resolved = defaultShortcut
         }
-        return decoded
+        Self.shortcutCache.withLock { $0[key] = resolved }
+        return resolved
     }
 
     func setShortcut(
@@ -87,6 +114,9 @@ enum PaletteShortcut: String, CaseIterable {
             defaults.set(false, forKey: storageKey)
         } else {
             defaults.removeObject(forKey: storageKey)
+        }
+        Self.shortcutCache.withLock {
+            $0[CacheKey(defaultsID: ObjectIdentifier(defaults), shortcut: self)] = shortcut
         }
         NotificationCenter.default.post(
             name: .paletteShortcutDidChange,

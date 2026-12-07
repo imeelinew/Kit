@@ -468,44 +468,67 @@ private final class ImageTextSelectionView: NSView {
         needsDisplay = true
     }
 
+    private var cachedBoxesBounds: CGSize = .zero
+    private var cachedBoxes: [CGRect] = []
+    private var cachedLineRects: [CGRect] = []
+    private let imageLayer = CALayer()
+
     private var imageRect: CGRect {
         ImageSearchHighlightOverlay.imageRect(imageSize: imageSize, in: bounds.size)
     }
 
-    private var lineRects: [CGRect] {
+    private func ensureGeometryCache() {
+        guard cachedBoxesBounds != bounds.size || cachedBoxes.count != (textLayout?.regions.count ?? 0) else {
+            return
+        }
+        cachedBoxesBounds = bounds.size
+        let rect = imageRect
+        let regions = textLayout?.regions ?? []
+        var boxes: [CGRect] = []
+        boxes.reserveCapacity(regions.count)
         var lines: [Int: CGRect] = [:]
-        for region in textLayout?.regions ?? [] {
-            let box = rect(region)
+        for region in regions {
+            let box = ImageSearchHighlightOverlay.displayRect(region.bounds, imageRect: rect)
+            boxes.append(box)
             lines[region.line] = lines[region.line].map { $0.union(box) } ?? box
         }
-        return lines.values.map { $0.insetBy(dx: -2, dy: -2).intersection(imageRect) }
+        cachedBoxes = boxes
+        cachedLineRects = lines.values.map { $0.insetBy(dx: -2, dy: -2).intersection(rect) }
     }
 
-    private func rect(_ region: ImageTextLayout.Region) -> CGRect {
-        ImageSearchHighlightOverlay.displayRect(region.bounds,
-            imageRect: ImageSearchHighlightOverlay.imageRect(imageSize: imageSize, in: bounds.size))
+    private func updateImageLayer() {
+        wantsLayer = true
+        if imageLayer.superlayer == nil {
+            imageLayer.contentsGravity = .resizeAspect
+            imageLayer.zPosition = -1
+            layer?.addSublayer(imageLayer)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.frame = imageRect
+        imageLayer.contents = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+        CATransaction.commit()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        cachedBoxesBounds = .zero
+        updateImageLayer()
         needsDisplay = true
     }
 
     private func regionIndex(at point: CGPoint, nearest: Bool) -> Int? {
         guard let regions = textLayout?.regions, !regions.isEmpty else { return nil }
-        let imageRect = ImageSearchHighlightOverlay.imageRect(imageSize: imageSize, in: bounds.size)
-        let boxes = regions.map {
-            ImageSearchHighlightOverlay.displayRect($0.bounds, imageRect: imageRect)
-        }
-        if let hit = boxes.firstIndex(where: { $0.contains(point) }) { return hit }
-        guard nearest || lineRects.contains(where: { $0.contains(point) }) else { return nil }
-        return boxes.indices.min { a, b in
+        ensureGeometryCache()
+        if let hit = cachedBoxes.firstIndex(where: { $0.contains(point) }) { return hit }
+        guard nearest || cachedLineRects.contains(where: { $0.contains(point) }) else { return nil }
+        return cachedBoxes.indices.min { a, b in
             func distance(_ box: CGRect) -> CGFloat {
                 let dx = max(box.minX - point.x, 0, point.x - box.maxX)
                 let dy = max(box.minY - point.y, 0, point.y - box.maxY)
                 return dx * dx + dy * dy
             }
-            return distance(boxes[a]) < distance(boxes[b])
+            return distance(cachedBoxes[a]) < distance(cachedBoxes[b])
         }
     }
 
@@ -520,25 +543,30 @@ private final class ImageTextSelectionView: NSView {
         guard let anchor, let layout = textLayout,
             let end = regionIndex(at: convert(event.locationInWindow, from: nil), nearest: true)
         else { return }
-        selection = NSUnionRange(layout.regions[anchor].range, layout.regions[end].range)
+        let next = NSUnionRange(layout.regions[anchor].range, layout.regions[end].range)
+        guard next != selection else { return }
+        selection = next
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        image?.draw(in: imageRect, from: .zero, operation: .sourceOver,
-                    fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
-        NSColor(SearchHighlight.background).setFill()
-        let searchPath = NSBezierPath()
-        for region in highlights {
-            let box = ImageSearchHighlightOverlay.displayRect(region, imageRect: imageRect)
-            searchPath.append(NSBezierPath(rect: box))
+        updateImageLayer()
+        let rect = imageRect
+        if !highlights.isEmpty {
+            SearchHighlight.highlightColor.setFill()
+            let searchPath = NSBezierPath()
+            for region in highlights {
+                searchPath.append(NSBezierPath(
+                    rect: ImageSearchHighlightOverlay.displayRect(region, imageRect: rect)))
+            }
+            searchPath.fill()
         }
-        searchPath.fill()
-        guard let selection else { return }
+        guard let selection, let regions = textLayout?.regions else { return }
+        ensureGeometryCache()
         NSColor.selectedTextBackgroundColor.withAlphaComponent(0.4).setFill()
         let path = NSBezierPath()
-        for region in textLayout?.regions ?? [] where NSIntersectionRange(selection, region.range).length > 0 {
-            path.append(NSBezierPath(rect: rect(region)))
+        for (idx, region) in regions.enumerated() where NSIntersectionRange(selection, region.range).length > 0 {
+            path.append(NSBezierPath(rect: cachedBoxes[idx]))
         }
         path.fill()
     }

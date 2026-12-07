@@ -331,21 +331,14 @@ final class PalettePanel: NSPanel {
     private func handleEditingShortcut(_ keyCode: Int) -> Bool {
         guard paletteViewModel?.menuOpen != true || paletteViewModel?.isNamingStack == true,
             let editor = firstResponder as? NSTextView
-        else {
-            return false
-        }
+        else { return false }
 
         switch keyCode {
         case kVK_ANSI_C:
             return copySelectedText()
         case kVK_ANSI_X:
             guard editor.isEditable, editor.selectedRange().length > 0 else { return true }
-            let pasteboard = NSPasteboard.general
-            let previousChangeCount = pasteboard.changeCount
-            editor.cut(nil)
-            if pasteboard.changeCount != previousChangeCount {
-                Paster.markCurrentPasteboardSelection()
-            }
+            performMarkedPasteboardEdit { editor.cut(nil) }
             return true
         case kVK_ANSI_V:
             guard editor.isEditable else { return true }
@@ -359,30 +352,36 @@ final class PalettePanel: NSPanel {
         }
     }
 
+    private func selectableEditor(menuOpen: Bool, namingStack: Bool) -> NSTextView? {
+        guard !menuOpen || namingStack,
+            let editor = firstResponder as? NSTextView,
+            (editor as? PreviewTextView)?.canCopyCurrentSelection != false,
+            editor.selectedRange().length > 0
+        else { return nil }
+        return editor
+    }
+
     private func canCopySelectedText(viewModel: PaletteViewModel) -> Bool {
-        guard !viewModel.menuOpen || viewModel.isNamingStack else { return false }
-        guard let editor = firstResponder as? NSTextView else { return false }
-        guard (editor as? PreviewTextView)?.canCopyCurrentSelection != false else {
-            return false
-        }
-        return editor.selectedRange().length > 0
+        selectableEditor(menuOpen: viewModel.menuOpen, namingStack: viewModel.isNamingStack) != nil
     }
 
     @discardableResult
     private func copySelectedText() -> Bool {
-        guard paletteViewModel?.menuOpen != true || paletteViewModel?.isNamingStack == true,
-            let editor = firstResponder as? NSTextView,
-            (editor as? PreviewTextView)?.canCopyCurrentSelection != false,
-            editor.selectedRange().length > 0
+        guard let editor = selectableEditor(
+            menuOpen: paletteViewModel?.menuOpen == true,
+            namingStack: paletteViewModel?.isNamingStack == true)
         else { return false }
+        performMarkedPasteboardEdit { editor.copy(nil) }
+        return true
+    }
 
+    private func performMarkedPasteboardEdit(_ action: () -> Void) {
         let pasteboard = NSPasteboard.general
         let previousChangeCount = pasteboard.changeCount
-        editor.copy(nil)
+        action()
         if pasteboard.changeCount != previousChangeCount {
             Paster.markCurrentPasteboardSelection()
         }
-        return true
     }
 
     private func moveSearchFocusForTyping(_ event: NSEvent) -> Bool {

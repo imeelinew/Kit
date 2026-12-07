@@ -17,6 +17,9 @@ struct ImageTextLayout: Sendable {
         let bounds: CGRect
     }
 
+    private static let hanInterSpaceRegex = try! NSRegularExpression(
+        pattern: #"(?<=\p{Han})[\t\p{Zs}]+(?=\p{Han})"#)
+
     let text: String
     let regions: [Region]
 
@@ -39,7 +42,7 @@ struct ImageTextLayout: Sendable {
         }
 
         let folded = String(units.map(\.character))
-        let removedSpaces = try! NSRegularExpression(pattern: #"(?<=\p{Han})[\t\p{Zs}]+(?=\p{Han})"#)
+        let removedSpaces = Self.hanInterSpaceRegex
             .matches(in: folded, range: NSRange(folded.startIndex..., in: folded)).map(\.range)
         let first = units.firstIndex { !$0.character.isWhitespace } ?? units.endIndex
         let last = units.lastIndex { !$0.character.isWhitespace }.map { $0 + 1 } ?? first
@@ -244,7 +247,7 @@ struct ImageSearchHighlightOverlay: View {
                     .insetBy(dx: -1, dy: -1).intersection(fitted)
                 path.addRoundedRect(in: rect, cornerSize: CGSize(width: 2, height: 2))
             }
-            context.fill(path, with: .color(SearchHighlight.background))
+            context.fill(path, with: .color(Color(nsColor: SearchHighlight.highlightColor)))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

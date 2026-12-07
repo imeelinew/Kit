@@ -20,52 +20,7 @@ struct RootPaletteView: View {
     private var showTypeFilter: Bool { vm.overlay == .typeFilter }
     private var showStackFilter: Bool { vm.overlay == .stackFilter }
 
-    private var stackNamingRow: Int? {
-        guard showStackFilter else { return nil }
-        switch vm.stackNameEdit {
-        case .create:
-            return vm.menuActions.count - 1
-        case .rename(let id):
-            return vm.menuActions.firstIndex { action in
-                if case .setStackFilter(let stack) = action { return stack?.id == id }
-                return false
-            }
-        case nil:
-            return nil
-        }
-    }
-
     @State private var stackControlWidth: CGFloat = 0
-
-    @MainActor
-    private var menuItems: [PopoverMenuItem] {
-        vm.menuActions.map { action in
-            var menuItem = PopoverMenuItem(
-                action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
-                stackFilter: vm.stackFilter)
-            switch action {
-            case .setStackFilter(let stack):
-                menuItem.hasNewItems = store.unreadStacks.contains(stack?.id)
-            case .paste(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-                if let count = partialCopyableFileCount(for: item) {
-                    menuItem.verbatimTitle = availableFilesTitle(
-                        "Paste %@ Available Files", count: count)
-                }
-            case .pasteKeepingOpen(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-            case .copy(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-                if let count = partialCopyableFileCount(for: item) {
-                    menuItem.verbatimTitle = availableFilesTitle(
-                        "Copy %@ Available Files", count: count)
-                }
-            default:
-                break
-            }
-            return menuItem
-        }
-    }
 
     var body: some View {
         let clips = vm.results
@@ -103,21 +58,6 @@ struct RootPaletteView: View {
                         onLoadMore: { vm.loadMoreResults() }
                     )
                     .frame(width: Theme.Size.clipboardListWidth)
-                    .mask {
-                        VStack(spacing: 0) {
-                            LinearGradient(
-                                colors: [.clear, .black],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(height: 12)
-                            Rectangle()
-                            LinearGradient(
-                                colors: [.black, .clear],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(height: 12)
-                        }
-                    }
                     Rectangle()
                         .fill(Theme.Colors.separator)
                         .frame(width: 1)
@@ -138,13 +78,9 @@ struct RootPaletteView: View {
             bottomBar(showActionGroup: selected != nil)
         }
         .overlay {
-            PaletteMenuOverlay(
-                overlay: vm.overlay, items: menuItems, selection: $vm.menuSelection,
-                stackControlWidth: stackControlWidth, namingRow: stackNamingRow,
-                namingEdit: vm.stackNameEdit, namingText: $vm.stackNameDraft,
-                reduceMotion: reduceMotion, onActivate: activateMenuItem,
-                onRightClick: { vm.openStackActions(at: $0) }, onClose: { vm.closeMenu() })
-            .allowsHitTesting(vm.menuOpen)
+            PaletteMenuHost(
+                vm: vm, store: store, settings: settings,
+                stackControlWidth: stackControlWidth, reduceMotion: reduceMotion)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.locale, settings.language.locale)
@@ -152,7 +88,7 @@ struct RootPaletteView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.md) {
-            PaletteSearchField(text: $vm.query)
+            PaletteSearchInput(text: $vm.query)
                 .frame(maxWidth: .infinity)
             typeFilterControl
             stackFilterControl
@@ -302,16 +238,6 @@ struct RootPaletteView: View {
     }
 
     @MainActor
-    private func availableFilesTitle(_ key: String, count: Int) -> String {
-        String(
-            format: AppLocalization.string(key, locale: settings.language.locale),
-            formattedAvailableFileCount(count))
-    }
-
-    private func activateMenuItem(_ index: Int) {
-        vm.activateMenuItem(at: index)
-    }
-
     private var contentTransition: AnyTransition {
         // Scaling the native scroll view leaves fractional geometry that AppKit rounds
         // differently on search resets and row updates, shifting the viewport by a pixel.
@@ -328,11 +254,67 @@ struct RootPaletteView: View {
     }
 }
 
-private struct PaletteSearchField: View {
-    @Binding var text: String
+/// Isolates menu selection & stack-rename observation so hovering a menu never re-renders the palette list or preview.
+private struct PaletteMenuHost: View {
+    @Bindable var vm: PaletteViewModel
+    let store: ClipboardStore
+    let settings: AppSettings
+    let stackControlWidth: CGFloat
+    let reduceMotion: Bool
+
+    private var stackNamingRow: Int? {
+        guard vm.overlay == .stackFilter else { return nil }
+        switch vm.stackNameEdit {
+        case .create:
+            return vm.menuActions.count - 1
+        case .rename(let id):
+            return vm.menuActions.firstIndex { action in
+                if case .setStackFilter(let stack) = action { return stack?.id == id }
+                return false
+            }
+        case nil:
+            return nil
+        }
+    }
+
+    @MainActor
+    private var menuItems: [PopoverMenuItem] {
+        let locale = settings.language.locale
+        return vm.menuActions.map { action in
+            var menuItem = PopoverMenuItem(
+                action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
+                stackFilter: vm.stackFilter)
+            switch action {
+            case .setStackFilter(let stack):
+                menuItem.hasNewItems = store.unreadStacks.contains(stack?.id)
+            case .paste(let item), .copy(let item):
+                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
+                if let count = vm.copyableFileCount(for: item), count > 0, count < item.fileURLs.count {
+                    let key = if case .paste = action { "Paste %@ Available Files" } else { "Copy %@ Available Files" }
+                    menuItem.verbatimTitle = String(
+                        format: AppLocalization.string(key, locale: locale),
+                        count.formatted(.number.locale(locale)))
+                }
+            case .pasteKeepingOpen(let item):
+                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
+            default:
+                break
+            }
+            return menuItem
+        }
+    }
 
     var body: some View {
-        PaletteSearchInput(text: $text)
+        PaletteMenuOverlay(
+            overlay: vm.overlay, items: menuItems, selection: $vm.menuSelection,
+            stackControlWidth: stackControlWidth, namingRow: stackNamingRow,
+            namingEdit: vm.stackNameEdit, namingText: $vm.stackNameDraft,
+            reduceMotion: reduceMotion,
+            onActivate: { vm.activateMenuItem(at: $0) },
+            onRightClick: { vm.openStackActions(at: $0) },
+            onClose: { vm.closeMenu() }
+        )
+        .allowsHitTesting(vm.menuOpen)
     }
 }
 

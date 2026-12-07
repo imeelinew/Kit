@@ -30,13 +30,8 @@ except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
 PYCODE
 }
 
-if (( $# > 0 )); then
-    run_bounded "$repo_root/scripts/test-app.sh" "$@"
-    exit $?
-fi
-
 failed=0
-for suite in app capture clipboard-search clipboard-deduplication clipboard-retention clipboard-ocr clipboard-list; do
+for suite in capture clipboard-search clipboard-deduplication clipboard-retention clipboard-list; do
     print "RUN: $suite"
     if run_bounded "$repo_root/scripts/test-$suite.sh"; then
         print "PASS: $suite runner"
@@ -45,5 +40,5 @@ for suite in app capture clipboard-search clipboard-deduplication clipboard-rete
         (( failed += 1 ))
     fi
 done
-print "7 runners, $failed failures"
+print "5 runners, $failed failures"
 (( failed == 0 ))

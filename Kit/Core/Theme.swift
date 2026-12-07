@@ -4,7 +4,6 @@ import SwiftUI
 /// Central design tokens for Kit's adaptive palette UI.
 enum Theme {
     enum Motion {
-        static let menuDuration = 0.14
         static let menuScale: CGFloat = 0.92
         static let contentDuration = 0.24
         static let button: Animation = .spring(response: 0.24, dampingFraction: 0.72)
@@ -142,7 +141,6 @@ enum Theme {
 
     /// System text styles (not hardcoded sizes) so the UI honors Dynamic Type.
     enum Typography {
-        static let sectionHeader = Font.subheadline.weight(.medium)
         static let keyCap = Font.caption
         static let bar = Font.callout.weight(.medium)
         static let menuRow = Font.body
@@ -154,7 +152,6 @@ enum Theme {
         static let selection = Color.primary.opacity(0.10)
         /// Mouse hover — a fainter layer that follows the cursor, visually distinct from selection.
         static let rowHover = Color.primary.opacity(0.05)
-        static let menuHover = Color.primary.opacity(0.10)
         static let separator = Color.primary.opacity(0.10)
         /// Small control surfaces: kbd chips, glyph tiles.
         static let controlSurface = Color.primary.opacity(0.08)

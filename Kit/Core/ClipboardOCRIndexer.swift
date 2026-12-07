@@ -130,13 +130,7 @@ extension ClipboardStore {
         if imageOCRTask != nil {
             state = .indexing
         } else {
-            guard let stmt = prepare("""
-                SELECT EXISTS(
-                    SELECT 1 FROM items
-                    WHERE \(ClipboardSQLite.imageBackedPredicate) AND ocr_text IS NOT NULL
-                )
-                """)
-            else { return }
+            guard let stmt = prepare("SELECT EXISTS(SELECT 1 FROM image_ocr_fts)") else { return }
             defer { sqlite3_finalize(stmt) }
             guard sqlite3_step(stmt) == SQLITE_ROW else { return }
             state = sqlite3_column_int(stmt, 0) == 0 ? .none : .indexed
@@ -359,12 +353,14 @@ extension ClipboardStore {
 
     private func drainSearchMetadataQueue() async {
         defer {
+            inFlightSearchMetadataIDs.removeAll()
             searchMetadataTask = nil
             startSearchMetadataWorkerIfNeeded()
         }
         while !Task.isCancelled, !pendingSearchMetadata.isEmpty {
             let batch = pendingSearchMetadata
             pendingSearchMetadata.removeAll(keepingCapacity: true)
+            inFlightSearchMetadataIDs = Set(batch.compactMap { UUID(uuidString: $0.id) })
             let path = dbURL.path
             let worker = Task.detached(priority: .utility) {
                 ClipboardSearch.updateMetadata(path: path, batch: batch)
@@ -374,8 +370,10 @@ extension ClipboardStore {
             } onCancel: {
                 worker.cancel()
             }
+            inFlightSearchMetadataIDs.removeAll()
             guard !Task.isCancelled else { return }
             if updated {
+                loadedDataVersion = currentDataVersion()
                 revision &+= 1
             } else {
                 let retry = batch.compactMap { entry -> SearchMetadataUpdate? in

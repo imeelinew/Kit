@@ -1,21 +1,24 @@
 import AVFoundation
 
-/// Plays the four bundled copy-feedback MP3s. Keeps the player alive for the clip duration.
+/// Plays the four bundled copy-feedback MP3s, reusing prepared players across copies.
 @MainActor
 final class CopySoundPlayer {
-    private var player: AVAudioPlayer?
+    private var players: [CopySoundEffect: AVAudioPlayer] = [:]
 
     func play(_ effect: CopySoundEffect) {
-        guard let url = Bundle.main.url(forResource: effect.resourceName, withExtension: "mp3")
-        else { return }
-        do {
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.prepareToPlay()
-            player.volume = 0.85
-            player.play()
-            self.player = player
-        } catch {
-            self.player = nil
+        let player: AVAudioPlayer
+        if let cached = players[effect] {
+            player = cached
+        } else {
+            guard let url = Bundle.main.url(forResource: effect.resourceName, withExtension: "mp3"),
+                let created = try? AVAudioPlayer(contentsOf: url)
+            else { return }
+            created.volume = 0.85
+            created.prepareToPlay()
+            players[effect] = created
+            player = created
         }
+        player.currentTime = 0
+        player.play()
     }
 }

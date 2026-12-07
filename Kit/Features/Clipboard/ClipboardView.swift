@@ -2,12 +2,11 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-struct ClipboardList: View {
+struct ClipboardList: NSViewRepresentable {
     let results: [ClipboardItem]
     let resultsGeneration: UInt64
     var resultsKindFilter: ClipboardKindFilter = .all
     var resultsStackFilter: ClipboardStack.ID? = nil
-    var dateGrouping: ClipboardDateGrouping? = nil
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
     let query: String
@@ -20,88 +19,22 @@ struct ClipboardList: View {
     let onActions: (ClipboardItem) -> Void
     let onLoadMore: () -> Void
 
-    var body: some View {
-        ClipboardTableRepresentable(
-            results: results,
-            resultsGeneration: resultsGeneration,
-            resultsKindFilter: resultsKindFilter,
-            resultsStackFilter: resultsStackFilter,
-            dateGrouping: dateGrouping,
-            hasMoreResults: hasMoreResults,
-            selectedID: selectedID,
-            query: query,
-            scroll: scroll,
-            interactionEnabled: interactionEnabled,
-            store: store,
-            onSelect: onSelect,
-            onActivate: onActivate,
-            onActions: onActions,
-            onLoadMore: onLoadMore
-        )
-    }
-}
-
-private struct ClipboardTableGeometry: Equatable {
-    var offset: CGFloat = 0
-    var content: CGFloat = 0
-    var viewport: CGFloat = 0
-}
-
-private enum ClipboardTableRow: Equatable {
-    case header(ClipboardDateSection)
-    case item(ClipboardItem)
-    case more
-
-    enum ID: Hashable {
-        case header(ClipboardDateSection)
-        case item(ClipboardItem.ID)
-        case more
-    }
-
-    var id: ID {
-        switch self {
-        case .header(let section): .header(section)
-        case .item(let item): .item(item.id)
-        case .more: .more
-        }
-    }
-}
-
-private struct ClipboardTableRepresentable: NSViewRepresentable {
-    let results: [ClipboardItem]
-    let resultsGeneration: UInt64
-    var resultsKindFilter: ClipboardKindFilter = .all
-    var resultsStackFilter: ClipboardStack.ID? = nil
-    var dateGrouping: ClipboardDateGrouping?
-    let hasMoreResults: Bool
-    let selectedID: ClipboardItem.ID?
-    let query: String
-    let scroll: ScrollIntent
-    let interactionEnabled: Bool
-    let store: ClipboardStore
-    let onSelect: (ClipboardItem) -> Void
-    let onActivate: (ClipboardItem) -> Void
-    let onActions: (ClipboardItem) -> Void
-    let onLoadMore: () -> Void
-
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> ClipboardTableContainerView {
-        let container = context.coordinator.makeContainerView()
-        return container
+    func makeNSView(context: Context) -> ClipboardTableScrollView {
+        context.coordinator.makeScrollView()
     }
 
-    static func dismantleNSView(_ nsView: ClipboardTableContainerView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: ClipboardTableScrollView, coordinator: Coordinator) {
         coordinator.stop()
     }
 
-    func updateNSView(_ containerView: ClipboardTableContainerView, context: Context) {
+    func updateNSView(_ scrollView: ClipboardTableScrollView, context: Context) {
         context.coordinator.update(
             results: results,
             resultsGeneration: resultsGeneration,
             resultsKindFilter: resultsKindFilter,
             resultsStackFilter: resultsStackFilter,
-            dateGrouping: dateGrouping,
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
             query: query,
@@ -135,7 +68,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         private var boundsToken: NotificationToken?
         private var fileDidChangeToken: NotificationToken?
         private var fileStatusRefreshTask: Task<Void, Never>?
-        private weak var hostedContainerView: ClipboardTableContainerView?
+        private weak var hostedScrollView: ClipboardTableScrollView?
         private var lastScroll: ScrollIntent?
         private var pendingScrollApply: DispatchWorkItem?
         private var applyingSelection = false
@@ -145,8 +78,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         private var thumbnailPrefetchQueued = false
         private var thumbnailPrefetchStopped = false
         private var scrollingDown = true
-        private var hoverRefreshQueued = false
-        private var hoverRefreshGeneration: UInt64 = 0
+        private var hoverRefreshWork: DispatchWorkItem?
         private var regroupingDates = false
         private var lastResultsGeneration: UInt64?
         private var queryChangedSinceResults = false
@@ -156,13 +88,12 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         private var hapticRow = -1
         private var suppressScrollHaptics = false
         private var dateGrouping = ClipboardDateGrouping.current
-        private var dateGroupingIsOverridden = false
         private var dateRefresh: ClipboardDateRefresh?
 
         private let itemIdentifier = NSUserInterfaceItemIdentifier("ClipboardItemCell")
         private let headerIdentifier = NSUserInterfaceItemIdentifier("ClipboardHeaderCell")
 
-        func makeContainerView() -> ClipboardTableContainerView {
+        func makeScrollView() -> ClipboardTableScrollView {
             let tableView = ClipboardTableView()
             tableView.headerView = nil
             tableView.backgroundColor = .clear
@@ -193,49 +124,35 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             tableView.addTableColumn(column)
 
             let scrollView = ClipboardTableScrollView()
-            scrollView.drawsBackground = false
-            scrollView.borderType = .noBorder
-            scrollView.hasVerticalScroller = false
-            scrollView.hasHorizontalScroller = false
-            // Hiding the scroller does not disable horizontal rubber-banding.
+            scrollView.edgeDissolve = .topAndBottom(12)
             scrollView.horizontalScrollElasticity = .none
-            scrollView.automaticallyAdjustsContentInsets = false
             scrollView.contentInsets = NSEdgeInsets(
-                top: Theme.Spacing.xs,
-                left: 0,
-                bottom: Theme.Spacing.md,
-                right: 0
-            )
-            scrollView.contentView.drawsBackground = false
+                top: Theme.Spacing.xs, left: 0, bottom: Theme.Spacing.md, right: 0)
             scrollView.installDocumentView(tableView)
             scrollView.onGeometryChange = { [weak self] scrolling in
                 self?.reportGeometry(scrolling: scrolling)
             }
-            scrollView.contentView.postsBoundsChangedNotifications = true
             let token = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
-                object: scrollView.contentView,
-                queue: .main
+                object: scrollView.contentView, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.boundsChanged(scrollView.contentView.bounds.origin) }
             }
             boundsToken = NotificationToken(token, center: .default)
             installFileChangeObserver()
 
-            let containerView = ClipboardTableContainerView(scrollView: scrollView)
-            hostedContainerView = containerView
+            hostedScrollView = scrollView
             let dateRefresh = ClipboardDateRefresh { [weak self] grouping in
                 self?.refreshDateGrouping(grouping)
             }
             self.dateRefresh = dateRefresh
             dateRefresh.start()
-            return containerView
+            return scrollView
         }
 
         func update(
             results: [ClipboardItem], resultsGeneration: UInt64,
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
-            dateGrouping: ClipboardDateGrouping?,
             hasMoreResults: Bool,
             selectedID: ClipboardItem.ID?, query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
@@ -245,9 +162,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             onLoadMore: @escaping () -> Void
         ) {
             guard let tableView = tableView else { return }
-            if !interactionEnabled {
-                tableView.interactionEnabled = false
-            }
+            if !interactionEnabled { tableView.interactionEnabled = false }
             self.store = store
             self.onSelect = onSelect
             self.onActivate = onActivate
@@ -255,12 +170,11 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             self.onLoadMore = onLoadMore
 
             let resultsChanged = lastResultsGeneration != resultsGeneration
-            let grouping = dateGrouping ?? .current
+            let grouping = ClipboardDateGrouping.current
             let dateChanged = self.dateGrouping != grouping
             regroupingDates = dateChanged
             defer { regroupingDates = false }
             if dateChanged { cancelQueuedHoverRefresh() }
-            dateGroupingIsOverridden = dateGrouping != nil
             let viewport = dateChanged && lastScroll == scroll ? captureViewport(in: tableView) : nil
             self.dateGrouping = grouping
             let contentChanged = resultsChanged
@@ -270,7 +184,6 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             let filterChanged = lastResultsKindFilter != nil
                 && (lastResultsKindFilter != resultsKindFilter
                     || lastResultsStackFilter != resultsStackFilter)
-            // Moving to a later type reads as advancing: rows rise from below, earlier types drop in.
             let filterAdvances: Bool = {
                 guard let previous = lastResultsKindFilter, previous != resultsKindFilter,
                     let from = ClipboardKindFilter.allCases.firstIndex(of: previous),
@@ -295,7 +208,6 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             var animatedRows = false
             var cascadeAdvancing: Bool?
             if contentChanged {
-                // Suppress AppKit's intermediate selections until the model is restored.
                 tableView.clearHover()
                 applyingSelection = true
                 if filterChanged {
@@ -304,9 +216,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
                     }
                     tableView.reloadData()
                 } else if dateChanged {
-                    // Day-to-month regrouping moves headers across rows of a different height.
-                    // Commit that layout together before restoring the viewport anchor.
-                    if previousRows != rows { tableView.reloadData() }
+                    if !Self.rowsMatch(previousRows, rows) { tableView.reloadData() }
                 } else {
                     animatedRows = updateRows(
                         from: previousRows, in: tableView,
@@ -380,7 +290,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         }
 
         private var tableView: ClipboardTableView? {
-            hostedContainerView?.tableView
+            hostedScrollView?.documentView as? ClipboardTableView
         }
 
         private func rebuildRows(_ results: [ClipboardItem], hasMoreResults: Bool) {
@@ -432,7 +342,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         }
 
         private func refreshDateGrouping(_ grouping: ClipboardDateGrouping) {
-            guard !dateGroupingIsOverridden, grouping != dateGrouping, let tableView else { return }
+            guard grouping != dateGrouping, let tableView else { return }
             let viewport = captureViewport(in: tableView)
             let results = rows.compactMap { row -> ClipboardItem? in
                 guard case .item(let item) = row else { return nil }
@@ -447,11 +357,29 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             tableView.clearHover()
             dateGrouping = grouping
             rebuildRows(results, hasMoreResults: lastHasMoreResults)
-            if previousRows != rows { tableView.reloadData() }
+            if !Self.rowsMatch(previousRows, rows) { tableView.reloadData() }
             updateVisibleText(in: tableView)
             applySelection(selectedID, to: tableView)
             if let viewport { restoreViewport(viewport, in: tableView) }
             reportGeometry(scrolling: false)
+        }
+
+        private static func rowDisplayMatches(_ lhs: ClipboardTableRow, _ rhs: ClipboardTableRow) -> Bool {
+            switch (lhs, rhs) {
+            case (.header(let a), .header(let b)): return a == b
+            case (.more, .more): return true
+            case (.item(let a), .item(let b)):
+                return a.id == b.id && a.kind == b.kind && a.customTitle == b.customTitle
+                    && a.lastCopiedAt == b.lastCopiedAt && a.copyCount == b.copyCount
+                    && a.fileIsImage == b.fileIsImage && a.imagePath == b.imagePath
+                    && a.fileURLs == b.fileURLs && a.text?.count == b.text?.count
+            default:
+                return false
+            }
+        }
+
+        private static func rowsMatch(_ lhs: [ClipboardTableRow], _ rhs: [ClipboardTableRow]) -> Bool {
+            lhs.count == rhs.count && zip(lhs, rhs).allSatisfy(rowDisplayMatches)
         }
 
         /// Returns whether the update ran as an animated row edit (callers must not scroll
@@ -461,14 +389,12 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             from previousRows: [ClipboardTableRow], in tableView: ClipboardTableView,
             animate: Bool
         ) -> Bool {
-            // The asynchronous store refresh often republishes exactly the same rows after
-            // a deletion. Reloading here would interrupt the animation already in flight.
-            guard previousRows != rows else { return false }
+            guard !Self.rowsMatch(previousRows, rows) else { return false }
             let difference = rows.map(\.id).difference(from: previousRows.map(\.id))
             let oldRowsByID = Dictionary(uniqueKeysWithValues: previousRows.map { ($0.id, $0) })
             let retainedContentUnchanged = rows.allSatisfy { row in
                 guard let oldRow = oldRowsByID[row.id] else { return true }
-                return oldRow == row
+                return Self.rowDisplayMatches(oldRow, row)
             }
             // Preserve retained cells for small edits even when row animation is disabled.
             // Large replacements and page loads still reload immediately.
@@ -571,11 +497,14 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         isolated deinit { fileStatusRefreshTask?.cancel() }
 
         private func refreshVisibleThumbnails() {
-            guard let tableView, tableView.window?.isVisible == true else { return }
+            guard let tableView, tableView.window?.isVisible == true,
+                hostedScrollView?.isSmoothScrolling != true
+            else { return }
             let visibleRows = tableView.rows(in: tableView.visibleRect)
             guard visibleRows.location != NSNotFound else { return }
             for row in visibleRows.location..<NSMaxRange(visibleRows) {
                 guard rows.indices.contains(row), case .item(let item) = rows[row],
+                    item.isFileBacked,
                     let view = tableView.view(
                         atColumn: 0, row: row, makeIfNecessary: false) as? ClipboardItemCellView
                 else { continue }
@@ -740,6 +669,7 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
         private func apply(
             _ scroll: ScrollIntent, selectedID: ClipboardItem.ID?, to tableView: NSTableView
         ) {
+            hostedScrollView?.cancelSmoothScroll()
             // Programmatic scrolls must not play the scrolling ratchet.
             suppressScrollHaptics = true
             defer { suppressScrollHaptics = false }
@@ -811,12 +741,14 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
                 scrollingDown = origin.y > previous.y
             }
             lastBoundsOrigin = origin
-            queueHoverRefresh()
+            // Debounce hover hit-testing while scrolling so trackpad/wheel frames stay lock-free at 120Hz
+            queueHoverRefresh(delay: scrolling ? 0.08 : 0)
             scrollHaptic()
             reportGeometry(scrolling: scrolling)
         }
 
         func stop() {
+            hostedScrollView?.cancelSmoothScroll()
             pendingScrollApply?.cancel()
             cancelQueuedHoverRefresh()
             fileStatusRefreshTask?.cancel()
@@ -875,56 +807,161 @@ private struct ClipboardTableRepresentable: NSViewRepresentable {
             PaletteHaptics.tick()
         }
 
-        private func queueHoverRefresh() {
-            guard !regroupingDates, !hoverRefreshQueued else { return }
-            hoverRefreshQueued = true
-            let generation = hoverRefreshGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, generation == self.hoverRefreshGeneration else { return }
-                self.hoverRefreshQueued = false
+        private func queueHoverRefresh(delay: TimeInterval = 0) {
+            guard !regroupingDates else { return }
+            hoverRefreshWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.hoverRefreshWork = nil
                 self.tableView?.refreshHover(animated: false)
+            }
+            hoverRefreshWork = work
+            if delay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            } else {
+                DispatchQueue.main.async(execute: work)
             }
         }
 
         private func cancelQueuedHoverRefresh() {
-            hoverRefreshGeneration &+= 1
-            hoverRefreshQueued = false
+            hoverRefreshWork?.cancel()
+            hoverRefreshWork = nil
         }
     }
 }
 
-private final class ClipboardTableContainerView: NSView {
-    let scrollView: ClipboardTableScrollView
-
-    var tableView: ClipboardTableView? {
-        scrollView.documentView as? ClipboardTableView
-    }
-
-    init(scrollView: ClipboardTableScrollView) {
-        self.scrollView = scrollView
-        super.init(frame: .zero)
-        wantsLayer = true
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+private struct ClipboardTableGeometry: Equatable {
+    var offset: CGFloat = 0
+    var content: CGFloat = 0
+    var viewport: CGFloat = 0
 }
 
-private final class ClipboardTableScrollView: KitScrollView {
+private enum ClipboardTableRow: Equatable {
+    case header(ClipboardDateSection)
+    case item(ClipboardItem)
+    case more
+
+    enum ID: Hashable {
+        case header(ClipboardDateSection)
+        case item(ClipboardItem.ID)
+        case more
+    }
+
+    var id: ID {
+        switch self {
+        case .header(let section): .header(section)
+        case .item(let item): .item(item.id)
+        case .more: .more
+        }
+    }
+}
+
+/// ProMotion-synced smooth scrolling for discrete mouse wheels while preserving
+/// zero-latency 1:1 native tracking and momentum for trackpads.
+final class ClipboardTableScrollView: KitScrollView {
     var onGeometryChange: ((Bool) -> Void)?
+    private(set) var isSmoothScrolling = false
+
+    private var smoothDisplayLink: CADisplayLink?
+    private var smoothTargetY: CGFloat = 0
+    private var lastFrameTimestamp: CFTimeInterval = 0
+    private var lastWheelTimestamp: TimeInterval = 0
+    private var lastWheelSign: CGFloat = 0
 
     override func layout() {
         super.layout()
         onGeometryChange?(false)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let isTrackpad = event.hasPreciseScrollingDeltas
+            || !event.phase.isEmpty
+            || !event.momentumPhase.isEmpty
+        if isTrackpad || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            cancelSmoothScroll()
+            super.scrollWheel(with: event)
+            return
+        }
+
+        let deltaY = event.scrollingDeltaY
+        guard deltaY != 0 else {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        let currentY = contentView.bounds.origin.y
+        let (minY, maxY) = verticalScrollRange()
+        guard maxY > minY else { return }
+
+        // Comfortable per-notch distance with gentle burst boost during rapid spinning
+        let now = event.timestamp
+        let sign: CGFloat = deltaY > 0 ? -1 : 1
+        let dt = now - lastWheelTimestamp
+        let burstBoost: CGFloat = (sign == lastWheelSign && dt > 0 && dt < 0.11) ? 1.35 : 1.0
+        lastWheelTimestamp = now
+        lastWheelSign = sign
+
+        let step = -deltaY * 22.0 * burstBoost
+        let clampedStep = max(-340, min(340, step))
+
+        // Reset target immediately on direction reversal so steering feels instant
+        if !isSmoothScrolling || (smoothTargetY - currentY) * clampedStep < 0 {
+            smoothTargetY = currentY
+        }
+        smoothTargetY = min(maxY, max(minY, smoothTargetY + clampedStep))
+
+        guard abs(smoothTargetY - currentY) >= 0.5 else {
+            cancelSmoothScroll()
+            return
+        }
+        startSmoothScrollIfNeeded()
+    }
+
+    override func cancelSmoothScroll() {
+        smoothDisplayLink?.invalidate()
+        smoothDisplayLink = nil
+        isSmoothScrolling = false
+        lastFrameTimestamp = 0
+    }
+
+    private func verticalScrollRange() -> (min: CGFloat, max: CGFloat) {
+        let minY = -contentInsets.top
+        let contentHeight = (documentView?.frame.height ?? 0) + contentInsets.bottom
+        let maxY = max(minY, contentHeight - contentView.bounds.height)
+        return (minY, maxY)
+    }
+
+    private func startSmoothScrollIfNeeded() {
+        guard smoothDisplayLink == nil else { return }
+        isSmoothScrolling = true
+        lastFrameTimestamp = 0
+        let link = displayLink(target: self, selector: #selector(stepSmoothScroll(_:)))
+        link.add(to: .main, forMode: .common)
+        smoothDisplayLink = link
+    }
+
+    @objc private func stepSmoothScroll(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt = lastFrameTimestamp > 0 ? min(1.0 / 20.0, max(1.0 / 240.0, now - lastFrameTimestamp)) : (1.0 / 120.0)
+        lastFrameTimestamp = now
+
+        let (minY, maxY) = verticalScrollRange()
+        smoothTargetY = min(maxY, max(minY, smoothTargetY))
+        let currentY = contentView.bounds.origin.y
+        let remaining = smoothTargetY - currentY
+
+        let nextY: CGFloat
+        if abs(remaining) < 0.35 {
+            nextY = smoothTargetY
+            cancelSmoothScroll()
+        } else {
+            // Critically-damped exponential decay (~55ms time constant): instant response, zero overshoot
+            let alpha = CGFloat(1.0 - exp(-dt / 0.055))
+            nextY = currentY + remaining * alpha
+        }
+
+        contentView.scroll(to: NSPoint(x: contentView.bounds.origin.x, y: nextY))
+        reflectScrolledClipView(contentView)
     }
 }
 
