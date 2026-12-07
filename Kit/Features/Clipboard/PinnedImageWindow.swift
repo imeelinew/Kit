@@ -57,7 +57,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let settings = core.settings
         let locale = settings.language.locale
         let terminalText = ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text)
-            ? PinnedTextContent.makeTerminalText(text) : nil
+            ? TerminalTextLayout(text) : nil
         let frame = PinnedTextContent.initialFrame(
             text: text, kind: item.kind, terminalText: terminalText, visibleFrame: targetVisibleFrame())
         let panel = makePanel(title: item.displayTitle(locale: locale), frame: frame)

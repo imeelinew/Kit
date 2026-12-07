@@ -439,8 +439,8 @@ enum WindowGeometryTests {
     private static func pinnedTerminalCRLFAlignment() throws {
         let lf = "line1\nline2\n中文🔥"
         let crlf = "line1\r\nline2\r\n中文🔥"
-        let lfRendered = PinnedTextContent.makeTerminalText(lf)
-        let crlfRendered = PinnedTextContent.makeTerminalText(crlf)
+        let lfRendered = TerminalTextLayout(lf).attributedText
+        let crlfRendered = TerminalTextLayout(crlf).attributedText
 
         let lfSuffix = NSRange(lf.range(of: "中文🔥")!, in: lf)
         let crlfSuffix = NSRange(crlf.range(of: "中文🔥")!, in: crlf)

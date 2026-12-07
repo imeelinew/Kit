@@ -6,6 +6,7 @@ import AppKit
 final class ClipboardPreviewPayload {
     let itemID: ClipboardItem.ID
     let image: NSImage?
+    let terminalText: TerminalTextLayout?
     let details: Details
     private let copiedAt: Date
     private let imageURL: URL?
@@ -47,12 +48,13 @@ final class ClipboardPreviewPayload {
     }
 
     private init(
-        item: ClipboardItem, image: NSImage?, details: Details,
+        item: ClipboardItem, image: NSImage?, terminalText: TerminalTextLayout?, details: Details,
         imageURL: URL?, imageVersion: UInt64, fileVersions: [UInt64], fileAccess: FileAccessLease?,
         fileVersionLease: ImageThumbnail.FileVersionLease
     ) {
         self.itemID = item.id
         self.image = image
+        self.terminalText = terminalText
         self.details = details
         self.copiedAt = item.lastCopiedAt
         self.imageURL = imageURL
@@ -108,19 +110,22 @@ final class ClipboardPreviewPayload {
         if let hit = cached(for: item) { return hit }
         let imageVersion = imageURL.map { ImageThumbnail.fileVersion(for: $0) } ?? 0
         let fileVersions = item.fileURLs.map { ImageThumbnail.fileVersion(for: $0) }
-        let detailsTask = Task.detached(priority: .userInitiated) {
+        let detailsTask = Task.detached(priority: .userInitiated) { () -> (Details, TerminalTextLayout?) in
             var details = Details()
-            guard !Task.isCancelled else { return details }
+            var terminalText: TerminalTextLayout?
+            guard !Task.isCancelled else { return (details, nil) }
             details.fileAvailability = item.fileURLs.map { ClipboardFileAccess.availability(of: $0) }
             if let text = item.text {
-                if item.kind == .markdown {
+                if ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text) {
+                    terminalText = TerminalTextLayout(text)
+                } else if item.kind == .markdown {
                     MarkdownPreview.prewarm(text)
                 }
                 details.characters = text.utf16.count
                 var count = 0
                 var inWord = false
                 for scalar in text.unicodeScalars {
-                    guard !Task.isCancelled else { return details }
+                    guard !Task.isCancelled else { return (details, nil) }
                     let separator = CharacterSet.whitespacesAndNewlines.contains(scalar)
                     if !separator && !inWord { count += 1 }
                     inWord = !separator
@@ -148,7 +153,7 @@ final class ClipboardPreviewPayload {
                 }
                 details.fileBytes = foundSize ? totalBytes : nil
             }
-            return details
+            return (details, terminalText)
         }
         let payload = await withTaskCancellationHandler {
             let image: NSImage?
@@ -157,7 +162,8 @@ final class ClipboardPreviewPayload {
             } else {
                 image = nil
             }
-            var details = await detailsTask.value
+            let (loadedDetails, terminalText) = await detailsTask.value
+            var details = loadedDetails
             if image != nil {
                 details.contentState = .ready
             } else if item.isFileBacked {
@@ -176,7 +182,7 @@ final class ClipboardPreviewPayload {
                 details.contentState = .ready
             }
             return ClipboardPreviewPayload(
-                item: item, image: image, details: details,
+                item: item, image: image, terminalText: terminalText, details: details,
                 imageURL: imageURL, imageVersion: imageVersion,
                 fileVersions: fileVersions, fileAccess: access, fileVersionLease: versionLease)
         } onCancel: {
@@ -184,6 +190,7 @@ final class ClipboardPreviewPayload {
         }
         if !Task.isCancelled, generation == cacheGeneration, payload.matches(item) {
             let cost = (payload.image.map { Int($0.size.width * $0.size.height) * 4 } ?? 1)
+                + (payload.terminalText?.attributedText.length ?? 0) * MemoryLayout<unichar>.stride
                 + fileVersions.count * 512
             cache.setObject(payload, forKey: item.id as NSUUID, cost: cost)
         }

@@ -129,14 +129,8 @@ struct ClipboardPreview: View {
             }
         } else {
             switch item.kind {
-            case .text, .path, .link:
-                ClipboardTextPreview(text: item.text ?? "", query: query).equatable()
-            case .markdown:
-                if settings.renderMarkdown {
-                    MarkdownPreview(source: item.text ?? "", query: query).equatable()
-                } else {
-                    ClipboardTextPreview(text: item.text ?? "", query: query).equatable()
-                }
+            case .text, .path, .link, .markdown:
+                textContent(for: item, payload: payload)
             case .file:
                 if let state = payload?.details.contentState, state == .ready {
                     if item.fileURLs.count == 1 {
@@ -151,6 +145,20 @@ struct ClipboardPreview: View {
                 }
             case .image:
                 EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func textContent(for item: ClipboardItem, payload: ClipboardPreviewPayload?) -> some View {
+        let source = item.text ?? ""
+        if let terminalText = payload?.terminalText {
+            TerminalTextPreview(layout: terminalText, query: query).equatable()
+        } else if payload != nil || !ClipboardTextClassifier.preservesTerminalLayout(for: item, text: source) {
+            if item.kind == .markdown, settings.renderMarkdown {
+                MarkdownPreview(source: source, query: query).equatable()
+            } else {
+                ClipboardTextPreview(text: source, query: query).equatable()
             }
         }
     }

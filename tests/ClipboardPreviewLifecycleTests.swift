@@ -221,9 +221,63 @@ enum ClipboardPreviewLifecycleTests {
                      "Settings forms stop at their scroll edges without rubber banding")
     }
 
+    private static func terminalTablePreview() async {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kit-terminal-preview-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = """
+        **Overview**
+
+        一、进度
+         模块  │ 当前状态
+        ───────┼────────────────────────
+         登录  │ \(String(repeating: "进度正常，", count: 24))
+         Kit   │ Ready
+        """
+        let store = ClipboardStore(directory: directory)
+        let kind = ClipboardTextClassifier.kind(for: source)
+        precondition(kind == .markdown, "The fixture would otherwise take the Markdown path")
+        let item = store.addText(source, kind: kind, sourceBundleID: nil)!
+        let core = AppCore(clipboardStore: store)
+        await core.palette.prepare()
+        let hosting = NSHostingView(rootView: ClipboardPreview(
+            item: item, query: "Ready", vm: core.palette, store: store, settings: core.settings))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 280),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.close() }
+        hosting.layoutSubtreeIfNeeded()
+        await settle()
+
+        let text = textView(in: hosting)!
+        let scroll = text.enclosingScrollView as! PreviewTextScrollView
+        let layout = text.layoutManager!
+        layout.ensureLayout(for: text.textContainer!)
+        scroll.updateDocumentGeometry()
+        precondition(text.string == source && text.isSelectable,
+                     "The palette preserves the original terminal lines and selection")
+        precondition(!scroll.wrapsLines && scroll.hasHorizontalScroller && text.frame.width > scroll.contentSize.width,
+                     "Wide terminal lines remain intact in a horizontally scrollable viewport")
+        let columns = source.indices.filter { source[$0] == "│" }.map { position in
+            let glyph = layout.glyphIndexForCharacter(at: position.utf16Offset(in: source))
+            return layout.location(forGlyphAt: glyph).x
+        }
+        precondition(columns.count == 3 && columns.allSatisfy { abs($0 - columns[0]) < 1 },
+                     "Column separators align across Chinese and Latin rows")
+        let ready = (source as NSString).range(of: "Ready")
+        precondition(text.textStorage?.attribute(.backgroundColor, at: ready.location, effectiveRange: nil) != nil,
+                     "Search highlights survive terminal formatting")
+        scroll.contentView.scroll(to: NSPoint(x: 100, y: 0))
+        precondition(scroll.contentView.bounds.minX > 0, "The clipped columns can be reached by scrolling")
+        ClipboardPreviewPayload.purge()
+        print("PASS: terminal lines, aligned columns, horizontal scrolling and search highlights in the palette")
+    }
+
     static func run() async throws {
         try await multiFilePreviewLayout()
         await settingsScrollEdges()
+        await terminalTablePreview()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kit-preview-lifecycle-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
