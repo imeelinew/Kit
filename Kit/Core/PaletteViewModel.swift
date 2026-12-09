@@ -212,8 +212,8 @@ final class PaletteViewModel {
 
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
-    private static let peekDuration: Duration = .milliseconds(750)
-    private static let peekHoverExitDuration: Duration = .milliseconds(350)
+    private static let peekDuration: Duration = .milliseconds(450)
+    private static let peekHoverExitDuration: Duration = .milliseconds(220)
     @ObservationIgnored private var lastNotifiedMenuOpen = false
     @ObservationIgnored private var peekDismissTask: Task<Void, Never>?
     @ObservationIgnored private var isPeekHovered = false
