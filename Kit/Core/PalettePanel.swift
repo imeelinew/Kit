@@ -34,6 +34,7 @@ final class PalettePanel: NSPanel {
     private var hoverActivationMouseLocation: NSPoint
     private var pointerHasMoved = false
     private weak var hoverHandler: (any PaletteHoverHandling)?
+    var onPlacementChanged: ((PalettePlacement?) -> Void)?
 
     var hoverMouseLocation: NSPoint { mouseLocation() }
 
@@ -87,7 +88,12 @@ final class PalettePanel: NSPanel {
             paletteViewModel?.menuOpen != true
         {
             windowDrag = PaletteWindowDrag(
-                window: self, pointer: convertPoint(toScreen: event.locationInWindow))
+                window: self,
+                pointer: convertPoint(toScreen: event.locationInWindow),
+                onCommit: { [weak self] placement in
+                    self?.onPlacementChanged?(placement)
+                }
+            )
             return
         }
         if let windowDrag {

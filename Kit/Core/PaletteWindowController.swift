@@ -209,15 +209,20 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         let panel = PalettePanel(rootView: root)
         panel.delegate = self
         panel.paletteViewModel = core.palette
+        panel.onPlacementChanged = { [weak self] placement in
+            self?.core.settings.palettePlacement = placement
+        }
         self.panel = panel
         return panel
     }
 
     private func positionedFrame() -> NSRect? {
         guard let screen = targetScreen() else { return nil }
-        return PaletteSnapGeometry(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
-            .defaultFrame(preferredSize: CGSize(
-                width: Theme.Size.panelWidth, height: Theme.Size.panelHeight))
+        return PaletteSnapGeometry(
+            screenFrame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            panelSize: CGSize(width: Theme.Size.panelWidth, height: Theme.Size.panelHeight)
+        ).frame(for: core.settings.palettePlacement)
     }
 
     private func targetScreen() -> NSScreen? {

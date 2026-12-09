@@ -180,6 +180,7 @@ final class AppSettings {
         static let universalClipboardSoundEnabled = "universalClipboardSoundEnabled"
         static let copySoundEffect = "copySoundEffect"
         static let hapticFeedbackEnabled = "hapticFeedbackEnabled"
+        static let palettePlacement = "palettePlacement"
     }
 
     private(set) var clipboardRetention: ClipboardRetention {
@@ -276,6 +277,17 @@ final class AppSettings {
         didSet { defaults.set(hapticFeedbackEnabled, forKey: Key.hapticFeedbackEnabled) }
     }
 
+    var palettePlacement: PalettePlacement? {
+        didSet {
+            guard palettePlacement != oldValue else { return }
+            if let palettePlacement, let data = try? JSONEncoder().encode(palettePlacement) {
+                defaults.set(data, forKey: Key.palettePlacement)
+            } else {
+                defaults.removeObject(forKey: Key.palettePlacement)
+            }
+        }
+    }
+
     func observeImageTextSearchEnabled(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
@@ -353,5 +365,8 @@ final class AppSettings {
             : CopySoundEffect(rawValue: defaults.integer(forKey: Key.copySoundEffect)) ?? .woodTap
         hapticFeedbackEnabled =
             defaults.object(forKey: Key.hapticFeedbackEnabled) as? Bool ?? true
+        palettePlacement =
+            defaults.data(forKey: Key.palettePlacement)
+            .flatMap { try? JSONDecoder().decode(PalettePlacement.self, from: $0) }
     }
 }

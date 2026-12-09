@@ -6,15 +6,17 @@ final class PaletteWindowDrag {
     private weak var window: NSWindow?
     private let initialFrame: CGRect
     private let initialPointer: CGPoint
+    private let onCommit: ((PalettePlacement?) -> Void)?
     private var screen: NSScreen?
     private var snapState = PaletteSnapGeometry.State()
     private var guides: PaletteSnapGuides?
     private var isDragging = false
 
-    init(window: NSWindow, pointer: CGPoint) {
+    init(window: NSWindow, pointer: CGPoint, onCommit: ((PalettePlacement?) -> Void)? = nil) {
         self.window = window
         initialFrame = window.frame
         initialPointer = pointer
+        self.onCommit = onCommit
     }
 
     func update(pointer: CGPoint) {
@@ -26,12 +28,15 @@ final class PaletteWindowDrag {
             ?? window.screen
         else { return }
         let geometry = PaletteSnapGeometry(
-            screenFrame: targetScreen.frame, visibleFrame: targetScreen.visibleFrame)
+            screenFrame: targetScreen.frame,
+            visibleFrame: targetScreen.visibleFrame,
+            panelSize: window.frame.size)
         if screen !== targetScreen {
+            let isInitialScreen = screen == nil
             guides?.dismiss()
             guides = PaletteSnapGuides(geometry: geometry, below: window)
             screen = targetScreen
-            snapState = .init()
+            snapState = isInitialScreen ? geometry.initialState(for: initialFrame) : .init()
         }
         let proposed = initialFrame.offsetBy(dx: delta.x, dy: delta.y)
         let result = geometry.snap(proposed, state: &snapState)
@@ -43,22 +48,38 @@ final class PaletteWindowDrag {
     }
 
     func end() {
-        guides?.dismiss()
-        guides = nil
-        screen = nil
+        defer {
+            guides?.dismiss()
+            guides = nil
+            screen = nil
+            isDragging = false
+        }
+        guard isDragging, let window, let targetScreen = screen ?? window.screen else { return }
+        let geometry = PaletteSnapGeometry(
+            screenFrame: targetScreen.frame,
+            visibleFrame: targetScreen.visibleFrame,
+            panelSize: window.frame.size)
+        onCommit?(geometry.placement(for: window.frame, snapState: snapState))
+    }
+}
+
+private final class SnapGuidePanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 
 @MainActor
 private final class PaletteSnapGuides {
-    private let panel: NSPanel
+    private let panel: SnapGuidePanel
     private var lines: [PaletteSnapGeometry.Guide: CAShapeLayer] = [:]
     private let neutral = NSColor.gray.withAlphaComponent(0.55).cgColor
 
     init(geometry: PaletteSnapGeometry, below window: NSWindow) {
-        panel = NSPanel(
+        panel = SnapGuidePanel(
             contentRect: geometry.screenFrame, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
+        panel.setFrame(geometry.screenFrame, display: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false

@@ -1,6 +1,13 @@
 import CoreGraphics
 import Foundation
 
+struct PalettePlacement: Equatable, Codable {
+    /// Normalized horizontal offset in [0, 1] within usable width, or nil when snapped to center.
+    var horizontalRatio: Double?
+    /// Normalized vertical offset in [0, 1] within usable height, or nil when snapped to top guide.
+    var verticalRatio: Double?
+}
+
 struct PaletteSnapGeometry {
     enum Guide: Hashable { case left, right, top }
 
@@ -16,22 +23,82 @@ struct PaletteSnapGeometry {
 
     let screenFrame: CGRect
     let visibleFrame: CGRect
+    let panelSize: CGSize
 
-    // Vertical guides follow the reference recording, the top guide matches Raycast's default placement
-    var left: CGFloat { screenFrame.minX + screenFrame.width * 0.28 }
-    var right: CGFloat { screenFrame.minX + screenFrame.width * 0.72 }
-    var top: CGFloat {
+    init(
+        screenFrame: CGRect,
+        visibleFrame: CGRect,
+        panelSize: CGSize = CGSize(width: Theme.Size.panelWidth, height: Theme.Size.panelHeight)
+    ) {
+        self.screenFrame = screenFrame
+        self.visibleFrame = visibleFrame
+        self.panelSize = panelSize
+    }
+
+    private var rawTopGuide: CGFloat {
         let reference = Theme.Size.panelHeight
         let factor: CGFloat = screenFrame.height < reference * 1.8 ? 0.54 : 0.73
         return (screenFrame.minY + reference + factor * (screenFrame.height - reference)).rounded()
     }
 
+    /// Centered default window frame; all snap guides align directly to its edges.
+    var defaultFrame: CGRect {
+        defaultFrame(preferredSize: panelSize)
+    }
+
+    var left: CGFloat { defaultFrame.minX }
+    var right: CGFloat { defaultFrame.maxX }
+    var top: CGFloat { defaultFrame.maxY }
+
     func defaultFrame(preferredSize: CGSize) -> CGRect {
         let width = min(preferredSize.width, max(1, visibleFrame.width - 32))
         let height = min(preferredSize.height, max(1, visibleFrame.height - 32))
         return constrained(CGRect(
-            x: visibleFrame.midX - width / 2, y: top - height,
+            x: (visibleFrame.midX - width / 2).rounded(), y: rawTopGuide - height,
             width: width, height: height))
+    }
+
+    func frame(for placement: PalettePlacement?) -> CGRect {
+        let base = defaultFrame
+        guard let placement else { return base }
+        let freeWidth = max(0, visibleFrame.width - base.width)
+        let freeHeight = max(0, visibleFrame.height - base.height)
+        let x: CGFloat = if let ratio = placement.horizontalRatio {
+            (visibleFrame.minX + CGFloat(min(max(ratio, 0), 1)) * freeWidth).rounded()
+        } else {
+            base.minX
+        }
+        let y: CGFloat = if let ratio = placement.verticalRatio {
+            (visibleFrame.minY + CGFloat(min(max(ratio, 0), 1)) * freeHeight).rounded()
+        } else {
+            base.minY
+        }
+        return constrained(CGRect(origin: CGPoint(x: x, y: y), size: base.size))
+    }
+
+    func placement(for frame: CGRect, snapState: State) -> PalettePlacement? {
+        let clamped = constrained(frame)
+        let snappedHorizontal = snapState.horizontal != nil || abs(clamped.minX - left) <= 0.5
+        let snappedVertical = snapState.vertical || abs(clamped.maxY - top) <= 0.5
+        if snappedHorizontal && snappedVertical {
+            return nil
+        }
+        let freeWidth = max(0, visibleFrame.width - clamped.width)
+        let freeHeight = max(0, visibleFrame.height - clamped.height)
+        let horizontalRatio: Double? = snappedHorizontal
+            ? nil
+            : (freeWidth > 0 ? Double((clamped.minX - visibleFrame.minX) / freeWidth) : 0.5)
+        let verticalRatio: Double? = snappedVertical
+            ? nil
+            : (freeHeight > 0 ? Double((clamped.minY - visibleFrame.minY) / freeHeight) : 0.5)
+        return PalettePlacement(horizontalRatio: horizontalRatio, verticalRatio: verticalRatio)
+    }
+
+    func initialState(for frame: CGRect) -> State {
+        State(
+            horizontal: abs(frame.minX - left) <= 0.5 ? .left : nil,
+            vertical: abs(frame.maxY - top) <= 0.5
+        )
     }
 
     func snap(_ proposed: CGRect, state: inout State) -> Result {
