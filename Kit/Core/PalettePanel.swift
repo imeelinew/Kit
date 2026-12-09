@@ -211,12 +211,6 @@ final class PalettePanel: NSPanel {
         if PaletteShortcut.showInFinder.matches(shortcut) {
             return handleOnce(.revealInFinder, event: event)
         }
-        if PaletteShortcut.showNextStack.matches(shortcut) {
-            return paletteViewModel.handle(.cycleStack(1))
-        }
-        if PaletteShortcut.showPreviousStack.matches(shortcut) {
-            return paletteViewModel.handle(.cycleStack(-1))
-        }
         if PaletteShortcut.showNextType.matches(shortcut) {
             return paletteViewModel.handle(.cycleType(1))
         }

@@ -21,8 +21,6 @@ enum PaletteShortcut: String, CaseIterable {
     case copyToClipboard = "paletteCopyToClipboard"
     case pinToScreen = "palettePinToScreen"
     case showInFinder = "paletteShowInFinder"
-    case showNextStack = "paletteShowNextStack"
-    case showPreviousStack = "paletteShowPreviousStack"
     case showNextType = "paletteShowNextType"
     case showPreviousType = "paletteShowPreviousType"
 
@@ -60,8 +58,6 @@ enum PaletteShortcut: String, CaseIterable {
         case .copyToClipboard: .init(.return, modifiers: [.command])
         case .pinToScreen: nil
         case .showInFinder: nil
-        case .showNextStack: .init(.downArrow, modifiers: [.option])
-        case .showPreviousStack: .init(.upArrow, modifiers: [.option])
         case .showNextType: .init(.downArrow, modifiers: [.option, .command])
         case .showPreviousType: .init(.upArrow, modifiers: [.option, .command])
         }
@@ -443,8 +439,6 @@ struct ShortcutsSettingsView: View {
             Section("Palette") {
                 shortcutRow("Show Next Type", shortcut: .showNextType)
                 shortcutRow("Show Previous Type", shortcut: .showPreviousType)
-                shortcutRow("Show Next Stack", shortcut: .showNextStack)
-                shortcutRow("Show Previous Stack", shortcut: .showPreviousStack)
             }
 
             Section("Actions") {
