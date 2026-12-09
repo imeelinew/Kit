@@ -38,6 +38,7 @@ final class PalettePanel: NSPanel {
     var hoverMouseLocation: NSPoint { mouseLocation() }
 
     func beginPresentation() {
+        stackSwipe.reset()
         beginKeyboardSelection()
     }
 
@@ -68,6 +69,7 @@ final class PalettePanel: NSPanel {
     private weak var searchField: NSTextField?
     private var pendingSearchFocusRequest: UUID?
     private var windowDrag: PaletteWindowDrag?
+    private var stackSwipe = HorizontalStackSwipe()
 
     private static let relevantModifiers: NSEvent.ModifierFlags = [
         .command, .option, .control, .shift,
@@ -99,6 +101,9 @@ final class PalettePanel: NSPanel {
                 return
             }
         }
+        if event.type == .scrollWheel, handleStackSwipe(event) {
+            return
+        }
         if event.type == .keyDown { beginKeyboardSelection() }
         if event.type == .keyDown, route(event) { return }
         if event.type == .keyDown { _ = moveSearchFocusForTyping(event) }
@@ -113,6 +118,7 @@ final class PalettePanel: NSPanel {
     override func orderOut(_ sender: Any?) {
         windowDrag?.end()
         windowDrag = nil
+        stackSwipe.reset()
         super.orderOut(sender)
     }
 
@@ -141,6 +147,10 @@ final class PalettePanel: NSPanel {
         if modifiers == .shift, keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
             return handleOnce(.pasteKeepingOpen, event: event)
         }
+        if modifiers == .shift, keyCode == kVK_Tab {
+            guard !paletteViewModel.menuOpen else { return true }
+            return paletteViewModel.handle(.cycleStack(-1))
+        }
 
         if modifiers == .command, keyCode == kVK_ANSI_Z {
             if event.isARepeat { return true }
@@ -154,6 +164,9 @@ final class PalettePanel: NSPanel {
         }
 
         if modifiers == .command {
+            if let stackIndex = Self.stackIndex(forNumberKeyCode: keyCode) {
+                return handleOnce(.selectStack(stackIndex), event: event)
+            }
             switch keyCode {
             case kVK_ANSI_Comma:
                 return handleOnce(.settings, event: event)
@@ -220,6 +233,15 @@ final class PalettePanel: NSPanel {
                 return paletteViewModel.handle(.move(1))
             case kVK_UpArrow:
                 return paletteViewModel.handle(.move(-1))
+            case kVK_LeftArrow:
+                guard canSwitchStackWithArrowKey(viewModel: paletteViewModel) else { break }
+                return paletteViewModel.handle(.cycleStack(-1))
+            case kVK_RightArrow:
+                guard canSwitchStackWithArrowKey(viewModel: paletteViewModel) else { break }
+                return paletteViewModel.handle(.cycleStack(1))
+            case kVK_Tab:
+                guard !paletteViewModel.menuOpen else { return true }
+                return paletteViewModel.handle(.cycleStack(1))
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 return handleOnce(.activate, event: event)
             case kVK_Escape:
@@ -247,13 +269,19 @@ final class PalettePanel: NSPanel {
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 viewModel.commitStackName()
                 return true
-            case kVK_UpArrow, kVK_DownArrow:
+            case kVK_UpArrow, kVK_DownArrow, kVK_Tab:
                 return true
             default:
                 return false
             }
         }
+        if modifiers == .shift, keyCode == kVK_Tab {
+            return true
+        }
         if modifiers == .command {
+            if Self.stackIndex(forNumberKeyCode: keyCode) != nil {
+                return true
+            }
             switch keyCode {
             case kVK_ANSI_Z:
                 _ = undoTextEdit()
@@ -270,6 +298,57 @@ final class PalettePanel: NSPanel {
     private func handleOnce(_ command: PaletteCommand, event: NSEvent) -> Bool {
         if event.isARepeat { return true }
         return paletteViewModel?.handle(command) ?? false
+    }
+
+    private func canSwitchStackWithArrowKey(viewModel: PaletteViewModel) -> Bool {
+        !viewModel.menuOpen
+            && !viewModel.imageQuickLookOpen
+            && viewModel.query.isEmpty
+            && !(firstResponder is PreviewTextView)
+    }
+
+    private static func stackIndex(forNumberKeyCode keyCode: Int) -> Int? {
+        switch keyCode {
+        case kVK_ANSI_1: 0
+        case kVK_ANSI_2: 1
+        case kVK_ANSI_3: 2
+        case kVK_ANSI_4: 3
+        case kVK_ANSI_5: 4
+        case kVK_ANSI_6: 5
+        case kVK_ANSI_7: 6
+        case kVK_ANSI_8: 7
+        case kVK_ANSI_9: 8
+        default: nil
+        }
+    }
+
+    private func handleStackSwipe(_ event: NSEvent) -> Bool {
+        guard let paletteViewModel else {
+            stackSwipe.reset()
+            return false
+        }
+        let eligible = !paletteViewModel.menuOpen
+            && !paletteViewModel.imageQuickLookOpen
+            && !paletteViewModel.isNamingStack
+            && isStackSwipeRegion(event.locationInWindow, isEmptyResults: paletteViewModel.results.isEmpty)
+        let outcome = stackSwipe.handle(event, eligibleToStart: eligible)
+        if let delta = outcome.triggerDelta {
+            let previousStack = paletteViewModel.stackFilter
+            paletteViewModel.handle(.cycleStack(delta))
+            if paletteViewModel.stackFilter != previousStack {
+                PaletteHaptics.tick()
+            }
+        }
+        return outcome.consumeEvent
+    }
+
+    private func isStackSwipeRegion(_ point: CGPoint, isEmptyResults: Bool) -> Bool {
+        let contentTop = frame.height - Theme.Size.headerHeight - Theme.Size.headerPadding
+        guard point.y >= Theme.Size.bottomBarHeight, point.y <= contentTop else { return false }
+        if isEmptyResults {
+            return point.x >= 0 && point.x <= frame.width
+        }
+        return point.x >= 0 && point.x <= Theme.Size.clipboardListWidth
     }
 
     func registerSearchField(_ field: NSTextField) {
@@ -504,4 +583,101 @@ private final class PaletteBackdropView: NSVisualEffectView {
 
 private final class TransparentPaletteHostingView<Content: View>: NSHostingView<Content> {
     override var isOpaque: Bool { false }
+}
+
+/// Tracks a single two-finger trackpad horizontal swipe with axis locking and momentum suppression.
+private struct HorizontalStackSwipe {
+    struct Outcome {
+        var consumeEvent = false
+        var triggerDelta: Int? = nil
+    }
+
+    private enum State {
+        case idle
+        case ignored
+        case tracking(dx: CGFloat, dy: CGFloat)
+        case vertical
+        case horizontal(dx: CGFloat)
+        case triggered
+    }
+
+    private static let axisLockDistance: CGFloat = 8
+    private static let horizontalDominanceRatio: CGFloat = 1.5
+    private static let triggerThreshold: CGFloat = 36
+
+    private var state: State = .idle
+    private var consumeMomentum = false
+
+    mutating func reset() {
+        state = .idle
+        consumeMomentum = false
+    }
+
+    mutating func handle(_ event: NSEvent, eligibleToStart: Bool) -> Outcome {
+        guard event.hasPreciseScrollingDeltas else { return Outcome() }
+
+        if !event.momentumPhase.isEmpty {
+            let consume = consumeMomentum
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                consumeMomentum = false
+            }
+            return Outcome(consumeEvent: consume)
+        }
+
+        let phase = event.phase
+        if phase.contains(.mayBegin) || phase.contains(.began) {
+            consumeMomentum = false
+            state = eligibleToStart ? .tracking(dx: 0, dy: 0) : .ignored
+            return Outcome()
+        }
+
+        if phase.contains(.ended) || phase.contains(.cancelled) {
+            switch state {
+            case .horizontal, .triggered:
+                consumeMomentum = true
+                state = .idle
+                return Outcome(consumeEvent: true)
+            default:
+                state = .idle
+                return Outcome()
+            }
+        }
+
+        guard phase.contains(.changed) else { return Outcome() }
+
+        switch state {
+        case .idle, .ignored, .vertical:
+            return Outcome()
+        case .triggered:
+            return Outcome(consumeEvent: true)
+        case .tracking(var dx, var dy):
+            dx += event.scrollingDeltaX
+            dy += event.scrollingDeltaY
+            if abs(dx) + abs(dy) < Self.axisLockDistance {
+                state = .tracking(dx: dx, dy: dy)
+                return Outcome()
+            }
+            if abs(dx) > abs(dy) * Self.horizontalDominanceRatio {
+                if abs(dx) >= Self.triggerThreshold {
+                    state = .triggered
+                    consumeMomentum = true
+                    return Outcome(consumeEvent: true, triggerDelta: dx < 0 ? 1 : -1)
+                }
+                state = .horizontal(dx: dx)
+                return Outcome(consumeEvent: true)
+            } else {
+                state = .vertical
+                return Outcome()
+            }
+        case .horizontal(var dx):
+            dx += event.scrollingDeltaX
+            if abs(dx) >= Self.triggerThreshold {
+                state = .triggered
+                consumeMomentum = true
+                return Outcome(consumeEvent: true, triggerDelta: dx < 0 ? 1 : -1)
+            }
+            state = .horizontal(dx: dx)
+            return Outcome(consumeEvent: true)
+        }
+    }
 }

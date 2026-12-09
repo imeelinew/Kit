@@ -54,6 +54,7 @@ enum PaletteCommand: Equatable {
     case pinToScreen
     case revealInFinder
     case cycleStack(Int)
+    case selectStack(Int)
     case cycleType(Int)
     case clearQuery
     case settings
@@ -169,6 +170,7 @@ final class PaletteViewModel {
     private(set) var results: [ClipboardItem] = []
     private(set) var resultsKindFilter: ClipboardKindFilter = .all
     private(set) var resultsStackFilter: ClipboardStack.ID?
+    private(set) var resultsStackAdvances = true
     private(set) var resultsGeneration: UInt64 = 0
     var hasMoreResults: Bool { nextCursor != nil }
     private(set) var selectedID: ClipboardItem.ID? {
@@ -214,6 +216,7 @@ final class PaletteViewModel {
     private var nextCursor: ClipboardSearchCursor?
     @ObservationIgnored private var loadedPageCount = 1
     @ObservationIgnored private var pendingRestoredItemID: ClipboardItem.ID?
+    @ObservationIgnored private var pendingStackTransitionAdvances = true
     @ObservationIgnored private var isBatchingSearchUpdates = false
     private var deletionWasLastEdit = false
     @ObservationIgnored private var revisionObserver: ObservationToken?
@@ -534,7 +537,11 @@ final class PaletteViewModel {
                 item.hasImagePreview || item.kind == .file || item.kind == .path else { return true }
             perform(.revealInFinder(item))
         case .cycleStack(let delta):
+            guard !isNamingStack else { return true }
             cycleStack(by: delta)
+        case .selectStack(let index):
+            guard !isNamingStack else { return true }
+            selectStack(at: index)
         case .cycleType(let delta):
             cycleType(by: delta)
         case .clearQuery:
@@ -657,6 +664,12 @@ final class PaletteViewModel {
             applyKindFilter(filter)
             onSearchFocusRequested?()
         case .setStackFilter(let stack):
+            let stacks = core.clipboardStore.stacks
+            let current = currentStackIndex(in: stacks)
+            let target = stack.flatMap { selected in
+                stacks.firstIndex(where: { $0.id == selected.id }).map { $0 + 1 }
+            } ?? 0
+            pendingStackTransitionAdvances = target >= current
             closeMenu()
             applyStackFilter(stack?.id)
             onSearchFocusRequested?()
@@ -751,16 +764,36 @@ final class PaletteViewModel {
         }
     }
 
+    private func currentStackIndex(in stacks: [ClipboardStack]) -> Int {
+        stackFilter.flatMap { id in
+            stacks.firstIndex(where: { $0.id == id }).map { $0 + 1 }
+        } ?? 0
+    }
+
+    /// Clipboard is index 0, followed by stacks in menu order.
+    private func selectStack(at index: Int) {
+        let stacks = core.clipboardStore.stacks
+        guard index >= 0, index <= stacks.count else { return }
+        let targetID: ClipboardStack.ID? = index == 0 ? nil : stacks[index - 1].id
+        if targetID == stackFilter {
+            if menuOpen { closeMenu() }
+            return
+        }
+        pendingStackTransitionAdvances = index >= currentStackIndex(in: stacks)
+        closeMenu()
+        applyStackFilter(targetID)
+        onSearchFocusRequested?()
+    }
+
     /// Clipboard is the first stop, then stacks in menu order. The list wraps.
     private func cycleStack(by delta: Int) {
         let stacks = core.clipboardStore.stacks
         let count = stacks.count + 1
         guard count > 1, delta != 0 else { return }
-        let current = stackFilter.flatMap { id in
-            stacks.firstIndex(where: { $0.id == id }).map { $0 + 1 }
-        } ?? 0
+        let current = currentStackIndex(in: stacks)
         let next = ((current + delta) % count + count) % count
         guard next != current else { return }
+        pendingStackTransitionAdvances = delta > 0
         closeMenu()
         applyStackFilter(next == 0 ? nil : stacks[next - 1].id)
         onSearchFocusRequested?()
@@ -909,6 +942,7 @@ final class PaletteViewModel {
         let priorIndex = selectionIndex
         resultsKindFilter = kindFilter
         resultsStackFilter = stackFilter
+        resultsStackAdvances = pendingStackTransitionAdvances
         results = newResults
         resultsGeneration &+= 1
         searchReady = true

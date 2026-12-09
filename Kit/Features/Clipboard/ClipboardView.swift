@@ -7,6 +7,7 @@ struct ClipboardList: NSViewRepresentable {
     let resultsGeneration: UInt64
     var resultsKindFilter: ClipboardKindFilter = .all
     var resultsStackFilter: ClipboardStack.ID? = nil
+    var resultsStackAdvances: Bool = true
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
     let query: String
@@ -35,6 +36,7 @@ struct ClipboardList: NSViewRepresentable {
             resultsGeneration: resultsGeneration,
             resultsKindFilter: resultsKindFilter,
             resultsStackFilter: resultsStackFilter,
+            resultsStackAdvances: resultsStackAdvances,
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
             query: query,
@@ -153,6 +155,7 @@ struct ClipboardList: NSViewRepresentable {
         func update(
             results: [ClipboardItem], resultsGeneration: UInt64,
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
+            resultsStackAdvances: Bool,
             hasMoreResults: Bool,
             selectedID: ClipboardItem.ID?, query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
@@ -185,11 +188,16 @@ struct ClipboardList: NSViewRepresentable {
                 && (lastResultsKindFilter != resultsKindFilter
                     || lastResultsStackFilter != resultsStackFilter)
             let filterAdvances: Bool = {
-                guard let previous = lastResultsKindFilter, previous != resultsKindFilter,
+                if let previous = lastResultsKindFilter, previous != resultsKindFilter,
                     let from = ClipboardKindFilter.allCases.firstIndex(of: previous),
                     let to = ClipboardKindFilter.allCases.firstIndex(of: resultsKindFilter)
-                else { return true }
-                return to > from
+                {
+                    return to > from
+                }
+                if lastResultsStackFilter != resultsStackFilter {
+                    return resultsStackAdvances
+                }
+                return true
             }()
             let previousRows = rows
             if contentChanged {

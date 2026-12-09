@@ -39,6 +39,15 @@ enum PaletteShortcut: String, CaseIterable {
         .init(.x, modifiers: [.command]),
         .init(.v, modifiers: [.command]),
         .init(.a, modifiers: [.command]),
+        .init(.one, modifiers: [.command]),
+        .init(.two, modifiers: [.command]),
+        .init(.three, modifiers: [.command]),
+        .init(.four, modifiers: [.command]),
+        .init(.five, modifiers: [.command]),
+        .init(.six, modifiers: [.command]),
+        .init(.seven, modifiers: [.command]),
+        .init(.eight, modifiers: [.command]),
+        .init(.nine, modifiers: [.command]),
     ]
 
     var storageKey: String {

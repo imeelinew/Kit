@@ -41,6 +41,7 @@ struct RootPaletteView: View {
                         resultsGeneration: vm.resultsGeneration,
                         resultsKindFilter: vm.resultsKindFilter,
                         resultsStackFilter: vm.resultsStackFilter,
+                        resultsStackAdvances: vm.resultsStackAdvances,
                         hasMoreResults: vm.hasMoreResults,
                         selectedID: vm.selectedID,
                         query: vm.query,
@@ -280,13 +281,16 @@ private struct PaletteMenuHost: View {
     @MainActor
     private var menuItems: [PopoverMenuItem] {
         let locale = settings.language.locale
-        return vm.menuActions.map { action in
+        return vm.menuActions.enumerated().map { index, action in
             var menuItem = PopoverMenuItem(
                 action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
                 stackFilter: vm.stackFilter)
             switch action {
             case .setStackFilter(let stack):
                 menuItem.hasNewItems = store.unreadStacks.contains(stack?.id)
+                if index < 9 {
+                    menuItem.shortcut = "⌘\(index + 1)"
+                }
             case .paste(let item), .copy(let item):
                 menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
                 if let count = vm.copyableFileCount(for: item), count > 0, count < item.fileURLs.count {
