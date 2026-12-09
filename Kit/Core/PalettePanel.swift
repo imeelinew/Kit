@@ -87,6 +87,7 @@ final class PalettePanel: NSPanel {
         if event.type == .leftMouseDown, isWindowDragRegion(event.locationInWindow),
             paletteViewModel?.menuOpen != true
         {
+            paletteViewModel?.dismissPeekIfNeeded()
             windowDrag = PaletteWindowDrag(
                 window: self,
                 pointer: convertPoint(toScreen: event.locationInWindow),
@@ -333,6 +334,7 @@ final class PalettePanel: NSPanel {
             && isStackSwipeRegion(event.locationInWindow, isEmptyResults: paletteViewModel.results.isEmpty)
         let outcome = stackSwipe.handle(event, eligibleToStart: eligible)
         if let delta = outcome.triggerDelta {
+            beginKeyboardSelection()
             let previousStack = paletteViewModel.stackFilter
             paletteViewModel.handle(.cycleStack(delta))
             if paletteViewModel.stackFilter != previousStack {

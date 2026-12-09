@@ -310,15 +310,16 @@ private struct PaletteMenuHost: View {
 
     var body: some View {
         PaletteMenuOverlay(
-            overlay: vm.overlay, items: menuItems, selection: $vm.menuSelection,
-            stackControlWidth: stackControlWidth, namingRow: stackNamingRow,
-            namingEdit: vm.stackNameEdit, namingText: $vm.stackNameDraft,
+            overlay: vm.overlay, isPeeking: vm.isPeekingOverlay, items: menuItems,
+            selection: $vm.menuSelection, stackControlWidth: stackControlWidth,
+            namingRow: stackNamingRow, namingEdit: vm.stackNameEdit, namingText: $vm.stackNameDraft,
             reduceMotion: reduceMotion,
             onActivate: { vm.activateMenuItem(at: $0) },
             onRightClick: { vm.openStackActions(at: $0) },
+            onHoverChange: { vm.setPeekHovered($0) },
             onClose: { vm.closeMenu() }
         )
-        .allowsHitTesting(vm.menuOpen)
+        .allowsHitTesting(vm.overlay.isOpen)
     }
 }
 

@@ -198,10 +198,11 @@ final class PaletteViewModel {
                 stackNameEdit = nil
                 stackNameDraft = ""
             }
-            if oldValue.isOpen != overlay.isOpen {
-                onMenuOpenChanged?(overlay.isOpen)
-            }
+            notifyMenuOpenChangeIfNeeded()
         }
+    }
+    private(set) var isPeekingOverlay = false {
+        didSet { notifyMenuOpenChangeIfNeeded() }
     }
     var menuSelection = 0
 
@@ -211,6 +212,11 @@ final class PaletteViewModel {
 
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
+    private static let peekDuration: Duration = .milliseconds(750)
+    private static let peekHoverExitDuration: Duration = .milliseconds(350)
+    @ObservationIgnored private var lastNotifiedMenuOpen = false
+    @ObservationIgnored private var peekDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var isPeekHovered = false
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var normalizedQuery = ""
     private var nextCursor: ClipboardSearchCursor?
@@ -232,7 +238,14 @@ final class PaletteViewModel {
         refreshResults(resetSelection: true, blockCommands: true)
     }
 
-    var menuOpen: Bool { overlay.isOpen }
+    var menuOpen: Bool { overlay.isOpen && !isPeekingOverlay }
+
+    private func notifyMenuOpenChangeIfNeeded() {
+        let open = menuOpen
+        guard open != lastNotifiedMenuOpen else { return }
+        lastNotifiedMenuOpen = open
+        onMenuOpenChanged?(open)
+    }
 
     private var searchRequest: SearchRequest {
         SearchRequest(query: normalizedQuery, kind: kindFilter, stackID: stackFilter)
@@ -368,8 +381,7 @@ final class PaletteViewModel {
     }
 
     private func resetPresentationState() {
-        if overlay != .none { overlay = .none }
-        if menuSelection != 0 { menuSelection = 0 }
+        closeMenu()
         imageQuickLookOpen = false
         if !query.isEmpty { query = "" }
     }
@@ -408,6 +420,7 @@ final class PaletteViewModel {
     }
 
     func select(_ id: ClipboardItem.ID, follow: Bool = false) {
+        dismissPeekIfNeeded()
         selectedID = id
         imageQuickLookOpen = false
         if follow { scrollIntent = ScrollIntent(kind: .follow) }
@@ -415,6 +428,7 @@ final class PaletteViewModel {
 
     func toggleImageQuickLook(for itemID: ClipboardItem.ID) {
         guard selectedID == itemID, searchReady, !menuOpen, selectedItem?.hasImagePreview == true else { return }
+        dismissPeekIfNeeded()
         imageQuickLookOpen.toggle()
     }
 
@@ -429,7 +443,7 @@ final class PaletteViewModel {
     }
 
     func toggleTypeFilter() {
-        if overlay == .typeFilter {
+        if overlay == .typeFilter, !isPeekingOverlay {
             closeMenu()
         } else {
             openMenu(
@@ -439,7 +453,7 @@ final class PaletteViewModel {
     }
 
     func toggleStackFilter() {
-        if overlay == .stackFilter {
+        if overlay == .stackFilter, !isPeekingOverlay {
             closeMenu()
         } else {
             openMenu(.stackFilter, selection: stackMenuSelection(stackFilter))
@@ -451,13 +465,62 @@ final class PaletteViewModel {
     }
 
     private func openMenu(_ menu: PaletteOverlay, selection: Int = 0) {
+        peekDismissTask?.cancel()
+        peekDismissTask = nil
+        isPeekHovered = false
+        isPeekingOverlay = false
         overlay = menu
         menuSelection = selection
     }
 
+    private func peekOverlay(_ menu: PaletteOverlay, selection: Int) {
+        if overlay != menu {
+            isPeekHovered = false
+        }
+        isPeekingOverlay = true
+        overlay = menu
+        menuSelection = selection
+        if !isPeekHovered {
+            schedulePeekDismiss(after: Self.peekDuration)
+        }
+    }
+
+    private func schedulePeekDismiss(after duration: Duration) {
+        peekDismissTask?.cancel()
+        peekDismissTask = Task { [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard let self, self.isPeekingOverlay, !self.isPeekHovered else { return }
+            self.closeMenu()
+        }
+    }
+
+    func setPeekHovered(_ hovered: Bool) {
+        guard isPeekingOverlay else {
+            isPeekHovered = false
+            return
+        }
+        guard isPeekHovered != hovered else { return }
+        isPeekHovered = hovered
+        if hovered {
+            peekDismissTask?.cancel()
+            peekDismissTask = nil
+        } else {
+            schedulePeekDismiss(after: Self.peekHoverExitDuration)
+        }
+    }
+
+    func dismissPeekIfNeeded() {
+        guard isPeekingOverlay else { return }
+        closeMenu()
+    }
+
     func closeMenu() {
-        overlay = .none
-        menuSelection = 0
+        peekDismissTask?.cancel()
+        peekDismissTask = nil
+        isPeekHovered = false
+        if isPeekingOverlay { isPeekingOverlay = false }
+        if overlay != .none { overlay = .none }
+        if menuSelection != 0 { menuSelection = 0 }
     }
 
     /// Esc removes only the front menu. A menu opened from another menu returns there.
@@ -490,12 +553,14 @@ final class PaletteViewModel {
             if menuOpen {
                 moveMenu(delta)
             } else {
+                dismissPeekIfNeeded()
                 moveSelection(delta)
             }
         case .activate:
             if menuOpen {
                 activateMenuItem(at: menuSelection)
             } else if searchReady, canPaste, let item = selectedItem, canCopy(item) {
+                dismissPeekIfNeeded()
                 core.paste(item)
             }
         case .pasteKeepingOpen:
@@ -517,9 +582,11 @@ final class PaletteViewModel {
             } else if menuOpen {
                 dismissMenuLayer()
             } else if !queryIsEmpty {
+                dismissPeekIfNeeded()
                 query = ""
                 onSearchFocusRequested?()
             } else {
+                dismissPeekIfNeeded()
                 core.hidePalette()
             }
         case .toggleActions:
@@ -546,6 +613,7 @@ final class PaletteViewModel {
             cycleType(by: delta)
         case .clearQuery:
             guard !menuOpen else { return true }
+            dismissPeekIfNeeded()
             if !queryIsEmpty { query = "" }
         case .settings:
             perform(.settings)
@@ -564,6 +632,8 @@ final class PaletteViewModel {
         case .actions(let id):
             return item(withID: id)
         case .none:
+            return selectedItem
+        case .typeFilter where isPeekingOverlay, .stackFilter where isPeekingOverlay:
             return selectedItem
         case .appMenu, .typeFilter, .stackFilter, .stackActions, .addToStack:
             return nil
@@ -775,13 +845,11 @@ final class PaletteViewModel {
         let stacks = core.clipboardStore.stacks
         guard index >= 0, index <= stacks.count else { return }
         let targetID: ClipboardStack.ID? = index == 0 ? nil : stacks[index - 1].id
-        if targetID == stackFilter {
-            if menuOpen { closeMenu() }
-            return
+        if targetID != stackFilter {
+            pendingStackTransitionAdvances = index >= currentStackIndex(in: stacks)
+            applyStackFilter(targetID)
         }
-        pendingStackTransitionAdvances = index >= currentStackIndex(in: stacks)
-        closeMenu()
-        applyStackFilter(targetID)
+        peekOverlay(.stackFilter, selection: stackMenuSelection(stackFilter))
         onSearchFocusRequested?()
     }
 
@@ -794,8 +862,8 @@ final class PaletteViewModel {
         let next = ((current + delta) % count + count) % count
         guard next != current else { return }
         pendingStackTransitionAdvances = delta > 0
-        closeMenu()
         applyStackFilter(next == 0 ? nil : stacks[next - 1].id)
+        peekOverlay(.stackFilter, selection: stackMenuSelection(stackFilter))
         onSearchFocusRequested?()
     }
 
@@ -807,8 +875,8 @@ final class PaletteViewModel {
         let count = destinations.count
         let next = ((current + delta) % count + count) % count
         guard next != current else { return }
-        closeMenu()
         applyKindFilter(destinations[next])
+        peekOverlay(.typeFilter, selection: next)
         onSearchFocusRequested?()
     }
 
@@ -949,7 +1017,12 @@ final class PaletteViewModel {
 
         guard !newResults.isEmpty else {
             selectedID = nil
-            closeMenu()
+            switch overlay {
+            case .actions, .addToStack:
+                closeMenu()
+            case .none, .appMenu, .typeFilter, .stackFilter, .stackActions:
+                break
+            }
             return
         }
         if resetSelection {

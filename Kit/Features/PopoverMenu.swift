@@ -137,6 +137,7 @@ struct PopoverMenuItem: Equatable {
 /// One bridge owns menu placement, dismissal, rows and naming inside the palette
 struct PaletteMenuOverlay: NSViewRepresentable {
     let overlay: PaletteOverlay
+    let isPeeking: Bool
     let items: [PopoverMenuItem]
     @Binding var selection: Int
     let stackControlWidth: CGFloat
@@ -146,17 +147,19 @@ struct PaletteMenuOverlay: NSViewRepresentable {
     let reduceMotion: Bool
     let onActivate: (Int) -> Void
     let onRightClick: (Int) -> Void
+    let onHoverChange: (Bool) -> Void
     let onClose: () -> Void
 
     func makeNSView(context: Context) -> PaletteMenuOverlayView { PaletteMenuOverlayView() }
 
     func updateNSView(_ view: PaletteMenuOverlayView, context: Context) {
         view.update(
-            overlay: overlay, items: items, selection: selection,
+            overlay: overlay, isPeeking: isPeeking, items: items, selection: selection,
             stackControlWidth: stackControlWidth, namingRow: namingRow, namingEdit: namingEdit,
             namingText: namingText, locale: context.environment.locale, reduceMotion: reduceMotion,
             onSelect: { selection = $0 }, onActivate: onActivate,
-            onRightClick: onRightClick, onNameChange: { namingText = $0 }, onClose: onClose)
+            onRightClick: onRightClick, onNameChange: { namingText = $0 },
+            onHoverChange: onHoverChange, onClose: onClose)
     }
 }
 
@@ -169,6 +172,7 @@ final class PaletteMenuOverlayView: NSView {
     private var stackControlWidth: CGFloat = 0
     private var onClose: (() -> Void)?
     private var open = false
+    private var isPeeking = false
     private var reduceMotion = false
     private var dismissalMonitor: Any?
     private var dismissingButton: Int?
@@ -189,18 +193,19 @@ final class PaletteMenuOverlayView: NSView {
     }
 
     func update(
-        overlay: PaletteOverlay, items: [PopoverMenuItem], selection: Int,
+        overlay: PaletteOverlay, isPeeking: Bool, items: [PopoverMenuItem], selection: Int,
         stackControlWidth: CGFloat, namingRow: Int?, namingEdit: StackNameEdit?,
         namingText: String, locale: Locale, reduceMotion: Bool,
         onSelect: @escaping (Int) -> Void, onActivate: @escaping (Int) -> Void,
         onRightClick: @escaping (Int) -> Void, onNameChange: @escaping (String) -> Void,
-        onClose: @escaping () -> Void
+        onHoverChange: @escaping (Bool) -> Void, onClose: @escaping () -> Void
     ) {
         self.stackControlWidth = stackControlWidth
         self.onClose = onClose
         self.reduceMotion = reduceMotion
         open = overlay.isOpen
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(open ? 0.001 : 0).cgColor
+        self.isPeeking = isPeeking
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(open && !isPeeking ? 0.001 : 0).cgColor
         let nextPlacement: Int?
         switch overlay {
         case .none: nextPlacement = nil
@@ -231,9 +236,10 @@ final class PaletteMenuOverlayView: NSView {
             presentationPending = true
         }
         let layoutChanged = menuView?.update(
-            items: items, selection: selection, namingRow: namingRow, namingEdit: namingEdit,
-            namingText: namingText, locale: locale, onSelect: onSelect, onActivate: onActivate,
-            onRightClick: nextPlacement == 3 ? onRightClick : nil, onNameChange: onNameChange) ?? true
+            isPeeking: isPeeking, items: items, selection: selection, namingRow: namingRow,
+            namingEdit: namingEdit, namingText: namingText, locale: locale, onSelect: onSelect,
+            onActivate: onActivate, onRightClick: nextPlacement == 3 ? onRightClick : nil,
+            onNameChange: onNameChange, onHoverChange: onHoverChange) ?? true
         if layoutChanged || presentationPending {
             needsLayout = true
             layoutSubtreeIfNeeded()
@@ -282,6 +288,10 @@ final class PaletteMenuOverlayView: NSView {
         }
         let point = convert(event.locationInWindow, from: nil)
         guard bounds.contains(point), menuView?.frame.contains(point) != true else { return false }
+        if isPeeking {
+            onClose?()
+            return false
+        }
         // SwiftUI can retain the hovered button's hit target until the pointer moves
         // Own the entire outside click before routing, including the release after closing
         dismissingButton = event.buttonNumber
@@ -328,7 +338,7 @@ final class PaletteMenuOverlayView: NSView {
         if let menuView, menuView.frame.contains(local) {
             return menuView.hitTest(local) ?? menuView
         }
-        return self
+        return isPeeking ? nil : self
     }
 
     override func mouseDown(with event: NSEvent) { onClose?() }
@@ -432,14 +442,20 @@ private final class NativePopoverMenu: NSGlassEffectView {
     private var lastItems: [PopoverMenuItem] = []
     private var lastLocale: Locale?
     private var lastSelection: Int = -1
+    private var isPeeking = false
+    private var onHoverChange: ((Bool) -> Void)?
+    private var pointerHovered = false
 
     @discardableResult
     func update(
-        items: [PopoverMenuItem], selection: Int, namingRow: Int?, namingEdit: StackNameEdit?,
-        namingText: String, locale: Locale, onSelect: @escaping (Int) -> Void,
-        onActivate: @escaping (Int) -> Void, onRightClick: ((Int) -> Void)?,
-        onNameChange: @escaping (String) -> Void
+        isPeeking: Bool, items: [PopoverMenuItem], selection: Int, namingRow: Int?,
+        namingEdit: StackNameEdit?, namingText: String, locale: Locale,
+        onSelect: @escaping (Int) -> Void, onActivate: @escaping (Int) -> Void,
+        onRightClick: ((Int) -> Void)?, onNameChange: @escaping (String) -> Void,
+        onHoverChange: @escaping (Bool) -> Void
     ) -> Bool {
+        self.isPeeking = isPeeking
+        self.onHoverChange = onHoverChange
         let structureChanged = rows.count != items.count
             || self.namingEdit != namingEdit || self.namingRow != namingRow
         let contentChanged = structureChanged || lastItems != items || lastLocale != locale
@@ -452,6 +468,7 @@ private final class NativePopoverMenu: NSGlassEffectView {
                 return row
             }
         }
+        for row in rows { row.isPeeking = isPeeking }
         if contentChanged {
             lastItems = items
             lastLocale = locale
@@ -460,7 +477,10 @@ private final class NativePopoverMenu: NSGlassEffectView {
                 let row = rows[index]
                 row.configure(item: item, locale: locale, reservesIcons: reservesIcons)
                 row.selected = index == selection
-                row.onHover = { onSelect(index) }
+                row.onHover = { [weak self] in
+                    self?.reportHover(true)
+                    onSelect(index)
+                }
                 row.onActivate = { onActivate(index) }
                 row.onRightClick = onRightClick.map { handler in { handler(index) } }
                 row.isHidden = index == namingRow
@@ -485,6 +505,37 @@ private final class NativePopoverMenu: NSGlassEffectView {
         nameRow?.update(text: namingText, edit: namingEdit, locale: locale, onChange: onNameChange)
         if structureChanged { needsLayout = true }
         return structureChanged
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if !isPeeking || (event.window as? PalettePanel)?.allowsHoverSelection != false {
+            reportHover(true)
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if !isPeeking || (event.window as? PalettePanel)?.allowsHoverSelection != false {
+            reportHover(true)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        reportHover(false)
+    }
+
+    private func reportHover(_ hovered: Bool) {
+        guard pointerHovered != hovered else { return }
+        pointerHovered = hovered
+        onHoverChange?(hovered)
     }
 
     override func layout() {
@@ -571,6 +622,7 @@ private final class NativeMenuRow: NSControl {
     private var checked = false
     private var destructive = false
     private var reservesIcons = false
+    var isPeeking = false
     var selected = false { didSet { if oldValue != selected { needsDisplay = true } } }
     var onHover: (() -> Void)?
     var onActivate: (() -> Void)?
@@ -727,11 +779,13 @@ private final class NativeMenuRow: NSControl {
 
     private func hover(_ event: NSEvent) {
         guard isEnabled else { return }
+        let panel = event.window as? PalettePanel
+        if isPeeking, panel?.allowsHoverSelection == false { return }
         onHover?()
         let location = NSEvent.mouseLocation
         guard !didTick, location != lastPointerLocation,
               event.type == .mouseMoved || event.type == .mouseEntered,
-              let panel = event.window as? PalettePanel, panel.allowsHoverSelection else { return }
+              let panel, panel.allowsHoverSelection else { return }
         didTick = true
         PaletteHaptics.tick()
     }
