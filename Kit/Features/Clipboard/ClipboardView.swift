@@ -80,8 +80,6 @@ struct ClipboardList: NSViewRepresentable {
         private var thumbnailPrefetchQueued = false
         private var thumbnailPrefetchStopped = false
         private var scrollingDown = true
-        private var hoverRefreshWork: DispatchWorkItem?
-        private var regroupingDates = false
         private var lastResultsGeneration: UInt64?
         private var queryChangedSinceResults = false
         private var lastHasMoreResults = false
@@ -175,9 +173,6 @@ struct ClipboardList: NSViewRepresentable {
             let resultsChanged = lastResultsGeneration != resultsGeneration
             let grouping = ClipboardDateGrouping.current
             let dateChanged = self.dateGrouping != grouping
-            regroupingDates = dateChanged
-            defer { regroupingDates = false }
-            if dateChanged { cancelQueuedHoverRefresh() }
             let viewport = dateChanged && lastScroll == scroll ? captureViewport(in: tableView) : nil
             self.dateGrouping = grouping
             let contentChanged = resultsChanged
@@ -262,7 +257,6 @@ struct ClipboardList: NSViewRepresentable {
                 }
             }
             tableView.interactionEnabled = interactionEnabled
-            if contentChanged && !dateChanged { queueHoverRefresh() }
             if contentChanged { queueThumbnailPrefetch() }
             reportGeometry(scrolling: false)
             if let cascadeAdvancing { cascadeVisibleRows(in: tableView, advancing: cascadeAdvancing) }
@@ -359,9 +353,7 @@ struct ClipboardList: NSViewRepresentable {
             let previousRows = rows
             let wasApplying = applyingSelection
             applyingSelection = true
-            regroupingDates = true
-            defer { applyingSelection = wasApplying; regroupingDates = false }
-            cancelQueuedHoverRefresh()
+            defer { applyingSelection = wasApplying }
             tableView.clearHover()
             dateGrouping = grouping
             rebuildRows(results, hasMoreResults: lastHasMoreResults)
@@ -749,8 +741,9 @@ struct ClipboardList: NSViewRepresentable {
                 scrollingDown = origin.y > previous.y
             }
             lastBoundsOrigin = origin
-            // Debounce hover hit-testing while scrolling so trackpad/wheel frames stay lock-free at 120Hz
-            queueHoverRefresh(delay: scrolling ? 0.08 : 0)
+            if scrolling {
+                (tableView?.window as? PalettePanel)?.beginKeyboardSelection()
+            }
             scrollHaptic()
             reportGeometry(scrolling: scrolling)
         }
@@ -758,7 +751,6 @@ struct ClipboardList: NSViewRepresentable {
         func stop() {
             hostedScrollView?.cancelSmoothScroll()
             pendingScrollApply?.cancel()
-            cancelQueuedHoverRefresh()
             fileStatusRefreshTask?.cancel()
             dateRefresh = nil
             boundsToken = nil
@@ -813,27 +805,6 @@ struct ClipboardList: NSViewRepresentable {
             guard !suppressScrollHaptics, !applyingSelection, hapticRow >= 0, hapticRow != visible.location
             else { return }
             PaletteHaptics.tick()
-        }
-
-        private func queueHoverRefresh(delay: TimeInterval = 0) {
-            guard !regroupingDates else { return }
-            hoverRefreshWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.hoverRefreshWork = nil
-                self.tableView?.refreshHover(animated: false)
-            }
-            hoverRefreshWork = work
-            if delay > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-            } else {
-                DispatchQueue.main.async(execute: work)
-            }
-        }
-
-        private func cancelQueuedHoverRefresh() {
-            hoverRefreshWork?.cancel()
-            hoverRefreshWork = nil
         }
     }
 }
@@ -979,28 +950,14 @@ private final class ClipboardTableView: NSTableView, PaletteHoverHandling {
     var itemIDAtRow: ((Int) -> ClipboardItem.ID?)?
     var interactionEnabled = true {
         didSet {
-            guard interactionEnabled != oldValue else { return }
-            if interactionEnabled {
-                refreshHover(animated: false)
-            } else {
-                clearHover()
-            }
+            if !interactionEnabled { clearHover() }
         }
     }
 
     private(set) var hoveredRow: Int?
     private var hoverTrackingArea: NSTrackingArea?
-    private var lastScreenMouseLocation: NSPoint?
 
     override var acceptsFirstResponder: Bool { false }
-
-    private var screenMouseLocation: NSPoint {
-        (window as? PalettePanel)?.hoverMouseLocation ?? NSEvent.mouseLocation
-    }
-
-    private func pointerLocation(in window: NSWindow) -> NSPoint {
-        convert(window.convertPoint(fromScreen: screenMouseLocation), from: nil)
-    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1018,21 +975,12 @@ private final class ClipboardTableView: NSTableView, PaletteHoverHandling {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        updatePointerHover(with: event)
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        updatePointerHover(with: event)
-    }
-
-    private func updatePointerHover(with event: NSEvent) {
-        let location = screenMouseLocation
-        let moved = lastScreenMouseLocation.map {
-            hypot(location.x - $0.x, location.y - $0.y) >= 0.5
-        } ?? true
-        lastScreenMouseLocation = location
-        updateHover(at: convert(event.locationInWindow, from: nil), animated: moved, haptic: moved)
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1076,34 +1024,20 @@ private final class ClipboardTableView: NSTableView, PaletteHoverHandling {
         onRightClick?(row)
     }
 
-    func refreshHover(animated: Bool = false) {
-        guard interactionEnabled, let window else {
-            clearHover(animated: animated)
-            return
-        }
-        lastScreenMouseLocation = screenMouseLocation
-        updateHover(at: pointerLocation(in: window), animated: animated, haptic: false)
-    }
-
     func clearHover() {
-        clearHover(animated: true)
+        setHoveredRow(nil, animated: true, haptic: false)
     }
 
-    private func clearHover(animated: Bool) {
-        setHoveredRow(nil, animated: animated, haptic: false)
-        lastScreenMouseLocation = nil
-    }
-
-    private func updateHover(at point: NSPoint, animated: Bool, haptic: Bool) {
+    private func updateHover(at point: NSPoint) {
         guard interactionEnabled, window?.isVisible == true,
             (window as? PalettePanel)?.allowsHoverSelection != false,
             visibleRect.contains(point), pointerHitsTable(at: point)
         else {
-            clearHover(animated: animated)
+            clearHover()
             return
         }
         let row = row(at: point)
-        setHoveredRow(itemIDAtRow?(row) == nil ? nil : row, animated: animated, haptic: haptic)
+        setHoveredRow(itemIDAtRow?(row) == nil ? nil : row, animated: true, haptic: true)
     }
 
     private func setHoveredRow(_ row: Int?, animated: Bool, haptic: Bool) {
