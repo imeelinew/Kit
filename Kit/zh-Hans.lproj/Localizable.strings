@@ -217,3 +217,5 @@
 "Search Settings" = "搜索设置";
 "No matching settings" = "没有匹配的设置";
 "Color Scheme" = "配色方案";
+"Hold to Paste" = "长按卡片粘贴";
+"Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected." = "鼠标或触控板需长按卡片触发粘贴，键盘回车与快捷键不受影响。";

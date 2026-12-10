@@ -14,12 +14,13 @@ struct ClipboardCardShelf: NSViewRepresentable {
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
     let commandHeld: Bool
+    let holdToPaste: Bool
     let query: String
     let scroll: ScrollIntent
     let interactionEnabled: Bool
     let store: ClipboardStore
     let onSelect: (ClipboardItem) -> Void
-    let onActivate: (ClipboardItem) -> Void
+    let onActivate: (ClipboardItem, Bool) -> Void
     let onActions: (ClipboardItem, CGPoint) -> Void
     let onSelectedFrameChange: (CGRect) -> Void
     let onLoadMore: () -> Void
@@ -45,6 +46,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
             commandHeld: commandHeld,
+            holdToPaste: holdToPaste,
             query: query,
             scroll: scroll,
             interactionEnabled: interactionEnabled,
@@ -69,7 +71,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var activeStackColor: ClipboardStackColor?
         private weak var store: ClipboardStore?
         private var onSelect: ((ClipboardItem) -> Void)?
-        private var onActivate: ((ClipboardItem) -> Void)?
+        private var onActivate: ((ClipboardItem, Bool) -> Void)?
         private var onActions: ((ClipboardItem, CGPoint) -> Void)?
         private var onSelectedFrameChange: ((CGRect) -> Void)?
         private var onLoadMore: (() -> Void)?
@@ -115,8 +117,14 @@ struct ClipboardCardShelf: NSViewRepresentable {
             collectionView.dataSource = self
             collectionView.delegate = self
 
-            collectionView.onClickIndex = { [weak self] index, clickCount in
-                self?.handleClick(at: index, clickCount: clickCount)
+            collectionView.onClickIndex = { [weak self] index, clickCount, shiftHeld in
+                self?.handleClick(at: index, clickCount: clickCount, shiftHeld: shiftHeld)
+            }
+            collectionView.onSelectIndex = { [weak self] index in
+                self?.handleSelectOnly(at: index)
+            }
+            collectionView.onHoldActivateIndex = { [weak self] index, shiftHeld in
+                self?.handleHoldActivate(at: index, shiftHeld: shiftHeld)
             }
             collectionView.onRightClickIndex = { [weak self] index, windowPoint in
                 self?.handleRightClick(at: index, windowPoint: windowPoint)
@@ -161,10 +169,10 @@ struct ClipboardCardShelf: NSViewRepresentable {
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
             activeStackColor: ClipboardStackColor?,
             resultsStackAdvances: Bool, hasMoreResults: Bool,
-            selectedID: ClipboardItem.ID?, commandHeld: Bool, query: String,
+            selectedID: ClipboardItem.ID?, commandHeld: Bool, holdToPaste: Bool, query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
             onSelect: @escaping (ClipboardItem) -> Void,
-            onActivate: @escaping (ClipboardItem) -> Void,
+            onActivate: @escaping (ClipboardItem, Bool) -> Void,
             onActions: @escaping (ClipboardItem, CGPoint) -> Void,
             onSelectedFrameChange: @escaping (CGRect) -> Void,
             onLoadMore: @escaping () -> Void
@@ -177,6 +185,10 @@ struct ClipboardCardShelf: NSViewRepresentable {
             self.onSelectedFrameChange = onSelectedFrameChange
             self.onLoadMore = onLoadMore
             collectionView.interactionEnabled = interactionEnabled
+            collectionView.holdToPaste = holdToPaste
+            if !interactionEnabled || !holdToPaste {
+                collectionView.cancelActiveHold()
+            }
 
             let resultsChanged = lastResultsGeneration != resultsGeneration
             let stackColorChanged = lastStackColor != activeStackColor
@@ -337,19 +349,37 @@ struct ClipboardCardShelf: NSViewRepresentable {
 
         // MARK: - Interaction
 
-        private func handleClick(at index: Int, clickCount: Int) {
+        private func handleClick(at index: Int, clickCount: Int, shiftHeld: Bool) {
             guard items.indices.contains(index) else { return }
             let item = items[index]
             if clickCount >= 2 || selectedID == item.id {
-                onActivate?(item)
+                onActivate?(item, shiftHeld)
             } else {
-                selectedID = item.id
-                if let collectionView {
-                    updateVisibleSelection(in: collectionView)
-                    reportSelectedCardFrame(in: collectionView)
-                }
-                onSelect?(item)
+                selectCard(at: index)
             }
+        }
+
+        private func handleSelectOnly(at index: Int) {
+            selectCard(at: index)
+        }
+
+        private func handleHoldActivate(at index: Int, shiftHeld: Bool) {
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            selectCard(at: index)
+            onActivate?(item, shiftHeld)
+        }
+
+        private func selectCard(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            guard selectedID != item.id else { return }
+            selectedID = item.id
+            if let collectionView {
+                updateVisibleSelection(in: collectionView)
+                reportSelectedCardFrame(in: collectionView)
+            }
+            onSelect?(item)
         }
 
         private func handleRightClick(at index: Int, windowPoint: CGPoint) {
@@ -603,6 +633,7 @@ final class ClipboardShelfScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        (documentView as? ClipboardShelfCollectionView)?.cancelActiveHold()
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         // Translate vertical mouse-wheel scrolling (or strongly vertical trackpad drags) into
@@ -624,12 +655,34 @@ final class ClipboardShelfScrollView: NSScrollView {
 // MARK: - Collection View with Click, Right-Click & Hover Handling
 
 final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling {
+    private struct ActiveHold {
+        let index: Int
+        weak var cardView: ClipboardCardView?
+        let startPoint: NSPoint
+        let shiftHeld: Bool
+        let graceWorkItem: DispatchWorkItem
+        let completeWorkItem: DispatchWorkItem
+    }
+
+    private static let holdGraceDelay: TimeInterval = 0.075
+    private static let holdFillDuration: TimeInterval = 0.28
+    private static let holdCancelDragDistance: CGFloat = 12
+
     var interactionEnabled = true
-    var onClickIndex: ((Int, Int) -> Void)?
+    var holdToPaste = false
+    var onClickIndex: ((Int, Int, Bool) -> Void)?
+    var onSelectIndex: ((Int) -> Void)?
+    var onHoldActivateIndex: ((Int, Bool) -> Void)?
     var onRightClickIndex: ((Int, CGPoint) -> Void)?
     private(set) var hoveredIndex: Int = -1
+    private var activeHold: ActiveHold?
 
     override var acceptsFirstResponder: Bool { false }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { cancelActiveHold() }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -638,6 +691,14 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
 
     func clearHover() {
         updateHover(-1)
+    }
+
+    func cancelActiveHold() {
+        guard let hold = activeHold else { return }
+        activeHold = nil
+        hold.graceWorkItem.cancel()
+        hold.completeWorkItem.cancel()
+        hold.cardView?.cancelHoldProgress()
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -670,15 +731,76 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     override func mouseDown(with event: NSEvent) {
         guard interactionEnabled else { return }
         if event.modifierFlags.contains(.control) {
+            cancelActiveHold()
             rightMouseDown(with: event)
             return
         }
         let point = convert(event.locationInWindow, from: nil)
-        guard let indexPath = indexPathForItem(at: point) else { return }
-        onClickIndex?(indexPath.item, event.clickCount)
+        guard let indexPath = indexPathForItem(at: point) else {
+            cancelActiveHold()
+            return
+        }
+        let shiftHeld = event.modifierFlags.contains(.shift)
+        guard holdToPaste else {
+            onClickIndex?(indexPath.item, event.clickCount, shiftHeld)
+            return
+        }
+
+        cancelActiveHold()
+        onSelectIndex?(indexPath.item)
+        guard let card = item(at: indexPath) as? ClipboardCardItem else { return }
+        let cardView = card.cardView
+        let targetIndex = indexPath.item
+
+        let grace = DispatchWorkItem { [weak self, weak cardView] in
+            guard let self, self.activeHold?.index == targetIndex, let cardView else { return }
+            cardView.beginHoldProgress(duration: Self.holdFillDuration)
+        }
+        let complete = DispatchWorkItem { [weak self, weak cardView] in
+            guard let self, let hold = self.activeHold, hold.index == targetIndex else { return }
+            self.activeHold = nil
+            cardView?.completeHoldProgress()
+            let keepingOpen = hold.shiftHeld || NSEvent.modifierFlags.contains(.shift)
+            self.onHoldActivateIndex?(targetIndex, keepingOpen)
+        }
+
+        activeHold = ActiveHold(
+            index: targetIndex,
+            cardView: cardView,
+            startPoint: point,
+            shiftHeld: shiftHeld,
+            graceWorkItem: grace,
+            completeWorkItem: complete)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdGraceDelay, execute: grace)
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + Self.holdGraceDelay + Self.holdFillDuration,
+            execute: complete)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let hold = activeHold else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let moved = hypot(point.x - hold.startPoint.x, point.y - hold.startPoint.y)
+        let insideSameCard = indexPathForItem(at: point)?.item == hold.index
+        if moved > Self.holdCancelDragDistance || !insideSameCard {
+            cancelActiveHold()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if activeHold != nil {
+            cancelActiveHold()
+            return
+        }
+        super.mouseUp(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        cancelActiveHold()
         guard interactionEnabled else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard let indexPath = indexPathForItem(at: point) else { return }

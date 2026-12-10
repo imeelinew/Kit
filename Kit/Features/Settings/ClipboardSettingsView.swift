@@ -43,6 +43,15 @@ struct ClipboardSettingsView: View {
             }
 
             Section("Clipboard History") {
+                Toggle(isOn: $settings.holdToPaste) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hold to Paste")
+                        Text("Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Toggle("Update history after action", isOn: $settings.updateHistoryAfterAction)
 
                 Picker("Keep history for", selection: Binding(

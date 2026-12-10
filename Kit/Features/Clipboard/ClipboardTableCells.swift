@@ -23,6 +23,7 @@ final class ClipboardCardItem: NSCollectionViewItem {
 final class ClipboardCardView: NSView {
     private let shadowContainer = NSView()
     private let selectionRingView = SelectionRingView()
+    private let holdProgressRingView = HoldProgressRingView()
     private let cardSurface = CardSurfaceView()
 
     // Zone 1: Header banner (with flush clipped top-right app icon, matching Paste)
@@ -46,6 +47,7 @@ final class ClipboardCardView: NSView {
     private var isSelectedCard = false
     private var isHoveredCard = false
     private var isCommandHeld = false
+    private var isHoldingCard = false
 
     override var isFlipped: Bool { true }
 
@@ -64,6 +66,9 @@ final class ClipboardCardView: NSView {
 
         selectionRingView.translatesAutoresizingMaskIntoConstraints = false
         selectionRingView.isHidden = true
+
+        holdProgressRingView.translatesAutoresizingMaskIntoConstraints = false
+        holdProgressRingView.isHidden = true
 
         cardSurface.translatesAutoresizingMaskIntoConstraints = false
 
@@ -124,6 +129,7 @@ final class ClipboardCardView: NSView {
         shadowContainer.addSubview(cardSurface)
         addSubview(shadowContainer)
         addSubview(selectionRingView)
+        addSubview(holdProgressRingView)
 
         let pad = Theme.Size.cardOuterPadding
         let iconSize = Theme.Size.cardHeaderIcon
@@ -143,6 +149,11 @@ final class ClipboardCardView: NSView {
             selectionRingView.trailingAnchor.constraint(equalTo: shadowContainer.trailingAnchor, constant: 2),
             selectionRingView.topAnchor.constraint(equalTo: shadowContainer.topAnchor, constant: -2),
             selectionRingView.bottomAnchor.constraint(equalTo: shadowContainer.bottomAnchor, constant: 2),
+
+            holdProgressRingView.leadingAnchor.constraint(equalTo: selectionRingView.leadingAnchor),
+            holdProgressRingView.trailingAnchor.constraint(equalTo: selectionRingView.trailingAnchor),
+            holdProgressRingView.topAnchor.constraint(equalTo: selectionRingView.topAnchor),
+            holdProgressRingView.bottomAnchor.constraint(equalTo: selectionRingView.bottomAnchor),
 
             headerContainer.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
             headerContainer.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
@@ -205,6 +216,7 @@ final class ClipboardCardView: NSView {
         isSelectedCard = false
         isHoveredCard = false
         isCommandHeld = false
+        resetHoldImmediately()
         selectionRingView.isHidden = true
         metaPillView.isHidden = false
         indexCircleView.alphaValue = 0
@@ -240,7 +252,9 @@ final class ClipboardCardView: NSView {
         isSelectedCard = selected
         isHoveredCard = hovered
         isCommandHeld = commandHeld
-        selectionRingView.isHidden = !selected
+        if !isHoldingCard {
+            selectionRingView.isHidden = !selected
+        }
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
         updateShadow()
@@ -341,7 +355,9 @@ final class ClipboardCardView: NSView {
     func setSelected(_ selected: Bool) {
         guard isSelectedCard != selected else { return }
         isSelectedCard = selected
-        selectionRingView.isHidden = !selected
+        if !isHoldingCard {
+            selectionRingView.isHidden = !selected
+        }
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
         updateShadow()
@@ -349,6 +365,60 @@ final class ClipboardCardView: NSView {
 
     func setHovered(_ hovered: Bool) {
         isHoveredCard = hovered
+    }
+
+    func beginHoldProgress(duration: TimeInterval) {
+        isHoldingCard = true
+        selectionRingView.isHidden = true
+        holdProgressRingView.start(duration: duration)
+        animateHoldScale(to: 0.985, duration: 0.12)
+    }
+
+    func cancelHoldProgress() {
+        guard isHoldingCard else { return }
+        isHoldingCard = false
+        selectionRingView.isHidden = !isSelectedCard
+        holdProgressRingView.cancel()
+        animateHoldScale(to: 1.0, duration: 0.14)
+    }
+
+    func completeHoldProgress() {
+        guard isHoldingCard else { return }
+        isHoldingCard = false
+        selectionRingView.isHidden = !isSelectedCard
+        holdProgressRingView.finish()
+        animateHoldScale(to: 1.0, duration: 0.10)
+    }
+
+    private func resetHoldImmediately() {
+        isHoldingCard = false
+        holdProgressRingView.resetImmediately()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowContainer.layer?.removeAnimation(forKey: "kitHoldScale")
+        shadowContainer.layer?.transform = CATransform3DIdentity
+        CATransaction.commit()
+    }
+
+    private func animateHoldScale(to scale: CGFloat, duration: TimeInterval) {
+        guard let layer = shadowContainer.layer else { return }
+        let target = scale == 1 ? CATransform3DIdentity : Theme.Motion.scaled(layer, by: scale)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "kitHoldScale")
+            layer.transform = target
+            CATransaction.commit()
+            return
+        }
+        let from = layer.presentation()?.transform ?? layer.transform
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = NSValue(caTransform3D: from)
+        anim.toValue = NSValue(caTransform3D: target)
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0)
+        layer.transform = target
+        layer.add(anim, forKey: "kitHoldScale")
     }
 
     func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore?) {
@@ -475,6 +545,139 @@ private final class SelectionRingView: NSView {
         layer.borderWidth = Theme.Size.cardSelectionStroke
         layer.borderColor = Theme.Colors.cardSelectionRing.cgColor
         CATransaction.commit()
+    }
+}
+
+/// Clockwise rounded-rectangle perimeter progress ring shown while holding a card to paste.
+private final class HoldProgressRingView: NSView {
+    private let trackLayer = CAShapeLayer()
+    private let progressLayer = CAShapeLayer()
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        guard let layer else { return }
+
+        let strokeWidth: CGFloat = Theme.Size.cardSelectionStroke
+        trackLayer.fillColor = nil
+        trackLayer.strokeColor = Theme.Colors.cardSelectionRing.withAlphaComponent(0.22).cgColor
+        trackLayer.lineWidth = strokeWidth
+
+        progressLayer.fillColor = nil
+        progressLayer.strokeColor = Theme.Colors.cardSelectionRing.cgColor
+        progressLayer.lineWidth = strokeWidth
+        progressLayer.lineCap = .round
+        progressLayer.strokeStart = 0
+        progressLayer.strokeEnd = 0
+
+        layer.addSublayer(trackLayer)
+        layer.addSublayer(progressLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let path = Self.clockwiseRoundedRectPath(
+            in: bounds,
+            cornerRadius: Theme.Radius.card + 2,
+            lineWidth: Theme.Size.cardSelectionStroke)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        trackLayer.path = path
+        progressLayer.frame = bounds
+        progressLayer.path = path
+        CATransaction.commit()
+    }
+
+    func start(duration: TimeInterval) {
+        layoutSubtreeIfNeeded()
+        isHidden = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.removeAllAnimations()
+        layer?.opacity = 1
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 0
+        CATransaction.commit()
+
+        let anim = CABasicAnimation(keyPath: "strokeEnd")
+        anim.fromValue = 0.0
+        anim.toValue = 1.0
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.0, 0.25, 1.0)
+        progressLayer.strokeEnd = 1
+        progressLayer.add(anim, forKey: "kitHoldProgress")
+    }
+
+    func cancel() {
+        let currentStroke = progressLayer.presentation()?.strokeEnd ?? progressLayer.strokeEnd
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = currentStroke
+        CATransaction.commit()
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.alphaValue < 0.05 else { return }
+                self.resetImmediately()
+            }
+        })
+    }
+
+    func finish() {
+        resetImmediately()
+    }
+
+    func resetImmediately() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.removeAllAnimations()
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 0
+        layer?.opacity = 1
+        CATransaction.commit()
+        alphaValue = 1
+        isHidden = true
+    }
+
+    /// Traces a continuous rounded rectangle clockwise starting from 12 o'clock (top center)
+    /// in flipped AppKit coordinates (`y` grows downward).
+    private static func clockwiseRoundedRectPath(
+        in bounds: CGRect, cornerRadius: CGFloat, lineWidth: CGFloat
+    ) -> CGPath {
+        let r = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+        guard r.width > 0, r.height > 0 else { return CGPath(rect: .zero, transform: nil) }
+        let cr = min(max(0, cornerRadius - lineWidth / 2), min(r.width, r.height) / 2)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: r.midX, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX - cr, y: r.minY))
+        path.addArc(
+            center: CGPoint(x: r.maxX - cr, y: r.minY + cr),
+            radius: cr, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - cr))
+        path.addArc(
+            center: CGPoint(x: r.maxX - cr, y: r.maxY - cr),
+            radius: cr, startAngle: 0, endAngle: .pi / 2, clockwise: false)
+        path.addLine(to: CGPoint(x: r.minX + cr, y: r.maxY))
+        path.addArc(
+            center: CGPoint(x: r.minX + cr, y: r.maxY - cr),
+            radius: cr, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+        path.addLine(to: CGPoint(x: r.minX, y: r.minY + cr))
+        path.addArc(
+            center: CGPoint(x: r.minX + cr, y: r.minY + cr),
+            radius: cr, startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: false)
+        path.closeSubpath()
+        return path
     }
 }
 

@@ -39,15 +39,15 @@ struct RootPaletteView: View {
                         hasMoreResults: vm.hasMoreResults,
                         selectedID: vm.selectedID,
                         commandHeld: vm.isCommandHeld,
+                        holdToPaste: settings.holdToPaste,
                         query: vm.query,
                         scroll: vm.scrollIntent,
                         interactionEnabled: !vm.menuOpen && !vm.quickLookOpen && vm.searchReady,
                         store: store,
                         onSelect: { vm.select($0.id) },
-                        onActivate: { item in
+                        onActivate: { item, keepingOpen in
                             guard !vm.menuOpen, vm.searchReady else { return }
                             vm.select(item.id)
-                            let keepingOpen = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
                             vm.handle(keepingOpen ? .pasteKeepingOpen : .activate)
                         },
                         onActions: { item, point in

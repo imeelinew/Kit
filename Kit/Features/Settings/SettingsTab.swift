@@ -70,7 +70,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
             return [
                 "Clipboard", "System Clipboard", "Disable System Clipboard",
                 "Disabled Applications", "Add Application…",
-                "Clipboard History", "Update history after action", "Keep history for", "Clear history",
+                "Clipboard History", "Hold to Paste", "Update history after action", "Keep history for", "Clear history",
                 "Image Text Recognition", "Search Text in Images", "Image Text Index",
             ]
         case .sound:

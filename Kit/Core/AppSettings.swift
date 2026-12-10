@@ -165,6 +165,7 @@ final class AppSettings {
     private enum Key {
         static let clipboardRetention = "clipboardRetentionDays"
         static let updateHistoryAfterAction = "updateHistoryAfterAction"
+        static let holdToPaste = "holdToPaste"
         static let clipboardDisabledApps = "clipboardDisabledApps"
         static let clipboardPaused = "clipboardPaused"
         static let clipboardPauseUntil = "clipboardPauseUntil"
@@ -190,6 +191,10 @@ final class AppSettings {
             defaults.set(updateHistoryAfterAction, forKey: Key.updateHistoryAfterAction)
             updateHistoryAfterActionObservers.notify(updateHistoryAfterAction)
         }
+    }
+
+    var holdToPaste: Bool {
+        didSet { defaults.set(holdToPaste, forKey: Key.holdToPaste) }
     }
 
     /// Persist only a committed policy; requests and cancelled confirmations never reach defaults.
@@ -325,6 +330,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         updateHistoryAfterAction = defaults.object(forKey: Key.updateHistoryAfterAction) as? Bool ?? true
+        holdToPaste = defaults.bool(forKey: Key.holdToPaste)
         clipboardRetention =
             ClipboardRetention(rawValue: defaults.integer(forKey: Key.clipboardRetention))
             ?? .threeMonths
