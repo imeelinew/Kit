@@ -148,9 +148,9 @@ final class ClipboardCardView: NSView {
             headerContainer.topAnchor.constraint(equalTo: cardSurface.topAnchor),
             headerContainer.heightAnchor.constraint(equalToConstant: Theme.Size.cardHeaderHeight),
 
-            // Flush embedded top-right app icon (Paste style, clipped cleanly by header + card corner)
-            headerIconView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: 4),
-            headerIconView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: -4),
+            // Oversized bleed-out top-right app icon (Paste style, clipped cleanly by header + card corner)
+            headerIconView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: 14),
+            headerIconView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: -12),
             headerIconView.widthAnchor.constraint(equalToConstant: iconSize),
             headerIconView.heightAnchor.constraint(equalToConstant: iconSize),
 
@@ -255,9 +255,9 @@ final class ClipboardCardView: NSView {
         }
         headerSubtitleLabel.stringValue = Self.relativeTimestamp(for: item.lastCopiedAt, locale: locale)
 
-        // Large embedded source app icon flush with top-right corner
+        // Oversized source app icon bleeding cleanly past the top-right header corner
         if let bundleID = item.sourceBundleID,
-            let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 64)
+            let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 96)
         {
             headerIconView.image = appIcon
             headerIconView.isHidden = false
@@ -519,8 +519,8 @@ private final class HeaderBannerView: NSView {
 
     private func updateColors() {
         let base = bannerColor.usingColorSpace(.sRGB) ?? bannerColor
-        let top = base.blended(withFraction: 0.08, of: .white) ?? base
-        let bottom = base.blended(withFraction: 0.06, of: .black) ?? base
+        let top = base.blended(withFraction: 0.10, of: .white) ?? base
+        let bottom = base
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.backgroundColor = base.cgColor

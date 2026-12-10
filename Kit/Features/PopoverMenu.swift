@@ -108,7 +108,8 @@ enum PaletteNativeMenu {
                 core.requestQuit()
             })
 
-            let menuWidth: CGFloat = 196
+            let isChinese = AppLocalization.string("About Kit", locale: locale) == "关于 Kit"
+            let menuWidth: CGFloat = isChinese ? 142 : 186
             if let anchor {
                 let pt = appKitPoint(fromFlipped: anchor, in: contentView)
                 anchorPoint = NSPoint(x: max(8, pt.x - menuWidth), y: pt.y)

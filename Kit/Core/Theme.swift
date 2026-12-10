@@ -144,7 +144,7 @@ enum Theme {
         static let cardSpacing: CGFloat = 12
         static let cardHeaderHeight: CGFloat = 54
         static let cardFooterHeight: CGFloat = 30
-        static let cardHeaderIcon: CGFloat = 62
+        static let cardHeaderIcon: CGFloat = 82
         static let cardSelectionStroke: CGFloat = 3
         static let rowIcon: CGFloat = 24
         static let keyCap: CGFloat = 18
@@ -185,15 +185,15 @@ enum Theme {
 extension ClipboardStackColor {
     var nsColor: NSColor {
         switch self {
-        case .coral: NSColor(srgbRed: 0.93, green: 0.29, blue: 0.24, alpha: 1)
-        case .orange: NSColor(srgbRed: 0.93, green: 0.54, blue: 0.21, alpha: 1)
-        case .amber: NSColor(srgbRed: 0.86, green: 0.62, blue: 0.14, alpha: 1)
-        case .green: NSColor(srgbRed: 0.20, green: 0.70, blue: 0.41, alpha: 1)
-        case .teal: NSColor(srgbRed: 0.14, green: 0.65, blue: 0.71, alpha: 1)
-        case .blue: NSColor(srgbRed: 0.20, green: 0.47, blue: 0.96, alpha: 1)
-        case .indigo: NSColor(srgbRed: 0.37, green: 0.36, blue: 0.90, alpha: 1)
-        case .purple: NSColor(srgbRed: 0.65, green: 0.30, blue: 0.90, alpha: 1)
-        case .pink: NSColor(srgbRed: 0.91, green: 0.26, blue: 0.51, alpha: 1)
+        case .coral: NSColor(srgbRed: 1.00, green: 0.32, blue: 0.28, alpha: 1)
+        case .orange: NSColor(srgbRed: 1.00, green: 0.60, blue: 0.14, alpha: 1)
+        case .amber: NSColor(srgbRed: 0.98, green: 0.78, blue: 0.12, alpha: 1)
+        case .green: NSColor(srgbRed: 0.22, green: 0.80, blue: 0.44, alpha: 1)
+        case .teal: NSColor(srgbRed: 0.16, green: 0.76, blue: 0.84, alpha: 1)
+        case .blue: NSColor(srgbRed: 0.18, green: 0.56, blue: 1.00, alpha: 1)
+        case .indigo: NSColor(srgbRed: 0.42, green: 0.40, blue: 0.98, alpha: 1)
+        case .purple: NSColor(srgbRed: 0.74, green: 0.36, blue: 0.98, alpha: 1)
+        case .pink: NSColor(srgbRed: 1.00, green: 0.32, blue: 0.58, alpha: 1)
         }
     }
 

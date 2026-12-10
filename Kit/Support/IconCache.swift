@@ -33,7 +33,7 @@ enum IconCache {
     /// cached per bundle ID. Monochrome icons map to a refined charcoal slate.
     static func accentColor(forBundleIdentifier bundleID: String?) -> NSColor {
         guard let bundleID, !bundleID.isEmpty else {
-            return NSColor(srgbRed: 0.36, green: 0.42, blue: 0.50, alpha: 1)
+            return NSColor(srgbRed: 0.48, green: 0.52, blue: 0.58, alpha: 1)
         }
         if let cached = appColorCache.withLock({ $0[bundleID] }) { return cached }
         let color: NSColor
@@ -41,7 +41,7 @@ enum IconCache {
             let iconImage = icon(forFile: url.path, size: 32)
             color = extractHeaderColor(from: iconImage)
         } else {
-            color = NSColor(srgbRed: 0.36, green: 0.42, blue: 0.50, alpha: 1)
+            color = NSColor(srgbRed: 0.48, green: 0.52, blue: 0.58, alpha: 1)
         }
         appColorCache.withLock { $0[bundleID] = color }
         return color
@@ -97,8 +97,8 @@ enum IconCache {
             let bestIdx = bucketWeight.indices.max(by: { bucketWeight[$0] < bucketWeight[$1] }),
             bucketWeight[bestIdx] > 0
         else {
-            // Neutral monochrome icon (e.g. Terminal / GitHub / Notion) -> refined graphite header
-            return NSColor(srgbRed: 0.27, green: 0.29, blue: 0.33, alpha: 1)
+            // Neutral monochrome icon (e.g. Terminal / GitHub / Notion) -> clean bright slate gray
+            return NSColor(srgbRed: 0.50, green: 0.53, blue: 0.57, alpha: 1)
         }
 
         let total = bucketWeight[bestIdx]
@@ -106,13 +106,12 @@ enum IconCache {
         let rawSat = bucketSatSum[bestIdx] / total
         let rawBri = bucketBriSum[bestIdx] / total
 
-        // Clamp saturation and brightness so white header text always reads crisply.
-        // Yellow/lime hues (0.11...0.24) need slightly deeper brightness for white contrast.
-        let isLightHue = hue >= 0.11 && hue <= 0.24
-        let sat = min(max(rawSat, 0.58), 0.80)
-        let bri = isLightHue
-            ? min(max(rawBri, 0.64), 0.76)
-            : min(max(rawBri, 0.68), 0.86)
+        // Keep source brand colors bright and lively (Paste-style) while maintaining crisp white legibility.
+        let isYellowHue = hue >= 0.10 && hue <= 0.22
+        let sat = min(max(rawSat * 1.15, 0.66), 0.92)
+        let bri = isYellowHue
+            ? min(max(rawBri * 1.10, 0.86), 0.96)
+            : min(max(rawBri * 1.14, 0.82), 0.98)
         return NSColor(calibratedHue: hue, saturation: sat, brightness: bri, alpha: 1)
     }
 

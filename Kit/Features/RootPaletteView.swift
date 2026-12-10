@@ -247,7 +247,11 @@ struct RootPaletteView: View {
                         isSelected: vm.stackFilter == stack.id,
                         hasUnread: store.unreadStacks.contains(stack.id) && vm.stackFilter != stack.id,
                         leading: {
-                            if !stack.isFavorites {
+                            if stack.isFavorites {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(ClipboardStackColor.amber.swiftUIColor)
+                            } else {
                                 Circle()
                                     .fill(stack.color.swiftUIColor)
                                     .frame(width: 8.5, height: 8.5)
@@ -602,7 +606,7 @@ private struct MoreMenuButton: View {
             .contentShape(Circle())
             .onHover { hovered = $0 }
             .overlay {
-                MenuMouseDownTrigger(alignTrailing: true, verticalGap: 6) { anchor in
+                MenuMouseDownTrigger(alignTrailing: true, verticalGap: 4) { anchor in
                     onTap(anchor)
                 }
             }
