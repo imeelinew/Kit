@@ -205,18 +205,19 @@ final class MenuBarController: NSObject {
 
 /// Keep every animation frame in the status button's image canvas so its placement never changes.
 private enum MenuBarIcon {
-    // Optical vertical nudge: `arrow.trianglehead.clockwise` has its arrowhead protruding at the top,
-    // so nudging slightly downward aligns its circular body optically with neighboring menu bar icons.
-    private static let verticalOffset: CGFloat = -0.5
+    // Pixel-calibrated vertical offset for `arrow.trianglehead.clockwise` (13.5pt semibold in an
+    // 18×18 canvas) so its rendered ink aligns symmetrically with neighboring menu bar icons.
+    private static let verticalOffset: CGFloat = 0.75
+    private static let spinPivotOffset: CGFloat = -0.25
     private static let canvasSize: CGFloat = 18
 
     static func rotatedImage(_ image: NSImage, degrees: Double) -> NSImage {
         let rotated = NSImage(size: image.size, flipped: false) { bounds in
             NSGraphicsContext.saveGraphicsState()
             let transform = NSAffineTransform()
-            transform.translateX(by: bounds.midX, yBy: bounds.midY + Self.verticalOffset)
+            transform.translateX(by: bounds.midX, yBy: bounds.midY + Self.spinPivotOffset)
             transform.rotate(byDegrees: degrees)
-            transform.translateX(by: -bounds.midX, yBy: -bounds.midY - Self.verticalOffset)
+            transform.translateX(by: -bounds.midX, yBy: -bounds.midY - Self.spinPivotOffset)
             transform.concat()
             image.draw(in: bounds)
             NSGraphicsContext.restoreGraphicsState()
