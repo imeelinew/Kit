@@ -197,7 +197,7 @@ final class AppCore {
                 let succeeded = await Paster.paste(
                     item, store: clipboardStore, into: target, keepingPaletteOpen: true)
                 if succeeded {
-                    self?.palette.recordKeepOpenPasteSuccess(itemID: item.id)
+                    self?.palette.recordKeepOpenPasteSuccess(itemIDs: [item.id])
                 }
             }
             return
@@ -207,7 +207,44 @@ final class AppCore {
             let succeeded = await Paster.paste(
                 item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
             if succeeded {
-                self?.palette.recordKeepOpenPasteSuccess(itemID: item.id)
+                self?.palette.recordKeepOpenPasteSuccess(itemIDs: [item.id])
+            }
+        }
+    }
+
+    func pasteMultiple(_ items: [ClipboardItem], keepingOpen: Bool = false) {
+        guard !items.isEmpty else { return }
+        if items.count == 1, let single = items.first {
+            if keepingOpen { pasteKeepingWindowOpen(single) } else { paste(single) }
+            return
+        }
+        let ids = Set(items.map(\.id))
+        if let target = windowController.pasteTargetTextField {
+            if keepingOpen {
+                startTransfer { [weak self, clipboardStore] in
+                    let succeeded = await Paster.pasteMultiple(
+                        items, store: clipboardStore, into: target, keepingPaletteOpen: true)
+                    if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+                }
+            } else {
+                startHidingTransfer { [clipboardStore] willDeliver in
+                    await Paster.pasteMultiple(
+                        items, store: clipboardStore, into: target, willDeliver: willDeliver)
+                }
+            }
+            return
+        }
+        guard let previous = windowController.pasteTargetApp else { return }
+        if keepingOpen {
+            startTransfer { [weak self, clipboardStore] in
+                let succeeded = await Paster.pasteMultiple(
+                    items, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+                if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+            }
+        } else {
+            startHidingTransfer { [clipboardStore] willDeliver in
+                await Paster.pasteMultiple(
+                    items, store: clipboardStore, previousApp: previous, willDeliver: willDeliver)
             }
         }
     }
@@ -215,6 +252,19 @@ final class AppCore {
     func copyToClipboard(_ item: ClipboardItem) {
         startHidingTransfer { [weak self, clipboardStore] willWrite in
             let succeeded = await Paster.copy(item, store: clipboardStore, willWrite: willWrite)
+            if succeeded { self?.handleCopySucceeded() }
+            return succeeded
+        }
+    }
+
+    func copyMultipleToClipboard(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        if items.count == 1, let single = items.first {
+            copyToClipboard(single)
+            return
+        }
+        startHidingTransfer { [weak self, clipboardStore] willWrite in
+            let succeeded = await Paster.copyMultiple(items, store: clipboardStore, willWrite: willWrite)
             if succeeded { self?.handleCopySucceeded() }
             return succeeded
         }

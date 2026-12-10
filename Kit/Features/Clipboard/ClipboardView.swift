@@ -13,6 +13,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
     var resultsStackAdvances: Bool = true
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
+    let selectedIDs: Set<ClipboardItem.ID>
     let commandHeld: Bool
     let holdToPaste: Bool
     let pasteFlashEvent: PaletteViewModel.PasteFlashEvent?
@@ -21,11 +22,13 @@ struct ClipboardCardShelf: NSViewRepresentable {
     let interactionEnabled: Bool
     let store: ClipboardStore
     let onSelect: (ClipboardItem) -> Void
+    let onToggleSelect: (ClipboardItem) -> Void
+    let onExtendSelect: (ClipboardItem) -> Void
     let onActivate: (ClipboardItem, Bool) -> Void
     let onActions: (ClipboardItem, CGPoint) -> Void
     let onSelectedFrameChange: (CGRect) -> Void
     let onRegisterSnapshotProvider: (((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void
-    let onExternalDragCompleted: (ClipboardItem.ID) -> Void
+    let onExternalDragCompleted: ([ClipboardItem.ID]) -> Void
     let onLoadMore: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -48,6 +51,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             resultsStackAdvances: resultsStackAdvances,
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
+            selectedIDs: selectedIDs,
             commandHeld: commandHeld,
             holdToPaste: holdToPaste,
             pasteFlashEvent: pasteFlashEvent,
@@ -57,6 +61,8 @@ struct ClipboardCardShelf: NSViewRepresentable {
             locale: context.environment.locale,
             store: store,
             onSelect: onSelect,
+            onToggleSelect: onToggleSelect,
+            onExtendSelect: onExtendSelect,
             onActivate: onActivate,
             onActions: onActions,
             onSelectedFrameChange: onSelectedFrameChange,
@@ -71,17 +77,20 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var items: [ClipboardItem] = []
         private var itemIndexByID: [ClipboardItem.ID: Int] = [:]
         private var selectedID: ClipboardItem.ID?
+        private var selectedIDs: Set<ClipboardItem.ID> = []
         private var commandHeld = false
         private var query = ""
         private var locale = Locale.current
         private var activeStackColor: ClipboardStackColor?
         private weak var store: ClipboardStore?
         private var onSelect: ((ClipboardItem) -> Void)?
+        private var onToggleSelect: ((ClipboardItem) -> Void)?
+        private var onExtendSelect: ((ClipboardItem) -> Void)?
         private var onActivate: ((ClipboardItem, Bool) -> Void)?
         private var onActions: ((ClipboardItem, CGPoint) -> Void)?
         private var onSelectedFrameChange: ((CGRect) -> Void)?
         private var onRegisterSnapshotProvider: ((((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void)?
-        private var onExternalDragCompleted: ((ClipboardItem.ID) -> Void)?
+        private var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
         private var onLoadMore: (() -> Void)?
 
         private weak var hostedScrollView: ClipboardShelfScrollView?
@@ -126,20 +135,27 @@ struct ClipboardCardShelf: NSViewRepresentable {
             collectionView.dataSource = self
             collectionView.delegate = self
 
-            collectionView.onClickIndex = { [weak self] index, clickCount, shiftHeld, wasAlreadySelected in
+            collectionView.onClickIndex = { [weak self] index, clickCount, wasAlreadySingleSelected in
                 self?.handleClick(
-                    at: index, clickCount: clickCount, shiftHeld: shiftHeld,
-                    wasAlreadySelected: wasAlreadySelected)
+                    at: index, clickCount: clickCount,
+                    wasAlreadySingleSelected: wasAlreadySingleSelected)
             }
             collectionView.onSelectIndex = { [weak self] index in
                 self?.handleSelectOnly(at: index)
             }
-            collectionView.isIndexSelected = { [weak self] index in
-                guard let self, self.items.indices.contains(index) else { return false }
-                return self.selectedID == self.items[index].id
+            collectionView.onCommandClickIndex = { [weak self] index in
+                self?.handleCommandClick(at: index)
             }
-            collectionView.onHoldActivateIndex = { [weak self] index, shiftHeld in
-                self?.handleHoldActivate(at: index, shiftHeld: shiftHeld)
+            collectionView.onShiftClickIndex = { [weak self] index in
+                self?.handleShiftClick(at: index)
+            }
+            collectionView.selectionStateForIndex = { [weak self] index in
+                guard let self, self.items.indices.contains(index) else { return (false, 0) }
+                let id = self.items[index].id
+                return (self.selectedIDs.contains(id), self.selectedIDs.count)
+            }
+            collectionView.onHoldActivateIndex = { [weak self] index in
+                self?.handleHoldActivate(at: index)
             }
             collectionView.onRightClickIndex = { [weak self] index, windowPoint in
                 self?.handleRightClick(at: index, windowPoint: windowPoint)
@@ -147,8 +163,8 @@ struct ClipboardCardShelf: NSViewRepresentable {
             collectionView.dragPayloadForIndex = { [weak self] index in
                 self?.makeDragPayload(at: index)
             }
-            collectionView.onExternalDragCompleted = { [weak self] itemID in
-                self?.onExternalDragCompleted?(itemID)
+            collectionView.onExternalDragCompleted = { [weak self] itemIDs in
+                self?.onExternalDragCompleted?(itemIDs)
             }
 
             let scrollView = ClipboardShelfScrollView()
@@ -190,21 +206,26 @@ struct ClipboardCardShelf: NSViewRepresentable {
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
             activeStackColor: ClipboardStackColor?,
             resultsStackAdvances: Bool, hasMoreResults: Bool,
-            selectedID: ClipboardItem.ID?, commandHeld: Bool, holdToPaste: Bool,
+            selectedID: ClipboardItem.ID?, selectedIDs: Set<ClipboardItem.ID>,
+            commandHeld: Bool, holdToPaste: Bool,
             pasteFlashEvent: PaletteViewModel.PasteFlashEvent?,
             query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
             onSelect: @escaping (ClipboardItem) -> Void,
+            onToggleSelect: @escaping (ClipboardItem) -> Void,
+            onExtendSelect: @escaping (ClipboardItem) -> Void,
             onActivate: @escaping (ClipboardItem, Bool) -> Void,
             onActions: @escaping (ClipboardItem, CGPoint) -> Void,
             onSelectedFrameChange: @escaping (CGRect) -> Void,
             onRegisterSnapshotProvider: @escaping (((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void,
-            onExternalDragCompleted: @escaping (ClipboardItem.ID) -> Void,
+            onExternalDragCompleted: @escaping ([ClipboardItem.ID]) -> Void,
             onLoadMore: @escaping () -> Void
         ) {
             guard let collectionView else { return }
             self.store = store
             self.onSelect = onSelect
+            self.onToggleSelect = onToggleSelect
+            self.onExtendSelect = onExtendSelect
             self.onActivate = onActivate
             self.onActions = onActions
             self.onSelectedFrameChange = onSelectedFrameChange
@@ -226,13 +247,14 @@ struct ClipboardCardShelf: NSViewRepresentable {
             let appearanceChanged = queryChanged || self.locale != locale || stackColorChanged
             let filterChanged = lastKindFilter != nil
                 && (lastKindFilter != resultsKindFilter || lastStackFilter != resultsStackFilter)
-            let selectionChanged = self.selectedID != selectedID
+            let selectionChanged = self.selectedID != selectedID || self.selectedIDs != selectedIDs
             let commandChanged = self.commandHeld != commandHeld
 
             self.query = query
             self.locale = locale
             self.activeStackColor = activeStackColor
             self.selectedID = selectedID
+            self.selectedIDs = selectedIDs
             self.commandHeld = commandHeld
 
             if resultsChanged {
@@ -277,10 +299,12 @@ struct ClipboardCardShelf: NSViewRepresentable {
 
             if let pasteFlashEvent, lastPasteFlashNonce != pasteFlashEvent.nonce {
                 lastPasteFlashNonce = pasteFlashEvent.nonce
-                if let index = itemIndexByID[pasteFlashEvent.itemID],
-                    let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
-                {
-                    cardItem.cardView.flashPasteConfirmation()
+                for itemID in pasteFlashEvent.itemIDs {
+                    if let index = itemIndexByID[itemID],
+                        let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
+                    {
+                        cardItem.cardView.flashPasteConfirmation()
+                    }
                 }
             } else if pasteFlashEvent == nil {
                 lastPasteFlashNonce = nil
@@ -377,7 +401,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 item: entry,
                 index: indexPath.item,
                 stackColor: activeStackColor,
-                selected: entry.id == selectedID,
+                selected: selectedIDs.contains(entry.id),
                 hovered: isHovered,
                 commandHeld: commandHeld,
                 query: query,
@@ -391,15 +415,25 @@ struct ClipboardCardShelf: NSViewRepresentable {
         // MARK: - Interaction
 
         private func handleClick(
-            at index: Int, clickCount: Int, shiftHeld: Bool, wasAlreadySelected: Bool
+            at index: Int, clickCount: Int, wasAlreadySingleSelected: Bool
         ) {
             guard items.indices.contains(index) else { return }
             let item = items[index]
-            if clickCount >= 2 || wasAlreadySelected {
-                onActivate?(item, shiftHeld)
+            if clickCount >= 2 || wasAlreadySingleSelected {
+                onActivate?(item, false)
             } else {
                 selectCard(at: index)
             }
+        }
+
+        private func handleCommandClick(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            onToggleSelect?(items[index])
+        }
+
+        private func handleShiftClick(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            onExtendSelect?(items[index])
         }
 
         private func snapshotAndFrame(
@@ -419,10 +453,50 @@ struct ClipboardCardShelf: NSViewRepresentable {
             guard items.indices.contains(index), let collectionView,
                 let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
             else { return nil }
-            let item = items[index]
-            let pasteboardItem = NSPasteboardItem()
-            var hasPayload = false
+            let primaryItem = items[index]
+            let dragItems: [ClipboardItem] = if selectedIDs.contains(primaryItem.id), selectedIDs.count > 1 {
+                items.filter { selectedIDs.contains($0.id) }
+            } else {
+                [primaryItem]
+            }
 
+            var writers: [NSPasteboardItem] = []
+            if dragItems.count == 1, let single = dragItems.first {
+                if let pb = makeSinglePasteboardItem(for: single) {
+                    writers.append(pb)
+                }
+            } else {
+                let texts = dragItems.compactMap { entry -> String? in
+                    guard !entry.hasImagePreview, let text = entry.text, !text.isEmpty else { return nil }
+                    return text
+                }
+                if !texts.isEmpty {
+                    let pb = NSPasteboardItem()
+                    pb.setString(texts.joined(separator: "\n"), forType: .string)
+                    writers.append(pb)
+                } else {
+                    for entry in dragItems {
+                        if let pb = makeSinglePasteboardItem(for: entry) {
+                            writers.append(pb)
+                        }
+                    }
+                }
+            }
+            guard !writers.isEmpty else { return nil }
+
+            let preview = cardItem.cardView.snapshotImage()
+            let cardFrameInCollection = cardItem.cardView.convert(
+                cardItem.cardView.bounds, to: collectionView)
+            return ClipboardCardDragPayload(
+                itemIDs: dragItems.map(\.id),
+                pasteboardItems: writers,
+                badgeCount: dragItems.count,
+                previewImage: preview,
+                cardFrameInCollection: cardFrameInCollection)
+        }
+
+        private func makeSinglePasteboardItem(for item: ClipboardItem) -> NSPasteboardItem? {
+            let pasteboardItem = NSPasteboardItem()
             if item.hasImagePreview, let imageURL = store?.imageURL(for: item),
                 FileManager.default.fileExists(atPath: imageURL.path)
             {
@@ -430,7 +504,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 if let data = try? Data(contentsOf: imageURL, options: [.mappedIfSafe]) {
                     pasteboardItem.setData(data, forType: .png)
                 }
-                hasPayload = true
+                return pasteboardItem
             } else if let text = item.text, !text.isEmpty {
                 pasteboardItem.setString(text, forType: .string)
                 if item.kind == .link,
@@ -444,36 +518,30 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 {
                     pasteboardItem.setString(fileURL.absoluteString, forType: .fileURL)
                 }
-                hasPayload = true
+                return pasteboardItem
             }
-            guard hasPayload else { return nil }
-
-            let preview = cardItem.cardView.snapshotImage()
-            let cardFrameInCollection = cardItem.cardView.convert(
-                cardItem.cardView.bounds, to: collectionView)
-            return ClipboardCardDragPayload(
-                itemID: item.id,
-                pasteboardItem: pasteboardItem,
-                previewImage: preview,
-                cardFrameInCollection: cardFrameInCollection)
+            return nil
         }
 
         private func handleSelectOnly(at index: Int) {
             selectCard(at: index)
         }
 
-        private func handleHoldActivate(at index: Int, shiftHeld: Bool) {
+        private func handleHoldActivate(at index: Int) {
             guard items.indices.contains(index) else { return }
             let item = items[index]
-            selectCard(at: index)
-            onActivate?(item, shiftHeld)
+            if !selectedIDs.contains(item.id) {
+                selectCard(at: index)
+            }
+            onActivate?(item, false)
         }
 
         private func selectCard(at index: Int) {
             guard items.indices.contains(index) else { return }
             let item = items[index]
-            guard selectedID != item.id else { return }
+            guard selectedID != item.id || selectedIDs != [item.id] else { return }
             selectedID = item.id
+            selectedIDs = [item.id]
             if let collectionView {
                 updateVisibleSelection(in: collectionView)
                 reportSelectedCardFrame(in: collectionView)
@@ -484,9 +552,12 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private func handleRightClick(at index: Int, windowPoint: CGPoint) {
             guard items.indices.contains(index), let collectionView else { return }
             let item = items[index]
-            selectedID = item.id
-            updateVisibleSelection(in: collectionView)
-            reportSelectedCardFrame(in: collectionView)
+            if !selectedIDs.contains(item.id) {
+                selectedID = item.id
+                selectedIDs = [item.id]
+                updateVisibleSelection(in: collectionView)
+                reportSelectedCardFrame(in: collectionView)
+            }
             let surface = (collectionView.window as? PalettePanel)?.glassSurfaceView
             let local = surface.map { $0.convert(windowPoint, from: nil) } ?? windowPoint
             let surfaceHeight = surface?.bounds.height ?? collectionView.window?.frame.height ?? 0
@@ -506,7 +577,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     item: entry,
                     index: indexPath.item,
                     stackColor: activeStackColor,
-                    selected: entry.id == selectedID,
+                    selected: selectedIDs.contains(entry.id),
                     hovered: collectionView.hoveredIndex == indexPath.item,
                     commandHeld: commandHeld,
                     query: query,
@@ -532,7 +603,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 guard items.indices.contains(indexPath.item),
                     let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
                 else { continue }
-                cardItem.cardView.setSelected(items[indexPath.item].id == selectedID)
+                cardItem.cardView.setSelected(selectedIDs.contains(items[indexPath.item].id))
             }
         }
 
@@ -698,6 +769,8 @@ struct ClipboardCardShelf: NSViewRepresentable {
             onRegisterSnapshotProvider?(nil)
             onRegisterSnapshotProvider = nil
             onSelect = nil
+            onToggleSelect = nil
+            onExtendSelect = nil
             onActivate = nil
             onActions = nil
             onSelectedFrameChange = nil
@@ -757,8 +830,9 @@ final class ClipboardShelfScrollView: NSScrollView {
 // MARK: - Collection View with Click, Hold, Drag-to-Stack, Drag-Out Paste & Right-Click Handling
 
 struct ClipboardCardDragPayload {
-    let itemID: ClipboardItem.ID
-    let pasteboardItem: NSPasteboardItem
+    let itemIDs: [ClipboardItem.ID]
+    let pasteboardItems: [NSPasteboardItem]
+    let badgeCount: Int
     let previewImage: NSImage?
     let cardFrameInCollection: CGRect
 }
@@ -768,7 +842,6 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let index: Int
         weak var cardView: ClipboardCardView?
         let startPoint: NSPoint
-        let shiftHeld: Bool
         let graceWorkItem: DispatchWorkItem
         let completeWorkItem: DispatchWorkItem
     }
@@ -777,8 +850,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let index: Int
         let startPoint: NSPoint
         let clickCount: Int
-        let shiftHeld: Bool
-        let wasAlreadySelected: Bool
+        let wasAlreadySingleSelected: Bool
         let downEvent: NSEvent
     }
 
@@ -791,17 +863,19 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
 
     var interactionEnabled = true
     var holdToPaste = false
-    var onClickIndex: ((Int, Int, Bool, Bool) -> Void)?
+    var onClickIndex: ((Int, Int, Bool) -> Void)?
     var onSelectIndex: ((Int) -> Void)?
-    var isIndexSelected: ((Int) -> Bool)?
-    var onHoldActivateIndex: ((Int, Bool) -> Void)?
+    var onCommandClickIndex: ((Int) -> Void)?
+    var onShiftClickIndex: ((Int) -> Void)?
+    var selectionStateForIndex: ((Int) -> (isSelected: Bool, count: Int))?
+    var onHoldActivateIndex: ((Int) -> Void)?
     var onRightClickIndex: ((Int, CGPoint) -> Void)?
     var dragPayloadForIndex: ((Int) -> ClipboardCardDragPayload?)?
-    var onExternalDragCompleted: ((ClipboardItem.ID) -> Void)?
+    var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
     private(set) var hoveredIndex: Int = -1
     private var activeHold: ActiveHold?
     private var pendingPointer: PendingPointer?
-    private var activeDragItemID: ClipboardItem.ID?
+    private var activeDragItemIDs: [ClipboardItem.ID] = []
     private var didRetreatForExternalDrag = false
 
     override var acceptsFirstResponder: Bool { false }
@@ -872,18 +946,37 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             pendingPointer = nil
             return
         }
-        let shiftHeld = event.modifierFlags.contains(.shift)
+        let modifiers = event.modifierFlags
         let targetIndex = indexPath.item
-        let wasAlreadySelected = isIndexSelected?(targetIndex) ?? false
 
         cancelActiveHold()
-        onSelectIndex?(targetIndex)
+
+        // `⌘ + Click`: non-contiguous multi-select toggle.
+        if modifiers.contains(.command) {
+            pendingPointer = nil
+            onCommandClickIndex?(targetIndex)
+            return
+        }
+
+        // `⇧ + Click`: contiguous range selection from the anchor card.
+        if modifiers.contains(.shift) {
+            pendingPointer = nil
+            onShiftClickIndex?(targetIndex)
+            return
+        }
+
+        let state = selectionStateForIndex?(targetIndex) ?? (isSelected: false, count: 0)
+        let wasAlreadySingleSelected = state.isSelected && state.count == 1
+        // Preserve multi-selection on mouseDown when grabbing an already-selected card so users
+        // can drag all selected cards out together; a non-dragged mouseUp collapses to single select.
+        if !(state.isSelected && state.count > 1) {
+            onSelectIndex?(targetIndex)
+        }
         pendingPointer = PendingPointer(
             index: targetIndex,
             startPoint: point,
             clickCount: event.clickCount,
-            shiftHeld: shiftHeld,
-            wasAlreadySelected: wasAlreadySelected,
+            wasAlreadySingleSelected: wasAlreadySingleSelected,
             downEvent: event)
 
         guard holdToPaste else { return }
@@ -900,15 +993,13 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             self.activeHold = nil
             self.pendingPointer = nil
             cardView?.completeHoldProgress()
-            let keepingOpen = hold.shiftHeld || NSEvent.modifierFlags.contains(.shift)
-            self.onHoldActivateIndex?(targetIndex, keepingOpen)
+            self.onHoldActivateIndex?(targetIndex)
         }
 
         activeHold = ActiveHold(
             index: targetIndex,
             cardView: cardView,
             startPoint: point,
-            shiftHeld: shiftHeld,
             graceWorkItem: grace,
             completeWorkItem: complete)
 
@@ -938,14 +1029,21 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         pendingPointer = nil
         if activeHold != nil {
             cancelActiveHold()
+            if let pending {
+                let point = convert(event.locationInWindow, from: nil)
+                if indexPathForItem(at: point)?.item == pending.index {
+                    let state = selectionStateForIndex?(pending.index) ?? (isSelected: false, count: 0)
+                    if state.isSelected && state.count > 1 {
+                        onSelectIndex?(pending.index)
+                    }
+                }
+            }
             return
         }
         if !holdToPaste, let pending {
             let point = convert(event.locationInWindow, from: nil)
             if indexPathForItem(at: point)?.item == pending.index {
-                let shiftHeld = pending.shiftHeld || event.modifierFlags.contains(.shift)
-                onClickIndex?(
-                    pending.index, pending.clickCount, shiftHeld, pending.wasAlreadySelected)
+                onClickIndex?(pending.index, pending.clickCount, pending.wasAlreadySingleSelected)
             }
             return
         }
@@ -964,28 +1062,33 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     // MARK: - NSDraggingSource
 
     private func startCardDrag(at index: Int, startPoint: NSPoint, event: NSEvent) {
-        guard let payload = dragPayloadForIndex?(index) else { return }
-        let draggingItem = NSDraggingItem(pasteboardWriter: payload.pasteboardItem)
+        guard let payload = dragPayloadForIndex?(index), !payload.pasteboardItems.isEmpty else { return }
         let previewScale: CGFloat = 0.64
         let rawSize = payload.previewImage?.size ?? NSSize(width: Theme.Size.cardWidth, height: Theme.Size.cardHeight)
         let previewSize = NSSize(
             width: (rawSize.width * previewScale).rounded(),
             height: (rawSize.height * previewScale).rounded())
-        let dragImage = Self.styledDragPreview(from: payload.previewImage, size: previewSize)
+        let dragImage = Self.styledDragPreview(
+            from: payload.previewImage, size: previewSize, badgeCount: payload.badgeCount)
         let dragFrame = NSRect(
             x: startPoint.x - previewSize.width / 2,
             y: startPoint.y - previewSize.height / 2,
             width: previewSize.width,
             height: previewSize.height)
-        draggingItem.setDraggingFrame(dragFrame, contents: dragImage)
 
-        activeDragItemID = payload.itemID
+        let draggingItems = payload.pasteboardItems.enumerated().map { idx, pbItem -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: pbItem)
+            item.setDraggingFrame(dragFrame, contents: idx == 0 ? dragImage : nil)
+            return item
+        }
+
+        activeDragItemIDs = payload.itemIDs
         didRetreatForExternalDrag = false
         (window as? PalettePanel)?.isDraggingCard = true
 
-        let session = beginDraggingSession(with: [draggingItem], event: event, source: self)
+        let session = beginDraggingSession(with: draggingItems, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
-        session.draggingFormation = .none
+        session.draggingFormation = .pile
     }
 
     override func draggingSession(
@@ -1014,22 +1117,24 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
     ) {
         let panel = window as? PalettePanel
-        let itemID = activeDragItemID
+        let itemIDs = activeDragItemIDs
         let retreated = didRetreatForExternalDrag
-        activeDragItemID = nil
+        activeDragItemIDs = []
         didRetreatForExternalDrag = false
         panel?.isDraggingCard = false
 
         let droppedInsideShelf = panel.map { $0.frame.contains(screenPoint) } ?? false
-        if operation != [], let itemID, retreated || !droppedInsideShelf {
-            onExternalDragCompleted?(itemID)
+        if operation != [], !itemIDs.isEmpty, retreated || !droppedInsideShelf {
+            onExternalDragCompleted?(itemIDs)
         } else if retreated {
             panel?.setExternalDragRetreat(false)
         }
     }
 
-    private static func styledDragPreview(from source: NSImage?, size: NSSize) -> NSImage {
-        let shadowPad: CGFloat = 10
+    private static func styledDragPreview(
+        from source: NSImage?, size: NSSize, badgeCount: Int
+    ) -> NSImage {
+        let shadowPad: CGFloat = 12
         let canvas = NSSize(width: size.width + shadowPad * 2, height: size.height + shadowPad * 2)
         return NSImage(size: canvas, flipped: false) { _ in
             let cardRect = NSRect(x: shadowPad, y: shadowPad, width: size.width, height: size.height)
@@ -1060,6 +1165,33 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             NSColor.white.withAlphaComponent(0.32).setStroke()
             path.lineWidth = 1
             path.stroke()
+
+            if badgeCount > 1 {
+                let text = "\(badgeCount)" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: NSColor.white,
+                ]
+                let textSize = text.size(withAttributes: attrs)
+                let pillW = max(22, textSize.width + 12)
+                let pillH: CGFloat = 22
+                let pillRect = NSRect(
+                    x: cardRect.maxX - pillW + 4,
+                    y: cardRect.maxY - pillH + 4,
+                    width: pillW,
+                    height: pillH)
+                let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2)
+                NSColor.systemBlue.setFill()
+                pillPath.fill()
+                NSColor.white.withAlphaComponent(0.85).setStroke()
+                pillPath.lineWidth = 1.5
+                pillPath.stroke()
+                text.draw(
+                    at: NSPoint(
+                        x: pillRect.midX - textSize.width / 2,
+                        y: pillRect.midY - textSize.height / 2),
+                    withAttributes: attrs)
+            }
             return true
         }
     }

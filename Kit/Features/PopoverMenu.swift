@@ -12,6 +12,7 @@ enum PaletteNativeMenu {
             current: ClipboardStackColor, anchor: CGPoint?,
             onPick: @MainActor (ClipboardStackColor) -> Void)
         case cardActions(ClipboardItem, anchor: CGPoint?)
+        case batchCardActions([ClipboardItem], anchor: CGPoint?)
     }
 
     static func present(_ request: Request, core: AppCore, vm: PaletteViewModel) {
@@ -348,19 +349,174 @@ enum PaletteNativeMenu {
             } else {
                 anchorPoint = NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
             }
+
+        case .batchCardActions(let items, let anchor):
+            let count = Int64(items.count)
+            let canCopy = items.contains { vm.canCopy($0) }
+            let canPaste = vm.canPaste && canCopy
+            let pasteIcon = Self.pasteTargetIcon(vm.pasteTarget)
+
+            let pasteTitle: String
+            if let target = vm.pasteTarget {
+                pasteTitle = String(
+                    format: AppLocalization.string("Paste %lld Items to %@", locale: locale),
+                    count, target.name)
+            } else {
+                pasteTitle = String(
+                    format: AppLocalization.string("Paste %lld Items", locale: locale),
+                    count)
+            }
+
+            menu.addItem(makeItem(
+                title: pasteTitle, verbatim: true,
+                keyEquivalent: "\r", modifiers: [],
+                enabled: canPaste, image: pasteIcon
+            ) {
+                vm.pasteItems(items, keepingOpen: false)
+            })
+            menu.addItem(makeItem(
+                title: "Paste & Keep Window Open",
+                keyEquivalent: "\r", modifiers: [.shift],
+                enabled: canPaste, image: pasteIcon
+            ) {
+                vm.pasteItems(items, keepingOpen: true)
+            })
+
+            let copyShortcut = KitShortcut.copyToClipboard.shortcut
+            let copyTitle = String(
+                format: AppLocalization.string("Copy %lld Items", locale: locale),
+                count)
+            menu.addItem(makeItem(
+                title: copyTitle, verbatim: true,
+                keyEquivalent: copyShortcut?.menuKeyEquivalent ?? "",
+                modifiers: copyShortcut?.modifierFlags ?? [],
+                enabled: canCopy,
+                image: Self.menuSymbol("doc.on.doc")
+            ) {
+                vm.copyItems(items)
+            })
+
+            menu.addItem(.separator())
+
+            let favoriteShortcut = KitShortcut.toggleFavorite.shortcut
+            let allFavorited = items.allSatisfy {
+                core.clipboardStore.stackID(for: $0.id) == ClipboardStack.favoritesID
+            }
+            if allFavorited {
+                let title = String(
+                    format: AppLocalization.string("Remove %lld Items from Favorites", locale: locale),
+                    count)
+                menu.addItem(makeItem(
+                    title: title, verbatim: true,
+                    keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: favoriteShortcut?.modifierFlags ?? [],
+                    image: Self.menuSymbol("star.slash")
+                ) {
+                    vm.removeItemsFromStack(items)
+                })
+            } else {
+                let title = String(
+                    format: AppLocalization.string("Add %lld Items to Favorites", locale: locale),
+                    count)
+                menu.addItem(makeItem(
+                    title: title, verbatim: true,
+                    keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: favoriteShortcut?.modifierFlags ?? [],
+                    image: Self.menuSymbol("star")
+                ) {
+                    vm.assignItems(items, to: ClipboardStack.favoritesID)
+                })
+            }
+
+            let commonStackID: ClipboardStack.ID? = {
+                let stackIDs = Set(items.compactMap { core.clipboardStore.stackID(for: $0.id) })
+                return stackIDs.count == 1 && items.allSatisfy({ core.clipboardStore.stackID(for: $0.id) != nil })
+                    ? stackIDs.first : nil
+            }()
+            let otherStacks = core.clipboardStore.stacks.filter { $0.id != commonStackID && !$0.isFavorites }
+            if !otherStacks.isEmpty {
+                let stackTitle = String(
+                    format: AppLocalization.string(
+                        commonStackID == nil ? "Add %lld Items to Stack" : "Move %lld Items to Another Stack",
+                        locale: locale),
+                    count)
+                let stackParent = makeItem(
+                    title: stackTitle, verbatim: true,
+                    image: Self.menuSymbol(
+                        commonStackID == nil ? "rectangle.stack.badge.plus" : "arrow.left.arrow.right")
+                )
+                let stackMenu = NSMenu()
+                stackMenu.autoenablesItems = false
+                stackMenu.appearance = panel.effectiveAppearance
+                stackMenu.font = .menuFont(ofSize: 13)
+                for stack in otherStacks {
+                    stackMenu.addItem(makeItem(
+                        title: stack.name, verbatim: true,
+                        image: Self.colorDotImage(stack.color.nsColor)
+                    ) {
+                        vm.assignItems(items, to: stack.id)
+                    })
+                }
+                stackParent.submenu = stackMenu
+                menu.addItem(stackParent)
+            }
+
+            let anyInCustomStack = items.contains {
+                if let sid = core.clipboardStore.stackID(for: $0.id), sid != ClipboardStack.favoritesID {
+                    return true
+                }
+                return false
+            }
+            if anyInCustomStack {
+                let title = String(
+                    format: AppLocalization.string("Remove %lld Items from Stack", locale: locale),
+                    count)
+                menu.addItem(makeItem(
+                    title: title, verbatim: true,
+                    image: Self.menuSymbol("rectangle.stack.badge.minus")
+                ) {
+                    vm.removeItemsFromStack(items)
+                })
+            }
+
+            menu.addItem(.separator())
+
+            let deleteShortcut = KitShortcut.deleteEntry.shortcut
+            let deleteTitle = String(
+                format: AppLocalization.string("Delete %lld Entries", locale: locale),
+                count)
+            menu.addItem(makeItem(
+                title: deleteTitle, verbatim: true,
+                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
+                modifiers: deleteShortcut?.modifierFlags ?? [],
+                image: Self.menuSymbol("trash")
+            ) {
+                vm.deleteEntries(items)
+            })
+
+            if let anchor {
+                anchorPoint = appKitPoint(fromFlipped: anchor, in: contentView)
+            } else if !vm.selectedCardFrame.isEmpty {
+                anchorPoint = appKitPoint(
+                    fromFlipped: CGPoint(x: vm.selectedCardFrame.midX, y: vm.selectedCardFrame.minY + 24),
+                    in: contentView)
+            } else {
+                anchorPoint = NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+            }
         }
 
         // Only raise card context menus (tall menus opened near screen bottom) so top-bar
         // dropdowns stay cleanly anchored below their trigger pills without overlapping them.
         // Avoid calling `menu.size` synchronously before `popUp` to prevent Tahoe double-layout lag.
         let adjustedAnchor: NSPoint
-        if case .cardActions = request {
+        switch request {
+        case .cardActions, .batchCardActions:
             let nonSeparatorCount = menu.items.filter { !$0.isSeparatorItem }.count
             let separatorCount = menu.items.count - nonSeparatorCount
             let estimatedHeight = CGFloat(nonSeparatorCount) * 34 + CGFloat(separatorCount) * 14 + 36
             adjustedAnchor = unclampedAboveScreenBottom(
                 anchorPoint, menuHeight: estimatedHeight, in: contentView, panel: panel)
-        } else {
+        default:
             adjustedAnchor = anchorPoint
         }
 

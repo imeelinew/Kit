@@ -189,6 +189,12 @@ final class PalettePanel: NSPanel {
         }
         let shortcut = AppShortcut(event: event)
 
+        if modifiers == .shift, keyCode == kVK_LeftArrow {
+            return paletteViewModel.handle(.extendSelection(-1))
+        }
+        if modifiers == .shift, keyCode == kVK_RightArrow {
+            return paletteViewModel.handle(.extendSelection(1))
+        }
         if modifiers == .shift, keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
             return handleOnce(.pasteKeepingOpen, event: event)
         }
@@ -650,9 +656,12 @@ private final class StackFlightOverlayView: NSView {
         cardLayer.shadowOffset = CGSize(width: 0, height: 6)
 
         // Wrap image inside an inner clipped layer so rounded corners and drop shadow coexist cleanly.
+        let scale = window?.backingScaleFactor ?? 2
+        let cgImage = request.snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let imageLayer = CALayer()
         imageLayer.frame = cardLayer.bounds
-        imageLayer.contents = request.snapshot
+        imageLayer.contents = cgImage ?? request.snapshot
+        imageLayer.contentsScale = scale
         imageLayer.contentsGravity = .resizeAspectFill
         imageLayer.cornerRadius = Theme.Radius.card
         imageLayer.cornerCurve = .continuous
@@ -704,7 +713,12 @@ private final class StackFlightOverlayView: NSView {
         let group = CAAnimationGroup()
         group.animations = [positionAnim, scaleAnim, opacityAnim]
         group.duration = duration
-        group.fillMode = .forwards
+        if request.delay > 0 {
+            group.beginTime = cardLayer.convertTime(CACurrentMediaTime(), from: nil) + request.delay
+            group.fillMode = .both
+        } else {
+            group.fillMode = .forwards
+        }
         group.isRemovedOnCompletion = false
 
         CATransaction.begin()
@@ -715,48 +729,72 @@ private final class StackFlightOverlayView: NSView {
         CATransaction.commit()
     }
 
-    /// Subtle in-place shrink-and-dissolve when deleting a card so it never blinks out abruptly.
+    /// Crisp in-place collapse-and-dissolve when deleting card(s) so the removed card visibly
+    /// shrinks away above the sliding neighboring cards.
     func launchDeletePoof(_ request: PaletteViewModel.CardDeletePoofRequest) {
         guard let hostLayer = layer else { return }
 
         let rect = request.startFrameInSurface
-        let cardLayer = CALayer()
-        cardLayer.bounds = CGRect(origin: .zero, size: rect.size)
-        cardLayer.position = CGPoint(x: rect.midX, y: rect.midY)
-        cardLayer.cornerRadius = Theme.Radius.card
-        cardLayer.cornerCurve = .continuous
-        cardLayer.masksToBounds = true
-        cardLayer.contents = request.snapshot
-        cardLayer.contentsGravity = .resizeAspectFill
-        hostLayer.addSublayer(cardLayer)
+        let container = CALayer()
+        container.bounds = CGRect(origin: .zero, size: rect.size)
+        container.position = CGPoint(x: rect.midX, y: rect.midY)
+        container.zPosition = 10
+        container.masksToBounds = false
+        container.shadowColor = NSColor.black.cgColor
+        container.shadowOpacity = 0.22
+        container.shadowRadius = 12
+        container.shadowOffset = CGSize(width: 0, height: 5)
 
-        let duration: CFTimeInterval = 0.21
-        let timing = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+        let scale = window?.backingScaleFactor ?? 2
+        let cgImage = request.snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let imageLayer = CALayer()
+        imageLayer.frame = container.bounds
+        imageLayer.contents = cgImage ?? request.snapshot
+        imageLayer.contentsScale = scale
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.cornerRadius = Theme.Radius.card
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
+        container.addSublayer(imageLayer)
+        hostLayer.addSublayer(container)
 
-        let transformAnim = CABasicAnimation(keyPath: "transform")
-        transformAnim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-        transformAnim.toValue = NSValue(
-            caTransform3D: CATransform3DConcat(
-                CATransform3DMakeScale(0.82, 0.82, 1),
-                CATransform3DMakeTranslation(0, -8, 0)))
-        transformAnim.timingFunction = timing
+        let duration: CFTimeInterval = 0.27
+        let scaleAnim = CAKeyframeAnimation(keyPath: "transform")
+        scaleAnim.values = [
+            NSValue(caTransform3D: CATransform3DIdentity),
+            NSValue(caTransform3D: CATransform3DMakeScale(1.03, 1.03, 1)),
+            NSValue(caTransform3D: CATransform3DMakeScale(0.42, 0.42, 1)),
+        ]
+        scaleAnim.keyTimes = [0, 0.16, 1.0]
+        scaleAnim.timingFunctions = [
+            CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+            CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1),
+        ]
 
-        let opacityAnim = CABasicAnimation(keyPath: "opacity")
-        opacityAnim.fromValue = Float(1.0)
-        opacityAnim.toValue = Float(0.0)
-        opacityAnim.timingFunction = timing
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [Float(1.0), Float(1.0), Float(0.0)]
+        opacityAnim.keyTimes = [0, 0.34, 1.0]
+        opacityAnim.timingFunctions = [
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(controlPoints: 0.35, 0, 0.2, 1),
+        ]
 
         let group = CAAnimationGroup()
-        group.animations = [transformAnim, opacityAnim]
+        group.animations = [scaleAnim, opacityAnim]
         group.duration = duration
-        group.fillMode = .forwards
+        if request.delay > 0 {
+            group.beginTime = container.convertTime(CACurrentMediaTime(), from: nil) + request.delay
+            group.fillMode = .both
+        } else {
+            group.fillMode = .forwards
+        }
         group.isRemovedOnCompletion = false
 
         CATransaction.begin()
         CATransaction.setCompletionBlock {
-            cardLayer.removeFromSuperlayer()
+            container.removeFromSuperlayer()
         }
-        cardLayer.add(group, forKey: "cardDeletePoof")
+        container.add(group, forKey: "cardDeletePoof")
         CATransaction.commit()
     }
 }

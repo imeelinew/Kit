@@ -237,3 +237,13 @@
 "Download new updates when available" = "有可用更新时自动下载";
 "Downloads updates in the background and prompts to install." = "在后台自动下载更新并提示安装。";
 "Done" = "完成";
+"%lld Selected" = "已选 %lld 项";
+"Paste %lld Items" = "粘贴 %lld 项";
+"Paste %lld Items to %@" = "粘贴 %lld 项到 %@";
+"Copy %lld Items" = "复制 %lld 项";
+"Add %lld Items to Favorites" = "收藏 %lld 项";
+"Remove %lld Items from Favorites" = "从收藏夹移除 %lld 项";
+"Add %lld Items to Stack" = "将 %lld 项添加到 Stack";
+"Move %lld Items to Another Stack" = "将 %lld 项移至其他 Stack";
+"Remove %lld Items from Stack" = "从 Stack 移除 %lld 项";
+"Delete %lld Entries" = "删除 %lld 项";

@@ -30,6 +30,7 @@ enum StackNameEdit: Equatable {
 
 enum PaletteCommand: Equatable {
     case move(Int)
+    case extendSelection(Int)
     case activate
     case pasteKeepingOpen
     case quickPaste(Int)
@@ -107,15 +108,17 @@ final class PaletteViewModel {
         let targetFrameInSurface: CGRect
         let snapshot: NSImage
         let accentColor: NSColor
+        var delay: CFTimeInterval = 0
     }
 
     struct CardDeletePoofRequest {
         let startFrameInSurface: CGRect
         let snapshot: NSImage
+        var delay: CFTimeInterval = 0
     }
 
     struct PasteFlashEvent: Equatable {
-        let itemID: ClipboardItem.ID
+        let itemIDs: Set<ClipboardItem.ID>
         let nonce: UInt64
     }
 
@@ -160,6 +163,9 @@ final class PaletteViewModel {
             if preparedPreview?.itemID != selectedID { preparedPreview = nil }
         }
     }
+    /// All currently selected card IDs (contains `selectedID` when non-empty; count > 1 during multi-select).
+    private(set) var selectedIDs: Set<ClipboardItem.ID> = []
+    @ObservationIgnored private var selectionAnchorID: ClipboardItem.ID?
     private(set) var preparedPreview: ClipboardPreviewPayload?
     private(set) var searchReady = true
     private(set) var scrollIntent = ScrollIntent(kind: .top)
@@ -221,6 +227,17 @@ final class PaletteViewModel {
         return results.first { $0.id == selectedID }
     }
 
+    /// Selected entries in visual shelf order (left to right).
+    var selectedItems: [ClipboardItem] {
+        if selectedIDs.count > 1 {
+            let ordered = results.filter { selectedIDs.contains($0.id) }
+            if !ordered.isEmpty { return ordered }
+        }
+        return selectedItem.map { [$0] } ?? []
+    }
+
+    var isMultiSelecting: Bool { selectedIDs.count > 1 }
+
     private var searchRequest: SearchRequest {
         SearchRequest(query: normalizedQuery, kind: kindFilter, stackID: stackFilter)
     }
@@ -252,59 +269,103 @@ final class PaletteViewModel {
 
     /// Assigns an item to a Stack and plays the card-to-Stack glide flight + target pill bounce.
     func assignItem(_ item: ClipboardItem, to stackID: ClipboardStack.ID) {
-        guard core.clipboardStore.stackID(for: item.id) != stackID else { return }
-        let captured = cardSnapshotProvider?(item.id)
+        assignItems([item], to: stackID)
+    }
+
+    /// Assigns one or more items to a Stack with staggered card-to-Stack glide flights + target bounce.
+    func assignItems(_ items: [ClipboardItem], to stackID: ClipboardStack.ID) {
+        let eligible = items.filter { core.clipboardStore.stackID(for: $0.id) != stackID }
+        guard !eligible.isEmpty else { return }
+
         let target: StackTabTarget = .stack(stackID)
         let targetRect = stackTabFrameInSurface(for: target)
         let accentColor = core.clipboardStore.stacks.first(where: { $0.id == stackID })?.color.nsColor
             ?? .systemBlue
+        let snapshots: [(item: ClipboardItem, captured: (image: NSImage, frameInSurface: CGRect)?)] =
+            eligible.map { ($0, cardSnapshotProvider?($0.id)) }
 
-        guard core.clipboardStore.assign(item.id, to: stackID) else { return }
-        launchFlightIfPossible(
-            itemID: item.id, captured: captured, to: target, targetRect: targetRect,
-            accentColor: accentColor)
+        var movedAny = false
+        var launchedCount = 0
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Assign in reverse visual order so visual #1 gets the newest added_at and stays #1 in the Stack.
+        for item in eligible.reversed() {
+            if core.clipboardStore.assign(item.id, to: stackID) {
+                movedAny = true
+            }
+        }
+        guard movedAny else { return }
+
+        if !reduceMotion, let targetRect, !targetRect.isEmpty {
+            for entry in snapshots {
+                guard launchedCount < 6, let captured = entry.captured,
+                    !captured.frameInSurface.isEmpty
+                else { continue }
+                let delay = Double(launchedCount) * 0.045
+                onLaunchStackFlight?(
+                    StackFlightRequest(
+                        itemID: entry.item.id,
+                        startFrameInSurface: captured.frameInSurface,
+                        targetFrameInSurface: targetRect,
+                        snapshot: captured.image,
+                        accentColor: accentColor,
+                        delay: delay
+                    )
+                )
+                launchedCount += 1
+            }
+        }
+        let landingDelay: Duration = launchedCount > 0
+            ? .milliseconds(310 + (launchedCount - 1) * 45)
+            : .zero
+        scheduleTabBounce(target, delay: landingDelay)
     }
 
     /// Removes an item from its current Stack and glides it smoothly back into the Clipboard tab.
     func removeItemFromStack(_ item: ClipboardItem) {
-        guard core.clipboardStore.stackID(for: item.id) != nil else { return }
-        let captured = cardSnapshotProvider?(item.id)
-        let target: StackTabTarget = .clipboard
-        let targetRect = stackTabFrameInSurface(for: target)
-
-        guard core.clipboardStore.removeFromStack(item.id) else {
-            NSSound.beep()
-            return
-        }
-        launchFlightIfPossible(
-            itemID: item.id, captured: captured, to: target, targetRect: targetRect,
-            accentColor: .systemBlue)
+        removeItemsFromStack([item])
     }
 
-    private func launchFlightIfPossible(
-        itemID: ClipboardItem.ID,
-        captured: (image: NSImage, frameInSurface: CGRect)?,
-        to target: StackTabTarget,
-        targetRect: CGRect?,
-        accentColor: NSColor
-    ) {
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if !reduceMotion, let captured, !captured.frameInSurface.isEmpty,
-            let targetRect, !targetRect.isEmpty
-        {
-            onLaunchStackFlight?(
-                StackFlightRequest(
-                    itemID: itemID,
-                    startFrameInSurface: captured.frameInSurface,
-                    targetFrameInSurface: targetRect,
-                    snapshot: captured.image,
-                    accentColor: accentColor
-                )
-            )
-            scheduleTabBounce(target, delay: .milliseconds(310))
-        } else {
-            scheduleTabBounce(target, delay: .zero)
+    /// Removes one or more items from their Stack(s) with staggered flights back into Clipboard.
+    func removeItemsFromStack(_ items: [ClipboardItem]) {
+        let eligible = items.filter { core.clipboardStore.stackID(for: $0.id) != nil }
+        guard !eligible.isEmpty else { return }
+
+        let target: StackTabTarget = .clipboard
+        let targetRect = stackTabFrameInSurface(for: target)
+        let snapshots = eligible.map { ($0, cardSnapshotProvider?($0.id)) }
+
+        var removedAny = false
+        for item in eligible {
+            if core.clipboardStore.removeFromStack(item.id) {
+                removedAny = true
+            } else {
+                NSSound.beep()
+            }
         }
+        guard removedAny else { return }
+
+        var launchedCount = 0
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduceMotion, let targetRect, !targetRect.isEmpty {
+            for (item, captured) in snapshots {
+                guard launchedCount < 6, let captured, !captured.frameInSurface.isEmpty else { continue }
+                onLaunchStackFlight?(
+                    StackFlightRequest(
+                        itemID: item.id,
+                        startFrameInSurface: captured.frameInSurface,
+                        targetFrameInSurface: targetRect,
+                        snapshot: captured.image,
+                        accentColor: .systemBlue,
+                        delay: Double(launchedCount) * 0.045
+                    )
+                )
+                launchedCount += 1
+            }
+        }
+        let landingDelay: Duration = launchedCount > 0
+            ? .milliseconds(310 + (launchedCount - 1) * 45)
+            : .zero
+        scheduleTabBounce(target, delay: landingDelay)
     }
 
     private func scheduleTabBounce(_ target: StackTabTarget, delay: Duration) {
@@ -343,14 +404,16 @@ final class PaletteViewModel {
         return true
     }
 
-    func recordKeepOpenPasteSuccess(itemID: ClipboardItem.ID) {
+    func recordKeepOpenPasteSuccess(itemIDs: Set<ClipboardItem.ID>) {
         pasteFlashEvent = PasteFlashEvent(
-            itemID: itemID,
+            itemIDs: itemIDs,
             nonce: (pasteFlashEvent?.nonce ?? 0) &+ 1)
     }
 
-    func recordExternalDragSuccess(for itemID: ClipboardItem.ID) {
-        core.clipboardStore.recordHistoryAction(id: itemID, deferPublication: false)
+    func recordExternalDragSuccess(for itemIDs: [ClipboardItem.ID]) {
+        for itemID in itemIDs.reversed() {
+            core.clipboardStore.recordHistoryAction(id: itemID, deferPublication: false)
+        }
     }
 
     func dismissShelfAfterExternalDrag() {
@@ -364,7 +427,9 @@ final class PaletteViewModel {
         preparedPreview = nil
         resetPresentationState()
         scrollIntent = ScrollIntent(kind: .top)
-        if searchReady { selectedID = results.first?.id }
+        if searchReady {
+            setSingleSelection(results.first?.id)
+        }
     }
 
     private func resetPresentationState() {
@@ -379,9 +444,15 @@ final class PaletteViewModel {
         if !query.isEmpty { query = "" }
     }
 
+    private func setSingleSelection(_ id: ClipboardItem.ID?) {
+        if selectedID != id { selectedID = id }
+        let nextSet: Set<ClipboardItem.ID> = id.map { [$0] } ?? []
+        if selectedIDs != nextSet { selectedIDs = nextSet }
+        selectionAnchorID = id
+    }
+
     private func selectFirstResult() {
-        let firstID = results.first?.id
-        if selectedID != firstID { selectedID = firstID }
+        setSingleSelection(results.first?.id)
         let payload = results.first.flatMap { ClipboardPreviewPayload.cached(for: $0) }
         if preparedPreview !== payload { preparedPreview = payload }
     }
@@ -413,15 +484,60 @@ final class PaletteViewModel {
     // MARK: - Selection, Menus & Inline Controls
 
     func select(_ id: ClipboardItem.ID, follow: Bool = false) {
-        selectedID = id
+        setSingleSelection(id)
         if follow { scrollIntent = ScrollIntent(kind: .follow) }
+    }
+
+    /// `⌘ + Click`: toggle a card in/out of non-contiguous multi-selection.
+    func toggleSelection(_ id: ClipboardItem.ID) {
+        quickLookOpen = false
+        if selectedIDs.contains(id) {
+            if selectedIDs.count > 1 {
+                selectedIDs.remove(id)
+                if selectedID == id {
+                    selectedID = results.first(where: { selectedIDs.contains($0.id) })?.id
+                }
+            }
+        } else {
+            if let existing = selectedID, selectedIDs.isEmpty {
+                selectedIDs.insert(existing)
+            }
+            selectedIDs.insert(id)
+            selectedID = id
+            selectionAnchorID = id
+        }
+    }
+
+    /// `⇧ + Click`: contiguous range selection from the anchor card to `id`.
+    func extendSelection(to id: ClipboardItem.ID) {
+        quickLookOpen = false
+        guard let targetIndex = results.firstIndex(where: { $0.id == id }) else { return }
+        let anchorIndex = selectionAnchorID
+            .flatMap { aid in results.firstIndex(where: { $0.id == aid }) }
+            ?? selectedID.flatMap { sid in results.firstIndex(where: { $0.id == sid }) }
+            ?? targetIndex
+        if selectionAnchorID == nil, results.indices.contains(anchorIndex) {
+            selectionAnchorID = results[anchorIndex].id
+        }
+        let lower = min(anchorIndex, targetIndex)
+        let upper = max(anchorIndex, targetIndex)
+        selectedIDs = Set(results[lower...upper].map(\.id))
+        selectedID = id
+    }
+
+    func clearMultiSelection() {
+        setSingleSelection(selectedID ?? results.first?.id)
     }
 
     func openActions(for id: ClipboardItem.ID, anchor: CGPoint? = nil) {
         guard searchReady, let item = item(withID: id) else { return }
-        select(id)
         quickLookOpen = false
-        PaletteNativeMenu.present(.cardActions(item, anchor: anchor), core: core, vm: self)
+        if selectedIDs.contains(id), selectedIDs.count > 1 {
+            PaletteNativeMenu.present(.batchCardActions(selectedItems, anchor: anchor), core: core, vm: self)
+        } else {
+            select(id)
+            PaletteNativeMenu.present(.cardActions(item, anchor: anchor), core: core, vm: self)
+        }
     }
 
     func toggleAppMenu(anchor: CGPoint? = nil) {
@@ -509,29 +625,60 @@ final class PaletteViewModel {
     }
 
     func deleteEntry(_ item: ClipboardItem) {
-        let removedIndex = selectionIndex
-        let captured = cardSnapshotProvider?(item.id)
-        guard core.clipboardStore.remove(item) else {
-            NSSound.beep()
-            return
+        deleteEntries([item])
+    }
+
+    func deleteEntries(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        let firstRemovedIndex = items
+            .compactMap { entry in results.firstIndex(where: { $0.id == entry.id }) }
+            .min() ?? selectionIndex
+        let snapshots = items.map { ($0, cardSnapshotProvider?($0.id)) }
+
+        var removedIDs = Set<ClipboardItem.ID>()
+        for item in items {
+            if core.clipboardStore.remove(item) {
+                removedIDs.insert(item.id)
+            } else {
+                NSSound.beep()
+            }
         }
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            let captured, !captured.frameInSurface.isEmpty
-        {
-            onLaunchDeletePoof?(
-                CardDeletePoofRequest(
-                    startFrameInSurface: captured.frameInSurface,
-                    snapshot: captured.image
+        guard !removedIDs.isEmpty else { return }
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            var poofIndex = 0
+            for (item, captured) in snapshots where removedIDs.contains(item.id) {
+                guard poofIndex < 8, let captured, !captured.frameInSurface.isEmpty else { continue }
+                onLaunchDeletePoof?(
+                    CardDeletePoofRequest(
+                        startFrameInSurface: captured.frameInSurface,
+                        snapshot: captured.image,
+                        delay: Double(poofIndex) * 0.032
+                    )
                 )
-            )
+                poofIndex += 1
+            }
         }
-        results.removeAll { $0.id == item.id }
+        results.removeAll { removedIDs.contains($0.id) }
         resultsGeneration &+= 1
         if results.isEmpty {
-            selectedID = nil
+            setSingleSelection(nil)
         } else {
-            selectedID = results[min(removedIndex, results.count - 1)].id
+            let nextID = results[min(firstRemovedIndex, results.count - 1)].id
+            setSingleSelection(nextID)
         }
+    }
+
+    func pasteItems(_ items: [ClipboardItem], keepingOpen: Bool) {
+        let valid = items.filter { canCopy($0) }
+        guard canPaste, !valid.isEmpty else { return }
+        core.pasteMultiple(valid, keepingOpen: keepingOpen)
+    }
+
+    func copyItems(_ items: [ClipboardItem]) {
+        let valid = items.filter { canCopy($0) }
+        guard !valid.isEmpty else { return }
+        core.copyMultipleToClipboard(valid)
     }
 
     func confirmDeleteStack(_ stack: ClipboardStack) {
@@ -567,15 +714,15 @@ final class PaletteViewModel {
         switch command {
         case .move(let delta):
             moveSelection(delta)
+        case .extendSelection(let delta):
+            extendSelection(by: delta)
         case .activate:
-            if searchReady, canPaste, let item = selectedItem, canCopy(item) {
-                core.paste(item)
+            if searchReady, canPaste {
+                pasteItems(selectedItems, keepingOpen: false)
             }
         case .pasteKeepingOpen:
-            guard searchReady, canPaste, !isNamingStack, let item = selectedItem, canCopy(item) else {
-                return true
-            }
-            core.pasteKeepingWindowOpen(item)
+            guard searchReady, canPaste, !isNamingStack else { return true }
+            pasteItems(selectedItems, keepingOpen: true)
         case .quickPaste(let index):
             guard searchReady, !isNamingStack, results.indices.contains(index) else { return true }
             let item = results[index]
@@ -586,14 +733,16 @@ final class PaletteViewModel {
                 core.copyToClipboard(item)
             }
         case .copy:
-            guard searchReady, let item = selectedItem, canCopy(item) else { return true }
-            core.copyToClipboard(item)
+            guard searchReady else { return true }
+            copyItems(selectedItems)
         case .delete:
-            guard searchReady, !isNamingStack, let item = selectedItem else { return true }
-            deleteEntry(item)
+            guard searchReady, !isNamingStack else { return true }
+            deleteEntries(selectedItems)
         case .cancel:
             if quickLookOpen {
                 quickLookOpen = false
+            } else if isMultiSelecting {
+                clearMultiSelection()
             } else if !queryIsEmpty {
                 query = ""
                 isSearchExpanded = false
@@ -620,12 +769,16 @@ final class PaletteViewModel {
                 item.hasImagePreview || item.kind == .path else { return true }
             core.revealClipboardItem(item)
         case .toggleFavorite:
-            guard searchReady, let item = selectedItem else { return true }
-            let currentStack = core.clipboardStore.stackID(for: item.id)
-            if currentStack == ClipboardStack.favoritesID {
-                removeItemFromStack(item)
+            guard searchReady else { return true }
+            let targets = selectedItems
+            guard !targets.isEmpty else { return true }
+            let allFavorited = targets.allSatisfy {
+                core.clipboardStore.stackID(for: $0.id) == ClipboardStack.favoritesID
+            }
+            if allFavorited {
+                removeItemsFromStack(targets)
             } else {
-                assignItem(item, to: ClipboardStack.favoritesID)
+                assignItems(targets, to: ClipboardStack.favoritesID)
             }
         case .cycleStack(let delta):
             guard !isNamingStack else { return true }
@@ -660,7 +813,19 @@ final class PaletteViewModel {
         } else {
             next = delta < 0 ? results.count - 1 : 0
         }
-        selectedID = results[next].id
+        setSingleSelection(results[next].id)
+        scrollIntent = ScrollIntent(kind: .follow)
+    }
+
+    private func extendSelection(by delta: Int) {
+        guard searchReady, !results.isEmpty else { return }
+        let next: Int
+        if let selectedID, let current = results.firstIndex(where: { $0.id == selectedID }) {
+            next = min(max(current + delta, 0), results.count - 1)
+        } else {
+            next = delta < 0 ? results.count - 1 : 0
+        }
+        extendSelection(to: results[next].id)
         scrollIntent = ScrollIntent(kind: .follow)
     }
 
@@ -804,18 +969,29 @@ final class PaletteViewModel {
         searchReady = true
 
         guard !newResults.isEmpty else {
-            selectedID = nil
+            setSingleSelection(nil)
             return
         }
         if resetSelection {
-            selectedID = newResults[0].id
-        } else if let priorID, newResults.contains(where: { $0.id == priorID }) {
-            selectedID = priorID
-        } else if priorID == nil {
-            selectedID = nil
+            setSingleSelection(newResults[0].id)
         } else {
-            let index = min(priorIndex, newResults.count - 1)
-            selectedID = newResults[index].id
+            let validIDs = Set(newResults.map(\.id))
+            let surviving = selectedIDs.intersection(validIDs)
+            if surviving.count > 1 {
+                selectedIDs = surviving
+                if let priorID, surviving.contains(priorID) {
+                    selectedID = priorID
+                } else {
+                    selectedID = newResults.first(where: { surviving.contains($0.id) })?.id
+                }
+            } else if let priorID, validIDs.contains(priorID) {
+                setSingleSelection(priorID)
+            } else if priorID == nil {
+                setSingleSelection(nil)
+            } else {
+                let index = min(priorIndex, newResults.count - 1)
+                setSingleSelection(newResults[index].id)
+            }
         }
     }
 }

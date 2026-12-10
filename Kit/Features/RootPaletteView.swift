@@ -38,6 +38,7 @@ struct RootPaletteView: View {
                         resultsStackAdvances: vm.resultsStackAdvances,
                         hasMoreResults: vm.hasMoreResults,
                         selectedID: vm.selectedID,
+                        selectedIDs: vm.selectedIDs,
                         commandHeld: vm.isCommandHeld,
                         holdToPaste: settings.holdToPaste,
                         pasteFlashEvent: vm.pasteFlashEvent,
@@ -46,9 +47,13 @@ struct RootPaletteView: View {
                         interactionEnabled: !vm.quickLookOpen && vm.searchReady,
                         store: store,
                         onSelect: { vm.select($0.id) },
+                        onToggleSelect: { vm.toggleSelection($0.id) },
+                        onExtendSelect: { vm.extendSelection(to: $0.id) },
                         onActivate: { item, keepingOpen in
                             guard vm.searchReady else { return }
-                            vm.select(item.id)
+                            if !vm.selectedIDs.contains(item.id) {
+                                vm.select(item.id)
+                            }
                             vm.handle(keepingOpen ? .pasteKeepingOpen : .activate)
                         },
                         onActions: { item, point in
@@ -60,8 +65,8 @@ struct RootPaletteView: View {
                         onRegisterSnapshotProvider: { provider in
                             vm.cardSnapshotProvider = provider
                         },
-                        onExternalDragCompleted: { itemID in
-                            vm.recordExternalDragSuccess(for: itemID)
+                        onExternalDragCompleted: { itemIDs in
+                            vm.recordExternalDragSuccess(for: itemIDs)
                             vm.dismissShelfAfterExternalDrag()
                         },
                         onLoadMore: { vm.loadMoreResults() }
@@ -94,8 +99,8 @@ struct RootPaletteView: View {
 
     private var topBar: some View {
         ZStack {
-            // Left: honest paused badge only when monitoring is paused
-            HStack {
+            // Left: honest paused badge or restrained multi-selection count pill
+            HStack(spacing: 8) {
                 if vm.isClipboardPaused {
                     Button(action: { AppCore.shared.resumeClipboard() }) {
                         HStack(spacing: 5) {
@@ -112,9 +117,34 @@ struct RootPaletteView: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Capsule())
                 }
+                if vm.isMultiSelecting {
+                    Button(action: { vm.clearMultiSelection() }) {
+                        HStack(spacing: 5) {
+                            Text(
+                                String(
+                                    format: AppLocalization.string(
+                                        "%lld Selected", locale: settings.language.locale),
+                                    Int64(vm.selectedIDs.count))
+                            )
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .contentTransition(.numericText())
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.88).combined(with: .opacity))
+                }
                 Spacer()
             }
             .padding(.leading, 18)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: vm.isMultiSelecting)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: vm.selectedIDs.count)
 
             // Center: Search + Type Filter + Clipboard & Stack pills + Add Stack
             ViewThatFits(in: .horizontal) {

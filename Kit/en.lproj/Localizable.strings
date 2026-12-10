@@ -237,3 +237,13 @@
 "Download new updates when available" = "Download new updates when available";
 "Downloads updates in the background and prompts to install." = "Downloads updates in the background and prompts to install.";
 "Done" = "Done";
+"%lld Selected" = "%lld Selected";
+"Paste %lld Items" = "Paste %lld Items";
+"Paste %lld Items to %@" = "Paste %lld Items to %@";
+"Copy %lld Items" = "Copy %lld Items";
+"Add %lld Items to Favorites" = "Add %lld Items to Favorites";
+"Remove %lld Items from Favorites" = "Remove %lld Items from Favorites";
+"Add %lld Items to Stack" = "Add %lld Items to Stack";
+"Move %lld Items to Another Stack" = "Move %lld Items to Another Stack";
+"Remove %lld Items from Stack" = "Remove %lld Items from Stack";
+"Delete %lld Entries" = "Delete %lld Entries";

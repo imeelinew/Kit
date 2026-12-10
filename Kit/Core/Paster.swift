@@ -12,6 +12,7 @@ enum Paster {
         case text(String)
         case image(Data)
         case imageFileURL(URL)
+        case imageFileURLs([URL])
     }
 
     /// Prepare, target, write, and deliver as one ordered transaction. The caller hides the palette
@@ -53,6 +54,88 @@ enum Paster {
             write: write,
             deliver: { target.paste() },
             didDeliver: { store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen) })
+    }
+
+    /// Paste multiple selected entries in visual order: text entries join with newlines,
+    /// while image-only selections write their file URLs to the pasteboard.
+    @MainActor @discardableResult
+    static func pasteMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, previousApp app: NSRunningApplication,
+        keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
+    ) async -> Bool {
+        guard !items.isEmpty, !app.isTerminated else { return false }
+        let pid = app.processIdentifier
+        return await PasteTransaction.run(
+            permission: Permissions.ensureAccessibility,
+            prepare: { prepareMultiple(items, store: store) },
+            willDeliver: willDeliver,
+            targetReady: {
+                if keepingPaletteOpen { return !app.isTerminated }
+                return await activateAndWait(app)
+            },
+            validate: { _ in !Task.isCancelled },
+            write: write,
+            deliver: { postCommandV(toPid: pid) },
+            didDeliver: {
+                for item in items.reversed() {
+                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+                }
+            })
+    }
+
+    @MainActor @discardableResult
+    static func pasteMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, into target: TextFieldPasteTarget,
+        keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
+    ) async -> Bool {
+        guard !items.isEmpty else { return false }
+        return await PasteTransaction.run(
+            permission: { true },
+            prepare: { prepareMultiple(items, store: store) },
+            willDeliver: willDeliver,
+            targetReady: { target.restoreEditing(activateWindow: !keepingPaletteOpen) },
+            validate: { _ in !Task.isCancelled },
+            write: write,
+            deliver: { target.paste() },
+            didDeliver: {
+                for item in items.reversed() {
+                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+                }
+            })
+    }
+
+    @MainActor @discardableResult
+    static func copyMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, willWrite: () -> Void
+    ) async -> Bool {
+        guard !items.isEmpty, let payload = prepareMultiple(items, store: store), !Task.isCancelled else {
+            return false
+        }
+        willWrite()
+        guard write(payload) else { return false }
+        for item in items.reversed() {
+            store.recordHistoryAction(id: item.id)
+        }
+        return true
+    }
+
+    @MainActor
+    private static func prepareMultiple(_ items: [ClipboardItem], store: ClipboardStore) -> Payload? {
+        let texts = items.compactMap { item -> String? in
+            guard !item.hasImagePreview, let text = item.text, !text.isEmpty else { return nil }
+            return text
+        }
+        if !texts.isEmpty {
+            return .text(texts.joined(separator: "\n"))
+        }
+        let urls = items.compactMap { item -> URL? in
+            guard item.hasImagePreview, let url = store.imageURL(for: item),
+                FileManager.default.fileExists(atPath: url.path)
+            else { return nil }
+            return url
+        }
+        guard !urls.isEmpty else { return nil }
+        return .imageFileURLs(urls)
     }
 
     /// Put the item on the pasteboard without pasting. Image bytes are loaded before the caller
@@ -144,6 +227,9 @@ enum Paster {
             guard pb.setData(data, forType: .png) else { return false }
         case .imageFileURL(let url):
             guard pb.writeObjects([url as NSURL]) else { return false }
+            pb.addTypes([ClipboardManager.internalType], owner: nil)
+        case .imageFileURLs(let urls):
+            guard pb.writeObjects(urls.map { $0 as NSURL }) else { return false }
             pb.addTypes([ClipboardManager.internalType], owner: nil)
         }
         return pb.setData(Data(), forType: ClipboardManager.internalType)
