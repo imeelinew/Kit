@@ -788,9 +788,9 @@ private final class PaletteSearchTextField: NSTextField {
     }
 
     override func becomeFirstResponder() -> Bool {
-        if (window as? PalettePanel)?.paletteViewModel?.isNamingStack == true {
-            return false
-        }
+        guard let vm = (window as? PalettePanel)?.paletteViewModel,
+            vm.isSearchExpanded, !vm.isNamingStack
+        else { return false }
         return super.becomeFirstResponder()
     }
 }

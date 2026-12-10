@@ -264,8 +264,7 @@ final class PalettePanel: NSPanel {
                 return paletteViewModel.handle(.move(1))
             case kVK_Space:
                 guard !paletteViewModel.menuOpen,
-                    !paletteViewModel.isSearchExpanded,
-                    !(firstResponder is PreviewTextView)
+                    !paletteViewModel.isSearchExpanded
                 else { break }
                 return handleOnce(.toggleQuickLook, event: event)
             case kVK_Tab:
@@ -470,16 +469,15 @@ final class PalettePanel: NSPanel {
 
     private func moveSearchFocusForTyping(_ event: NSEvent) -> Bool {
         guard let paletteViewModel,
+            paletteViewModel.isSearchExpanded,
             !paletteViewModel.menuOpen,
             !paletteViewModel.isNamingStack,
+            Int(event.keyCode) != kVK_Space,
             startsSearchTyping(event),
             let searchField,
             searchField.isEnabled
         else { return false }
 
-        if !paletteViewModel.isSearchExpanded {
-            paletteViewModel.isSearchExpanded = true
-        }
         if firstResponder === searchField.currentEditor() {
             return false
         }
