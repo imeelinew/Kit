@@ -37,6 +37,126 @@ struct PreferencesRow<Content: View>: View {
     }
 }
 
+/// Rex / macOS 27 Tahoe Liquid Glass capsule segmented control: crisp white pill on a subtle
+/// capsule track that elevates into an interactive translucent Liquid Glass lens bubble on press/drag.
+struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> LocalizedStringKey
+
+    @Namespace private var pillNamespace
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isPressing = false
+    @State private var segmentFrames: [Option: CGRect] = [:]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                segmentItem(for: option)
+            }
+        }
+        .padding(2)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
+        )
+        .coordinateSpace(name: "lgSegmentTrack")
+        .onPreferenceChange(SegmentFrameKey<Option>.self) { frames in
+            segmentFrames = frames
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("lgSegmentTrack"))
+                .onChanged { value in
+                    if !isPressing {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
+                            isPressing = true
+                        }
+                    }
+                    if let hit = option(at: value.location.x), hit != selection {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            selection = hit
+                        }
+                    }
+                }
+                .onEnded { value in
+                    if let hit = option(at: value.location.x), hit != selection {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            selection = hit
+                        }
+                    }
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        isPressing = false
+                    }
+                }
+        )
+    }
+
+    private func segmentItem(for option: Option) -> some View {
+        let isSelected = selection == option
+        return Text(label(option))
+            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
+            .padding(.horizontal, 14)
+            .frame(height: 26)
+            .background {
+                if isSelected {
+                    selectedPillBackground
+                        .matchedGeometryEffect(id: "selectedPill", in: pillNamespace)
+                }
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: SegmentFrameKey<Option>.self,
+                        value: [option: proxy.frame(in: .named("lgSegmentTrack"))]
+                    )
+                }
+            )
+            .contentShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var selectedPillBackground: some View {
+        if isPressing {
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35))
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .scaleEffect(x: 1.08, y: 1.16)
+        } else {
+            Capsule(style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.20) : Color.white)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.10), radius: 1.5, y: 0.5)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            Color.black.opacity(colorScheme == .dark ? 0.15 : 0.06),
+                            lineWidth: 0.5)
+                )
+        }
+    }
+
+    private func option(at x: CGFloat) -> Option? {
+        if let exact = options.first(where: { option in
+            guard let frame = segmentFrames[option] else { return false }
+            return x >= frame.minX && x <= frame.maxX
+        }) {
+            return exact
+        }
+        return options.min { lhs, rhs in
+            let lx = segmentFrames[lhs]?.midX ?? 0
+            let rx = segmentFrames[rhs]?.midX ?? 0
+            return abs(lx - x) < abs(rx - x)
+        }
+    }
+}
+
+private struct SegmentFrameKey<Option: Hashable>: PreferenceKey {
+    static var defaultValue: [Option: CGRect] { [:] }
+    static func reduce(value: inout [Option: CGRect], nextValue: () -> [Option: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 /// Visual thumbnail preview card for `AppAppearance` (Follow System / Light / Dark).
 struct AppearanceSchemeCard: View {
     let appearance: AppAppearance

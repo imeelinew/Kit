@@ -57,13 +57,19 @@ final class KitSettingsWindowController {
         navigation.select(tab, recordHistory: false)
         navigation.searchQuery = ""
         guard let window else { return }
+        window.title = AppLocalization.string(tab.localizationKey, locale: core.settings.language.locale)
         activationPolicy.acquire("settings")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak window] in
+            window?.makeFirstResponder(nil)
+        }
     }
 
     func focus() {
         guard let window else { return }
+        window.title = AppLocalization.string(
+            navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
         activationPolicy.acquire("settings")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -85,15 +91,17 @@ final class KitSettingsWindowController {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.titleVisibility = .visible
-        window.setContentSize(NSSize(width: 740, height: 540))
-        window.minSize = NSSize(width: 660, height: 460)
+        window.title = AppLocalization.string(
+            navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
+        window.setContentSize(NSSize(width: 760, height: 540))
+        window.minSize = NSSize(width: 680, height: 460)
         window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
         window.isReleasedWhenClosed = false
 
-        if !window.setFrameUsingName("KitSettingsWindowV2") {
+        if !window.setFrameUsingName("KitSettingsWindowV3") {
             window.center()
         }
-        window.setFrameAutosaveName("KitSettingsWindowV2")
+        window.setFrameAutosaveName("KitSettingsWindowV3")
 
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
@@ -120,7 +128,8 @@ private struct KitSettingsRootView: View {
 
         NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebar(locale: locale)
-                .navigationSplitViewColumnWidth(min: 204, ideal: 216, max: 244)
+                .frame(minWidth: 212)
+                .navigationSplitViewColumnWidth(min: 212, ideal: 218, max: 248)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             detailContent

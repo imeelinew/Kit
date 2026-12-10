@@ -67,14 +67,11 @@ struct AppearanceSettingsView: View {
 
             Section("Pinned Cards") {
                 PreferencesRow(label: "Pinned Image Size") {
-                    Picker("Pinned Image Size", selection: $settings.pinnedImageSize) {
-                        ForEach(PinnedImageSize.allCases) { option in
-                            Text(LocalizedStringKey(option.title)).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    LiquidGlassSegmentedPicker(
+                        options: PinnedImageSize.allCases,
+                        selection: $settings.pinnedImageSize,
+                        label: { LocalizedStringKey($0.title) }
+                    )
                 }
             }
         }
