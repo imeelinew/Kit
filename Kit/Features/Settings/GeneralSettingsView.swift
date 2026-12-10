@@ -3,10 +3,80 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     @Bindable var settings: AppSettings
-    let updateService: UpdateService
+    @Bindable var updateService: UpdateService
+    @Environment(\.locale) private var locale
+    @State private var showUpdateOptionsSheet = false
+    @State private var statusNow = Date()
 
     var body: some View {
         PreferencesForm {
+            Section {
+                // Row 1: App icon with green check badge + Up to date status + Check Now button
+                HStack(spacing: 12) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 38, height: 38)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white, Color(red: 0.18, green: 0.78, blue: 0.35))
+                            .background(Circle().fill(Color.white).padding(1))
+                            .offset(x: 2, y: 2)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Kit is up to date")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(lastCheckedSubtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Button("Check Now") {
+                        updateService.checkForUpdates()
+                    }
+                    .controlSize(.regular)
+                    .disabled(!updateService.canCheckForUpdates)
+                }
+                .padding(.vertical, 2)
+
+                // Row 2: Update Channel (Stable) + (i) preferences sheet trigger
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Update Channel")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                        Text(LocalizedStringKey(updateService.channel.summary))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Picker("Update Channel", selection: $updateService.channel) {
+                        ForEach(UpdateChannel.allCases) { channel in
+                            Text(LocalizedStringKey(channel.title)).tag(channel)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Button(action: { showUpdateOptionsSheet = true }) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("Update Options"))
+                }
+                .padding(.vertical, 2)
+            }
+
             Section("Startup") {
                 Toggle("Launch at Login", isOn: $settings.launchAtLogin)
             }
@@ -19,20 +89,127 @@ struct GeneralSettingsView: View {
                 }
                 .pickerStyle(.menu)
             }
-
-            Section("Updates") {
-                Toggle(
-                    "Automatically Check for Updates",
-                    isOn: Binding(
-                        get: { updateService.automaticallyChecksForUpdates },
-                        set: { updateService.setAutomaticallyChecksForUpdates($0) }
-                    )
-                )
-            }
         }
         .onAppear {
             settings.launchAtLogin = LaunchAtLogin.isEnabled
+            updateService.refreshStatus()
+            statusNow = Date()
         }
+        .sheet(isPresented: $showUpdateOptionsSheet) {
+            UpdateOptionsSheet(updateService: updateService, locale: locale)
+                .environment(\.locale, locale)
+        }
+    }
+
+    private var lastCheckedSubtitle: String {
+        guard let date = updateService.lastUpdateCheckDate else {
+            return AppLocalization.string("Never checked", locale: locale)
+        }
+        let elapsed = max(0, statusNow.timeIntervalSince(date))
+        if elapsed < 60 {
+            return AppLocalization.string("Last checked just now", locale: locale)
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = locale
+        formatter.unitsStyle = .full
+        let relative = formatter.localizedString(for: date, relativeTo: statusNow)
+        return String(
+            format: AppLocalization.string("Last checked %@", locale: locale),
+            locale: locale,
+            relative)
+    }
+}
+
+private struct UpdateOptionsSheet: View {
+    @Bindable var updateService: UpdateService
+    let locale: Locale
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Automatically check for updates")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                        Text("Checks for new Kit releases in the background.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle(
+                        "Automatically check for updates",
+                        isOn: Binding(
+                            get: { updateService.automaticallyChecksForUpdates },
+                            set: { updateService.setAutomaticallyChecksForUpdates($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 14)
+
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Download new updates when available")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                        Text("Downloads updates in the background and prompts to install.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle(
+                        "Download new updates when available",
+                        isOn: Binding(
+                            get: { updateService.automaticallyDownloadsUpdates },
+                            set: { updateService.setAutomaticallyDownloadsUpdates($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .disabled(!updateService.automaticallyChecksForUpdates)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .opacity(updateService.automaticallyChecksForUpdates ? 1 : 0.5)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.032))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
+                        lineWidth: 0.5)
+            )
+            .padding(18)
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 436)
     }
 }
 

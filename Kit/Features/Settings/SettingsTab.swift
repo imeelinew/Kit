@@ -55,9 +55,10 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
         switch self {
         case .general:
             return [
-                "General", "Startup", "Launch at Login",
+                "General", "Updates", "Update Channel", "Check Now",
+                "Automatically check for updates", "Download new updates when available",
+                "Startup", "Launch at Login",
                 "Language", "App Language",
-                "Updates", "Automatically Check for Updates",
             ]
         case .appearance:
             return [
@@ -83,7 +84,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
                 "Palette", "Search", "Previous Stack", "Next Stack",
                 "Show Next Type", "Show Previous Type",
                 "Actions", "Quick Look", "Copy to Clipboard", "Pin to Screen",
-                "Show in Finder", "Toggle Favorites", "Delete Entry", "Reset to Defaults",
+                "Show in Finder", "Toggle Favorites", "Delete Entry",
             ]
         case .about:
             return [

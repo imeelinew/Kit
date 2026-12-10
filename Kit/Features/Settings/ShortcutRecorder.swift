@@ -423,6 +423,19 @@ enum KitShortcut: String, CaseIterable, Identifiable {
         )
     }
 
+    var isDefault: Bool {
+        shortcut == defaultShortcut
+    }
+
+    @MainActor
+    func resetToDefault(in defaults: UserDefaults = .standard) {
+        if let defaultShortcut {
+            setShortcut(defaultShortcut, in: defaults)
+        } else {
+            setShortcut(nil, in: defaults)
+        }
+    }
+
     @MainActor
     static func resetAllToDefaults(in defaults: UserDefaults = .standard) {
         for entry in allCases {
@@ -767,46 +780,83 @@ struct ShortcutsSettingsView: View {
     var body: some View {
         PreferencesForm {
             Section("Activation") {
-                shortcutRow("Show Kit", shortcut: .toggleClipboard)
+                ShortcutSettingRow(label: "Show Kit", shortcut: .toggleClipboard)
             }
 
             Section("Palette") {
-                shortcutRow("Search", shortcut: .focusSearch)
-                shortcutRow("Previous Stack", shortcut: .previousStack)
-                shortcutRow("Next Stack", shortcut: .nextStack)
-                shortcutRow("Show Previous Type", shortcut: .showPreviousType)
-                shortcutRow("Show Next Type", shortcut: .showNextType)
+                ShortcutSettingRow(label: "Search", shortcut: .focusSearch)
+                ShortcutSettingRow(label: "Previous Stack", shortcut: .previousStack)
+                ShortcutSettingRow(label: "Next Stack", shortcut: .nextStack)
+                ShortcutSettingRow(label: "Show Previous Type", shortcut: .showPreviousType)
+                ShortcutSettingRow(label: "Show Next Type", shortcut: .showNextType)
             }
 
             Section("Actions") {
-                shortcutRow("Actions", shortcut: .actions)
-                shortcutRow("Quick Look", shortcut: .quickLook)
-                shortcutRow("Copy to Clipboard", shortcut: .copyToClipboard)
-                shortcutRow("Pin to Screen", shortcut: .pinToScreen)
-                shortcutRow("Show in Finder", shortcut: .showInFinder)
-                shortcutRow("Toggle Favorites", shortcut: .toggleFavorite)
-                shortcutRow("Delete Entry", shortcut: .deleteEntry)
-            }
-
-            Section {
-                HStack {
-                    Spacer()
-                    Button("Reset to Defaults") {
-                        KitShortcut.resetAllToDefaults()
-                    }
-                    Spacer()
-                }
+                ShortcutSettingRow(label: "Actions", shortcut: .actions)
+                ShortcutSettingRow(label: "Quick Look", shortcut: .quickLook)
+                ShortcutSettingRow(label: "Copy to Clipboard", shortcut: .copyToClipboard)
+                ShortcutSettingRow(label: "Pin to Screen", shortcut: .pinToScreen)
+                ShortcutSettingRow(label: "Show in Finder", shortcut: .showInFinder)
+                ShortcutSettingRow(label: "Toggle Favorites", shortcut: .toggleFavorite)
+                ShortcutSettingRow(label: "Delete Entry", shortcut: .deleteEntry)
             }
         }
     }
+}
 
-    private func shortcutRow(
-        _ label: LocalizedStringKey,
-        shortcut: KitShortcut
-    ) -> some View {
-        PreferencesRow(label: label) {
-            KitShortcutRecorder(shortcut: shortcut)
-                .fixedSize()
+private struct ShortcutSettingRow: View {
+    let label: LocalizedStringKey
+    let shortcut: KitShortcut
+    @State private var isRowHovered = false
+    @State private var isResetHovered = false
+    @State private var isCustom: Bool
+
+    init(label: LocalizedStringKey, shortcut: KitShortcut) {
+        self.label = label
+        self.shortcut = shortcut
+        _isCustom = State(initialValue: !shortcut.isDefault)
+    }
+
+    private var showsResetButton: Bool {
+        isCustom && isRowHovered
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label)
+            Spacer(minLength: 12)
+            HStack(spacing: 8) {
+                Button(action: {
+                    shortcut.resetToDefault()
+                }) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isResetHovered ? Color.primary : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Circle()
+                                .fill(Color.primary.opacity(isResetHovered ? 0.11 : 0.06))
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isResetHovered = $0 }
+                .opacity(showsResetButton ? 1 : 0)
+                .scaleEffect(showsResetButton ? 1 : 0.86)
+                .allowsHitTesting(showsResetButton)
+                .animation(.easeOut(duration: 0.14), value: showsResetButton)
+                .help(Text("Reset to Default"))
+                .accessibilityLabel(Text("Reset to Default"))
+
+                KitShortcutRecorder(shortcut: shortcut)
+                    .fixedSize()
+            }
+            .textSelection(.disabled)
+        }
+        .contentShape(Rectangle())
+        .onHover { isRowHovered = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .kitShortcutDidChange)) { _ in
+            isCustom = !shortcut.isDefault
         }
     }
 }
