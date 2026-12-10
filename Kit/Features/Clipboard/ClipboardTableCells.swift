@@ -260,6 +260,13 @@ final class ClipboardCardView: NSView {
         // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
         let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
         headerContainer.bannerColor = headerColor
+        let useDarkHeaderInk = Self.perceivedLuminance(of: headerColor) > 0.64
+        headerTitleLabel.textColor = useDarkHeaderInk
+            ? NSColor(white: 0.11, alpha: 0.94)
+            : .white
+        headerSubtitleLabel.textColor = useDarkHeaderInk
+            ? NSColor(white: 0.11, alpha: 0.72)
+            : NSColor.white.withAlphaComponent(0.86)
 
         // Header title + relative timestamp
         if let custom = item.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
@@ -276,9 +283,12 @@ final class ClipboardCardView: NSView {
             headerIconView.image = appIcon
             headerIconView.isHidden = false
         } else {
+            let symbolColor = useDarkHeaderInk
+                ? NSColor(white: 0.11, alpha: 0.78)
+                : NSColor.white.withAlphaComponent(0.88)
             let symbol = NSImage(systemSymbolName: item.kind.symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
-                    .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.88))))
+                    .applying(.init(hierarchicalColor: symbolColor)))
             headerIconView.image = symbol
             headerIconView.isHidden = symbol == nil
         }
@@ -486,6 +496,11 @@ final class ClipboardCardView: NSView {
             layer.shadowRadius = 6
             layer.shadowOffset = CGSize(width: 0, height: -2)
         }
+    }
+
+    private static func perceivedLuminance(of color: NSColor) -> CGFloat {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return 0.4 }
+        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
     }
 
     private static func formattedTextPreview(
@@ -840,11 +855,22 @@ private final class CardMetaPillView: NSView {
             layer.cornerRadius = 11
             layer.cornerCurve = .continuous
             layer.backgroundColor = (isDark
-                ? NSColor(white: 0.22, alpha: 0.90)
+                ? NSColor(white: 0.18, alpha: 0.88)
                 : NSColor(white: 0.92, alpha: 0.92)).cgColor
+            layer.borderWidth = 0.5
+            layer.borderColor = (isDark
+                ? NSColor.white.withAlphaComponent(0.16)
+                : NSColor.black.withAlphaComponent(0.06)).cgColor
+            label.textColor = isDark
+                ? NSColor.white.withAlphaComponent(0.90)
+                : NSColor.black.withAlphaComponent(0.74)
         } else {
             layer.cornerRadius = 0
             layer.backgroundColor = NSColor.clear.cgColor
+            layer.borderWidth = 0
+            label.textColor = isDark
+                ? NSColor.white.withAlphaComponent(0.74)
+                : .secondaryLabelColor
         }
         CATransaction.commit()
     }
@@ -1281,8 +1307,10 @@ private final class CardLinkBodyView: NSView {
             titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
                 title, query: query, font: titleFont, foreground: .labelColor)
             if !path.isEmpty {
+                let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let pathColor = isDark ? NSColor.white.withAlphaComponent(0.68) : .secondaryLabelColor
                 urlLabel.attributedStringValue = SearchHighlight.nsAttributed(
-                    "/\(path)", query: query, font: urlFont, foreground: .secondaryLabelColor)
+                    "/\(path)", query: query, font: urlFont, foreground: pathColor)
                 urlLabel.isHidden = false
             } else {
                 urlLabel.isHidden = true
@@ -1317,21 +1345,35 @@ private final class CardLinkBodyView: NSView {
         tileView.isHidden = false
 
         if let favicon = metadata?.favicon {
+            tileView.isSolidBackdrop = true
             tileIconView.image = favicon
             tileIconView.isHidden = false
             monogramLabel.isHidden = true
         } else if let initial = host.first(where: { $0.isLetter }) {
+            tileView.isSolidBackdrop = false
             tileIconView.image = nil
             tileIconView.isHidden = true
             monogramLabel.stringValue = String(initial).uppercased()
             monogramLabel.isHidden = false
         } else {
+            tileView.isSolidBackdrop = false
             tileIconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 20, weight: .medium)
                     .applying(.init(hierarchicalColor: .white)))
             tileIconView.isHidden = false
             monogramLabel.isHidden = true
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        heroDivider.layer?.backgroundColor = (isDark
+            ? NSColor.white.withAlphaComponent(0.10)
+            : NSColor.black.withAlphaComponent(0.08)).cgColor
+        urlLabel.textColor = isDark
+            ? NSColor.white.withAlphaComponent(0.70)
+            : .secondaryLabelColor
     }
 }
 
@@ -1371,11 +1413,12 @@ private final class LinkHeroBackdropView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let base = accentColor.usingColorSpace(.sRGB) ?? accentColor
         let warm = NSColor(srgbRed: 0.96, green: 0.85, blue: 0.76, alpha: 1)
+        let darkSlate = NSColor(srgbRed: 0.18, green: 0.18, blue: 0.21, alpha: 1)
         let c1 = isDark
-            ? base.withAlphaComponent(0.28)
+            ? (darkSlate.blended(withFraction: 0.16, of: base) ?? darkSlate)
             : (base.blended(withFraction: 0.72, of: warm) ?? base.withAlphaComponent(0.20))
         let c2 = isDark
-            ? base.withAlphaComponent(0.42)
+            ? (darkSlate.blended(withFraction: 0.28, of: base) ?? darkSlate)
             : (base.blended(withFraction: 0.56, of: .white) ?? base.withAlphaComponent(0.32))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1385,6 +1428,12 @@ private final class LinkHeroBackdropView: NSView {
 }
 
 private final class LinkHeroTileView: NSView {
+    var isSolidBackdrop = false {
+        didSet {
+            if isSolidBackdrop != oldValue { needsDisplay = true }
+        }
+    }
+
     override var wantsUpdateLayer: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -1396,17 +1445,31 @@ private final class LinkHeroTileView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
-        layer.backgroundColor = NSColor.white.withAlphaComponent(0.26).cgColor
-        layer.borderWidth = 1
-        layer.borderColor = NSColor.white.withAlphaComponent(0.38).cgColor
+        if isSolidBackdrop {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.94 : 0.90).cgColor
+            layer.borderWidth = 0.5
+            layer.borderColor = (isDark
+                ? NSColor.white.withAlphaComponent(0.40)
+                : NSColor.black.withAlphaComponent(0.08)).cgColor
+        } else {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.16 : 0.26).cgColor
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(isDark ? 0.26 : 0.38).cgColor
+        }
         layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = 0.14
+        layer.shadowOpacity = isDark ? 0.28 : 0.14
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: -2)
         CATransaction.commit()
