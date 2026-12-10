@@ -2,6 +2,55 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
+/// Pure content-only Quick Look view for non-image clipboard entries (no metadata/info table).
+struct ClipboardQuickLookContent: View {
+    let item: ClipboardItem
+    let query: String
+    @Bindable var vm: PaletteViewModel
+    let store: ClipboardStore
+    let settings: AppSettings
+
+    var body: some View {
+        let payload = (vm.preparedPreview?.matches(item) == true ? vm.preparedPreview : nil)
+            ?? ClipboardPreviewPayload.cached(for: item)
+        Group {
+            switch item.kind {
+            case .text, .path, .link, .markdown:
+                let source = item.text ?? ""
+                if let terminalText = payload?.terminalText {
+                    TerminalTextPreview(layout: terminalText, query: query).equatable()
+                } else if item.kind == .markdown, settings.renderMarkdown {
+                    MarkdownPreview(source: source, query: query).equatable()
+                } else {
+                    ClipboardTextPreview(text: source, query: query).equatable()
+                }
+            case .file:
+                if let state = payload?.details.contentState, state == .ready {
+                    if item.fileURLs.count == 1 {
+                        ClipboardFilePreview(url: item.fileURLs[0])
+                    } else {
+                        ClipboardFileCollectionPreview(
+                            urls: item.fileURLs, availability: payload?.details.fileAvailability ?? [])
+                    }
+                } else {
+                    ClipboardUnavailablePreview(
+                        symbol: "doc", state: payload?.details.contentState ?? .loading)
+                }
+            case .image:
+                EmptyView()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: item.id) {
+            let loaded = await ClipboardPreviewPayload.load(
+                for: item, imageURL: store.imageURL(for: item), store: store)
+            guard !Task.isCancelled else { return }
+            vm.acceptPreview(loaded)
+        }
+    }
+}
+
 struct ClipboardPreview: View {
     private struct LoadID: Hashable {
         let itemID: ClipboardItem.ID

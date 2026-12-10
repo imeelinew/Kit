@@ -170,8 +170,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         panel.ignoresMouseEvents = true
         let endFrame = panel.frame.offsetBy(dx: 0, dy: -64)
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0, 0.67, 0)
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
             panel.animator().setFrame(endFrame, display: true)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self, weak panel] in

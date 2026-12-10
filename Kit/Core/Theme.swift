@@ -125,7 +125,7 @@ enum Theme {
 
     enum Size {
         static let panelWidth: CGFloat = 1120
-        static let panelHeight: CGFloat = 336
+        static let panelHeight: CGFloat = 318
         static let panelHorizontalInset: CGFloat = 10
         static let panelBottomInset: CGFloat = 5
         /// Transparent breathing room around `NSGlassEffectView` so its native Liquid Glass rim
@@ -134,17 +134,17 @@ enum Theme {
         static let panelShadowPadTop: CGFloat = 14
         static let panelShadowPadBottom: CGFloat = 5
         static let panelMaxWidth: CGFloat = 3840
-        static let headerHeight: CGFloat = 46
+        static let headerHeight: CGFloat = 44
         /// Vertical breathing room above the top bar.
         static let headerPadding: CGFloat = 8
         static let bottomBarHeight: CGFloat = 0
-        static let cardWidth: CGFloat = 248
-        static let cardHeight: CGFloat = 256
+        static let cardWidth: CGFloat = 236
+        static let cardHeight: CGFloat = 236
         static let cardOuterPadding: CGFloat = 4
-        static let cardSpacing: CGFloat = 6
+        static let cardSpacing: CGFloat = 12
         static let cardHeaderHeight: CGFloat = 54
         static let cardFooterHeight: CGFloat = 30
-        static let cardHeaderIcon: CGFloat = 44
+        static let cardHeaderIcon: CGFloat = 62
         static let cardSelectionStroke: CGFloat = 3
         static let rowIcon: CGFloat = 24
         static let keyCap: CGFloat = 18

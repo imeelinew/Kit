@@ -40,6 +40,7 @@ final class PalettePanel: NSPanel {
 
     func beginPresentation() {
         beginKeyboardSelection()
+        paletteViewModel?.isCommandHeld = NSEvent.modifierFlags.contains(.command)
     }
 
     func registerHoverHandler(_ handler: any PaletteHoverHandling) {
@@ -92,6 +93,12 @@ final class PalettePanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .flagsChanged {
+            let held = event.modifierFlags.contains(.command)
+            if paletteViewModel?.isCommandHeld != held {
+                paletteViewModel?.isCommandHeld = held
+            }
+        }
         if event.type == .leftMouseDown {
             handleOutsideInlineControlClick(event)
         }
@@ -137,6 +144,7 @@ final class PalettePanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        paletteViewModel?.isCommandHeld = false
         super.orderOut(sender)
     }
 

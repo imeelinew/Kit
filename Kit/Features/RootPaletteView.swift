@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 struct RootPaletteView: View {
@@ -33,10 +34,11 @@ struct RootPaletteView: View {
                         resultsGeneration: vm.resultsGeneration,
                         resultsKindFilter: vm.resultsKindFilter,
                         resultsStackFilter: vm.resultsStackFilter,
-                        activeStackColor: vm.activeStack?.color,
+                        activeStackColor: vm.resultsStackColor,
                         resultsStackAdvances: vm.resultsStackAdvances,
                         hasMoreResults: vm.hasMoreResults,
                         selectedID: vm.selectedID,
+                        commandHeld: vm.isCommandHeld,
                         query: vm.query,
                         scroll: vm.scrollIntent,
                         interactionEnabled: !vm.menuOpen && !vm.quickLookOpen && vm.searchReady,
@@ -191,14 +193,7 @@ struct RootPaletteView: View {
         }
         .padding(.horizontal, searchActive ? 10 : 1)
         .frame(height: 30)
-        .background {
-            if searchActive {
-                Capsule()
-                    .fill(.clear)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                    .transition(.opacity)
-            }
-        }
+        .glassEffect(searchActive ? .regular.interactive() : .identity, in: Capsule())
         .contentShape(Capsule())
         .background(AnchorResolver { view in
             (view.window as? PalettePanel)?.registerSearchPillView(view)
@@ -310,7 +305,7 @@ private struct StackTabPill<Leading: View>: View {
     @State private var hovered = false
 
     var body: some View {
-        let label = Button(action: onTap) {
+        Button(action: onTap) {
             HStack(spacing: 6) {
                 leading()
                 Text(title)
@@ -342,12 +337,7 @@ private struct StackTabPill<Leading: View>: View {
                 RightClickCatcher(onRightClick: onRightClick)
             }
         }
-
-        if isSelected {
-            label.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            label
-        }
+        .glassEffect(isSelected ? .regular.interactive() : .identity, in: Capsule())
     }
 }
 
@@ -631,20 +621,49 @@ private struct CardQuickLookHost: NSViewRepresentable {
                 return
             }
 
-            let root = ClipboardPreview(
-                item: item, query: query, vm: vm, store: store, settings: settings
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .environment(\.locale, settings.language.locale)
-
             let screen = window.screen ?? NSScreen.main
-            let roomAbove = screen.map { max(260, $0.visibleFrame.maxY - window.frame.maxY - 28) } ?? 420
-            let popoverSize = NSSize(width: 520, height: min(440, roomAbove))
+            let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+            let backing = screen?.backingScaleFactor ?? 2
+            let roomAbove = max(220, visible.maxY - window.frame.maxY - 28)
+            let maxWidth = max(240, visible.width - 48)
+
+            let popoverSize: NSSize
+            let root: AnyView
+
+            if item.hasImagePreview, let imageURL = store.imageURL(for: item) {
+                let pixel = Self.imagePixelSize(at: imageURL)
+                    ?? vm.preparedPreview?.details.pixelSize
+                    ?? CGSize(width: 1200, height: 900)
+                let naturalW = max(pixel.width / backing, 1)
+                let naturalH = max(pixel.height / backing, 1)
+                let scale = min(maxWidth / naturalW, roomAbove / naturalH, 1.5)
+                let fitted = NSSize(
+                    width: max(180, (naturalW * scale).rounded(.down)),
+                    height: max(120, (naturalH * scale).rounded(.down)))
+                let highlights = ImageSearchHighlightPayload.cached(for: imageURL)?
+                    .layout.matchingBounds(query: query) ?? []
+                let version = ImageThumbnail.fileVersion(for: imageURL)
+                popoverSize = fitted
+                root = AnyView(
+                    ImageQuickLookContent(
+                        url: imageURL, size: fitted, highlights: highlights, sourceVersion: version
+                    )
+                    .environment(\.locale, settings.language.locale)
+                )
+            } else {
+                popoverSize = NSSize(width: min(500, maxWidth), height: min(380, roomAbove))
+                root = AnyView(
+                    ClipboardQuickLookContent(
+                        item: item, query: query, vm: vm, store: store, settings: settings
+                    )
+                    .environment(\.locale, settings.language.locale)
+                )
+            }
 
             if let popover, popover.isShown, shownItemID == item.id,
                 let controller = popover.contentViewController as? NSHostingController<AnyView>
             {
-                controller.rootView = AnyView(root)
+                controller.rootView = root
                 popover.contentSize = popoverSize
                 return
             }
@@ -656,7 +675,7 @@ private struct CardQuickLookHost: NSViewRepresentable {
             popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             popover.delegate = self
             popover.contentSize = popoverSize
-            popover.contentViewController = NSHostingController(rootView: AnyView(root))
+            popover.contentViewController = NSHostingController(rootView: root)
             self.popover = popover
             self.shownItemID = item.id
 
@@ -693,6 +712,17 @@ private struct CardQuickLookHost: NSViewRepresentable {
             if let window = hostView?.window, window.isVisible {
                 window.makeKey()
             }
+        }
+
+        private static func imagePixelSize(at url: URL) -> CGSize? {
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+                let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
+                let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
+                w > 0, h > 0
+            else { return nil }
+            return CGSize(width: w, height: h)
         }
     }
 }

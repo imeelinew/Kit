@@ -167,12 +167,21 @@ final class PaletteViewModel {
     var selectedCardFrame: CGRect = .zero
     var contextAnchorPoint: CGPoint? = nil
     var quickLookOpen = false
+    /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
+    var isCommandHeld = false
 
     var isNamingStack: Bool { stackNameEdit != nil }
 
     var activeStack: ClipboardStack? {
         guard let stackFilter else { return nil }
         return core.clipboardStore.stacks.first { $0.id == stackFilter }
+    }
+
+    /// Accent color matching the currently rendered `results` (never jumps ahead of async search
+    /// results when switching stacks, preventing a 1-frame header color flash on outgoing cards).
+    var resultsStackColor: ClipboardStackColor? {
+        guard let resultsStackFilter else { return nil }
+        return core.clipboardStore.stacks.first { $0.id == resultsStackFilter }?.color
     }
 
     var isClipboardPaused: Bool { core.isClipboardPaused }
@@ -466,6 +475,7 @@ final class PaletteViewModel {
         imageQuickLookOpen = false
         quickLookOpen = false
         isSearchExpanded = false
+        isCommandHeld = false
         if !query.isEmpty { query = "" }
     }
 

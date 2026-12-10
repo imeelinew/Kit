@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import QuartzCore
 
 /// Paste-style horizontal clipboard card item managed by `NSCollectionView`.
@@ -17,35 +18,35 @@ final class ClipboardCardItem: NSCollectionViewItem {
     }
 }
 
-/// Three-zone clipboard card: colored source/stack header, rich content body, and lightweight metadata footer.
+/// Three-zone clipboard card: colored source/stack header with flush top-right app icon,
+/// full-height rich content body, and floating bottom metadata capsule + Command-only circular index badge.
 final class ClipboardCardView: NSView {
     private let shadowContainer = NSView()
     private let selectionRingView = SelectionRingView()
     private let cardSurface = CardSurfaceView()
 
-    // Zone 1: Header banner
+    // Zone 1: Header banner (with flush clipped top-right app icon, matching Paste)
     private let headerContainer = HeaderBannerView()
     private let headerTitleLabel = NSTextField(labelWithString: "")
     private let headerSubtitleLabel = NSTextField(labelWithString: "")
-    private let headerIconShadow = NSView()
     private let headerIconView = NSImageView()
 
-    // Zone 2: Content body variants
+    // Zone 2: Full-bleed content body extending to card bottom
     private let bodyContainer = NSView()
     private let textBodyLabel = NSTextField(wrappingLabelWithString: "")
     private let imageBodyView = CardImageBodyView()
     private let linkBodyView = CardLinkBodyView()
     private let fileBodyView = CardFileBodyView()
 
-    // Zone 3: Footer metadata strip
-    private let footerContainer = NSView()
-    private let footerMetaLabel = NSTextField(labelWithString: "")
-    private let indexBadgeView = CardIndexBadgeView()
+    // Zone 3: Floating bottom centered metadata capsule & independent Command-only circular digit badge
+    private let metaPillView = CardMetaPillView()
+    private let indexCircleView = CardIndexCircleView()
 
     private var representedID: ClipboardItem.ID?
+    private var cardIndex: Int = 0
     private var isSelectedCard = false
     private var isHoveredCard = false
-    private var currentHeaderColor: NSColor = NSColor(srgbRed: 0.36, green: 0.42, blue: 0.50, alpha: 1)
+    private var isCommandHeld = false
 
     override var isFlipped: Bool { true }
 
@@ -77,26 +78,18 @@ final class ClipboardCardView: NSView {
         headerTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         headerSubtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.82)
+        headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.84)
         headerSubtitleLabel.lineBreakMode = .byTruncatingTail
         headerSubtitleLabel.maximumNumberOfLines = 1
         headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerSubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        headerIconShadow.wantsLayer = true
-        headerIconShadow.translatesAutoresizingMaskIntoConstraints = false
-        headerIconShadow.layer?.shadowColor = NSColor.black.cgColor
-        headerIconShadow.layer?.shadowOpacity = 0.22
-        headerIconShadow.layer?.shadowRadius = 4
-        headerIconShadow.layer?.shadowOffset = CGSize(width: 0, height: -1)
-
         headerIconView.imageScaling = .scaleProportionallyUpOrDown
         headerIconView.translatesAutoresizingMaskIntoConstraints = false
-        headerIconShadow.addSubview(headerIconView)
 
+        headerContainer.addSubview(headerIconView)
         headerContainer.addSubview(headerTitleLabel)
         headerContainer.addSubview(headerSubtitleLabel)
-        headerContainer.addSubview(headerIconShadow)
 
         bodyContainer.wantsLayer = true
         bodyContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -106,7 +99,7 @@ final class ClipboardCardView: NSView {
         textBodyLabel.drawsBackground = false
         textBodyLabel.isBezeled = false
         textBodyLabel.lineBreakMode = .byTruncatingTail
-        textBodyLabel.maximumNumberOfLines = 8
+        textBodyLabel.maximumNumberOfLines = 7
         textBodyLabel.cell?.truncatesLastVisibleLine = true
         textBodyLabel.translatesAutoresizingMaskIntoConstraints = false
         textBodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -121,23 +114,14 @@ final class ClipboardCardView: NSView {
         bodyContainer.addSubview(linkBodyView)
         bodyContainer.addSubview(fileBodyView)
 
-        footerContainer.translatesAutoresizingMaskIntoConstraints = false
-
-        footerMetaLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        footerMetaLabel.textColor = .secondaryLabelColor
-        footerMetaLabel.alignment = .center
-        footerMetaLabel.lineBreakMode = .byTruncatingTail
-        footerMetaLabel.maximumNumberOfLines = 1
-        footerMetaLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        indexBadgeView.translatesAutoresizingMaskIntoConstraints = false
-
-        footerContainer.addSubview(footerMetaLabel)
-        footerContainer.addSubview(indexBadgeView)
+        metaPillView.translatesAutoresizingMaskIntoConstraints = false
+        indexCircleView.translatesAutoresizingMaskIntoConstraints = false
+        indexCircleView.alphaValue = 0
 
         cardSurface.addSubview(headerContainer)
         cardSurface.addSubview(bodyContainer)
-        cardSurface.addSubview(footerContainer)
+        cardSurface.addSubview(metaPillView)
+        cardSurface.addSubview(indexCircleView)
 
         shadowContainer.addSubview(cardSurface)
         addSubview(shadowContainer)
@@ -167,45 +151,29 @@ final class ClipboardCardView: NSView {
             headerContainer.topAnchor.constraint(equalTo: cardSurface.topAnchor),
             headerContainer.heightAnchor.constraint(equalToConstant: Theme.Size.cardHeaderHeight),
 
-            headerIconShadow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -10),
-            headerIconShadow.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-            headerIconShadow.widthAnchor.constraint(equalToConstant: iconSize),
-            headerIconShadow.heightAnchor.constraint(equalToConstant: iconSize),
-
-            headerIconView.leadingAnchor.constraint(equalTo: headerIconShadow.leadingAnchor),
-            headerIconView.trailingAnchor.constraint(equalTo: headerIconShadow.trailingAnchor),
-            headerIconView.topAnchor.constraint(equalTo: headerIconShadow.topAnchor),
-            headerIconView.bottomAnchor.constraint(equalTo: headerIconShadow.bottomAnchor),
+            // Flush embedded top-right app icon (Paste style, clipped cleanly by header + card corner)
+            headerIconView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: 4),
+            headerIconView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: -4),
+            headerIconView.widthAnchor.constraint(equalToConstant: iconSize),
+            headerIconView.heightAnchor.constraint(equalToConstant: iconSize),
 
             headerTitleLabel.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 14),
-            headerTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconShadow.leadingAnchor, constant: -8),
+            headerTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconView.leadingAnchor, constant: -4),
             headerTitleLabel.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 10),
 
             headerSubtitleLabel.leadingAnchor.constraint(equalTo: headerTitleLabel.leadingAnchor),
-            headerSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconShadow.leadingAnchor, constant: -8),
+            headerSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconView.leadingAnchor, constant: -4),
             headerSubtitleLabel.topAnchor.constraint(equalTo: headerTitleLabel.bottomAnchor, constant: 2),
-
-            footerContainer.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
-            footerContainer.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
-            footerContainer.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
-            footerContainer.heightAnchor.constraint(equalToConstant: Theme.Size.cardFooterHeight),
-
-            footerMetaLabel.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: 12),
-            footerMetaLabel.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -48),
-            footerMetaLabel.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
-
-            indexBadgeView.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -10),
-            indexBadgeView.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
 
             bodyContainer.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
             bodyContainer.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
             bodyContainer.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-            bodyContainer.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
+            bodyContainer.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
 
             textBodyLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor, constant: 14),
             textBodyLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor, constant: -14),
             textBodyLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor, constant: 12),
-            textBodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor, constant: -4),
+            textBodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor, constant: -38),
 
             imageBodyView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
             imageBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
@@ -221,6 +189,17 @@ final class ClipboardCardView: NSView {
             fileBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
             fileBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
             fileBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+
+            // Perfectly centered bottom metadata capsule (independent of right Command circle)
+            metaPillView.centerXAnchor.constraint(equalTo: cardSurface.centerXAnchor),
+            metaPillView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
+            metaPillView.widthAnchor.constraint(lessThanOrEqualTo: cardSurface.widthAnchor, constant: -76),
+
+            // Independent circular digit badge anchored at bottom-right
+            indexCircleView.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -10),
+            indexCircleView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
+            indexCircleView.widthAnchor.constraint(equalToConstant: 22),
+            indexCircleView.heightAnchor.constraint(equalToConstant: 22),
         ])
 
         updateShadow()
@@ -229,9 +208,12 @@ final class ClipboardCardView: NSView {
     override func prepareForReuse() {
         super.prepareForReuse()
         representedID = nil
+        cardIndex = 0
         isSelectedCard = false
         isHoveredCard = false
+        isCommandHeld = false
         selectionRingView.isHidden = true
+        indexCircleView.alphaValue = 0
         imageBodyView.prepareForReuse()
         linkBodyView.prepareForReuse()
         fileBodyView.prepareForReuse()
@@ -243,7 +225,8 @@ final class ClipboardCardView: NSView {
         super.viewDidChangeEffectiveAppearance()
         cardSurface.needsDisplay = true
         selectionRingView.needsDisplay = true
-        indexBadgeView.needsDisplay = true
+        metaPillView.needsDisplay = true
+        indexCircleView.needsDisplay = true
         updateShadow()
     }
 
@@ -253,14 +236,17 @@ final class ClipboardCardView: NSView {
         stackColor: ClipboardStackColor?,
         selected: Bool,
         hovered: Bool,
+        commandHeld: Bool,
         query: String,
         imageURL: URL?,
         locale: Locale,
         store: ClipboardStore?
     ) {
         representedID = item.id
+        cardIndex = index
         isSelectedCard = selected
         isHoveredCard = hovered
+        isCommandHeld = commandHeld
         selectionRingView.isHidden = !selected
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
@@ -268,7 +254,6 @@ final class ClipboardCardView: NSView {
 
         // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
         let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
-        currentHeaderColor = headerColor
         headerContainer.bannerColor = headerColor
 
         // Header title + relative timestamp
@@ -279,29 +264,23 @@ final class ClipboardCardView: NSView {
         }
         headerSubtitleLabel.stringValue = Self.relativeTimestamp(for: item.lastCopiedAt, locale: locale)
 
-        // Header source app icon (or kind fallback symbol)
+        // Large embedded source app icon flush with top-right corner
         if let bundleID = item.sourceBundleID,
-            let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 48)
+            let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 64)
         {
             headerIconView.image = appIcon
-            headerIconShadow.isHidden = false
+            headerIconView.isHidden = false
         } else {
             let symbol = NSImage(systemSymbolName: item.kind.symbolName, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 22, weight: .medium)
-                    .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.9))))
+                .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
+                    .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.88))))
             headerIconView.image = symbol
-            headerIconShadow.isHidden = symbol == nil
+            headerIconView.isHidden = symbol == nil
         }
 
-        // Quick-paste index badge (1...9)
-        if index < 9 {
-            indexBadgeView.configure(number: index + 1)
-            indexBadgeView.isHidden = false
-        } else {
-            indexBadgeView.isHidden = true
-        }
+        updateIndexBadge(index: index, commandHeld: commandHeld, animated: false)
 
-        // Content body & footer metadata
+        // Content body & floating centered metadata capsule
         textBodyLabel.isHidden = true
         imageBodyView.isHidden = true
         linkBodyView.isHidden = true
@@ -309,13 +288,11 @@ final class ClipboardCardView: NSView {
 
         if item.hasImagePreview {
             imageBodyView.isHidden = false
+            metaPillView.configure(text: AppLocalization.string(item.typeLabel, locale: locale))
             imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
-                guard let self, self.representedID == item.id else { return }
-                if let sizeText {
-                    self.footerMetaLabel.stringValue = sizeText
-                }
+                guard let self, self.representedID == item.id, let sizeText else { return }
+                self.metaPillView.configure(text: sizeText)
             }
-            footerMetaLabel.stringValue = AppLocalization.string(item.typeLabel, locale: locale)
         } else if item.kind == .link, let raw = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
         {
@@ -326,20 +303,39 @@ final class ClipboardCardView: NSView {
                 sourceAppIcon: item.sourceBundleID.flatMap { IconCache.appIcon(forBundleIdentifier: $0, size: 48) },
                 query: query
             )
-            footerMetaLabel.stringValue = Self.compactDomain(from: raw)
+            metaPillView.configure(text: Self.compactDomain(from: raw))
         } else if item.kind == .file {
             fileBodyView.isHidden = false
             fileBodyView.configure(urls: item.fileURLs, locale: locale)
-            footerMetaLabel.stringValue = Self.fileFooterText(urls: item.fileURLs, locale: locale)
+            metaPillView.configure(text: Self.fileFooterText(urls: item.fileURLs, locale: locale))
         } else {
             textBodyLabel.isHidden = false
             let source = item.text ?? ""
             textBodyLabel.attributedStringValue = Self.formattedTextPreview(
                 source, kind: item.kind, query: query)
-            let charCount = source.count
-            footerMetaLabel.stringValue = String(
+            metaPillView.configure(text: String(
                 format: AppLocalization.string("%lld Characters", locale: locale),
-                Int64(charCount))
+                Int64(source.count)))
+        }
+    }
+
+    func updateIndexBadge(index: Int, commandHeld: Bool, animated: Bool) {
+        cardIndex = index
+        isCommandHeld = commandHeld
+        let visible = commandHeld && index < 9
+        if index < 9 {
+            indexCircleView.configure(number: index + 1)
+        }
+        let targetAlpha: CGFloat = visible ? 1 : 0
+        guard abs(indexCircleView.alphaValue - targetAlpha) > 0.01 else { return }
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.12
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                indexCircleView.animator().alphaValue = targetAlpha
+            }, completionHandler: nil)
+        } else {
+            indexCircleView.alphaValue = targetAlpha
         }
     }
 
@@ -360,7 +356,10 @@ final class ClipboardCardView: NSView {
 
     func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore?) {
         guard representedID == item.id, item.hasImagePreview else { return }
-        imageBodyView.configure(item: item, imageURL: imageURL, store: store, onDimensions: nil)
+        imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
+            guard let self, self.representedID == item.id, let sizeText else { return }
+            self.metaPillView.configure(text: sizeText)
+        }
     }
 
     private func updateShadow() {
@@ -385,7 +384,6 @@ final class ClipboardCardView: NSView {
     private static func formattedTextPreview(
         _ raw: String, kind: ClipboardItem.Kind, query: String
     ) -> NSAttributedString {
-        // Trim leading blank lines and cap preview slice so giant pastes render instantaneously.
         let trimmed = raw.trimmingCharacters(in: .newlines)
         let preview = String(trimmed.prefix(480))
         let isMono = kind == .path
@@ -527,6 +525,7 @@ private final class HeaderBannerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.masksToBounds = true
         gradientLayer.startPoint = CGPoint(x: 0.5, y: 0)
         gradientLayer.endPoint = CGPoint(x: 0.5, y: 1)
         layer?.addSublayer(gradientLayer)
@@ -556,7 +555,8 @@ private final class HeaderBannerView: NSView {
     }
 }
 
-private final class CardIndexBadgeView: NSView {
+/// Floating centered bottom capsule matching Paste (`273 × 47` / `62 个字符`).
+private final class CardMetaPillView: NSView {
     private let label = NSTextField(labelWithString: "")
 
     override var wantsUpdateLayer: Bool { true }
@@ -565,15 +565,60 @@ private final class CardIndexBadgeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        label.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            heightAnchor.constraint(equalToConstant: 22),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(text: String) {
+        label.stringValue = text
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = 11
+        layer.cornerCurve = .continuous
+        layer.backgroundColor = (isDark
+            ? NSColor(white: 0.22, alpha: 0.90)
+            : NSColor(white: 0.92, alpha: 0.92)).cgColor
+        CATransaction.commit()
+    }
+}
+
+/// Circular pure-digit quick-paste badge (`1`–`9`), revealed only while Command is held.
+private final class CardIndexCircleView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        label.textColor = .labelColor
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -581,29 +626,39 @@ private final class CardIndexBadgeView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(number: Int) {
-        label.stringValue = "⌘ \(number)"
+        label.stringValue = "\(number)"
     }
 
     override func updateLayer() {
         guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.cornerRadius = 5.5
-        layer.cornerCurve = .continuous
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.065).cgColor
-        }
+        layer.cornerRadius = 11
+        layer.backgroundColor = (isDark
+            ? NSColor(white: 0.26, alpha: 0.94)
+            : NSColor(white: 0.91, alpha: 0.95)).cgColor
         CATransaction.commit()
     }
 }
 
-// MARK: - Image Body
+// MARK: - Image Body (Checkerboard placeholder + crisp aspect-fit, never blurred/cropped)
 
 private final class CardImageBodyView: NSView {
+    private static let pixelSizeCache: NSCache<NSURL, NSValue> = {
+        let cache = NSCache<NSURL, NSValue>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    private static let lightCheckerboard = makeCheckerboard(light: 0.96, dark: 0.89)
+    private static let darkCheckerboard = makeCheckerboard(light: 0.20, dark: 0.16)
+
     private let imageLayer = CALayer()
     private let fallbackSymbol = NSImageView()
     private var loadTask: Task<Void, Never>?
     private var currentURL: URL?
+    private var currentImageSize: CGSize = .zero
 
     override var isFlipped: Bool { true }
 
@@ -611,7 +666,7 @@ private final class CardImageBodyView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = true
-        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.contentsGravity = .resizeAspect
         imageLayer.masksToBounds = true
         layer?.addSublayer(imageLayer)
 
@@ -625,6 +680,7 @@ private final class CardImageBodyView: NSView {
             fallbackSymbol.centerXAnchor.constraint(equalTo: centerXAnchor),
             fallbackSymbol.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        updateCheckerboard()
     }
 
     @available(*, unavailable)
@@ -632,10 +688,12 @@ private final class CardImageBodyView: NSView {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imageLayer.frame = bounds
-        CATransaction.commit()
+        updateImageLayerFrame()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCheckerboard()
     }
 
     override func prepareForReuse() {
@@ -643,6 +701,7 @@ private final class CardImageBodyView: NSView {
         loadTask?.cancel()
         loadTask = nil
         currentURL = nil
+        currentImageSize = .zero
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = nil
@@ -659,6 +718,11 @@ private final class CardImageBodyView: NSView {
             fallbackSymbol.isHidden = false
             return
         }
+
+        if let cachedSize = Self.pixelSizeCache.object(forKey: imageURL as NSURL)?.sizeValue {
+            onDimensions?(Self.formatPixelSize(cachedSize))
+        }
+
         if currentURL == imageURL, imageLayer.contents != nil {
             return
         }
@@ -666,22 +730,37 @@ private final class CardImageBodyView: NSView {
         currentURL = imageURL
         fallbackSymbol.isHidden = true
 
-        if let cached = ImageThumbnail.cached(imageURL, maxPixel: ImageThumbnail.rowMaxPixel) {
-            setImage(cached)
-            onDimensions?(nil)
-            return
+        let needsDimensions = Self.pixelSizeCache.object(forKey: imageURL as NSURL) == nil
+        let cachedImage = ImageThumbnail.cached(imageURL, maxPixel: ImageThumbnail.rowMaxPixel)
+        if let cachedImage {
+            setImage(cachedImage)
+            if !needsDimensions { return }
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            imageLayer.contents = nil
+            CATransaction.commit()
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imageLayer.contents = nil
-        CATransaction.commit()
 
         let expectedURL = imageURL
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let loaded = await ImageThumbnail.loadAsync(
-                expectedURL, maxPixel: ImageThumbnail.rowMaxPixel, priority: .visibleRow)
+            async let pixelSizeResult: CGSize? = needsDimensions
+                ? Task.detached(priority: .utility) { Self.readPixelSize(at: expectedURL) }.value
+                : nil
+            let loaded: NSImage?
+            if let cachedImage {
+                loaded = cachedImage
+            } else {
+                loaded = await ImageThumbnail.loadAsync(
+                    expectedURL, maxPixel: ImageThumbnail.rowMaxPixel, priority: .visibleRow)
+            }
+            let pixelSize = await pixelSizeResult
             guard !Task.isCancelled, self.currentURL == expectedURL else { return }
+            if let pixelSize {
+                Self.pixelSizeCache.setObject(NSValue(size: pixelSize), forKey: expectedURL as NSURL)
+                onDimensions?(Self.formatPixelSize(pixelSize))
+            }
             if let loaded {
                 self.setImage(loaded)
                 self.fallbackSymbol.isHidden = true
@@ -693,10 +772,71 @@ private final class CardImageBodyView: NSView {
 
     private func setImage(_ image: NSImage) {
         let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        currentImageSize = cgImage.map { CGSize(width: $0.width, height: $0.height) } ?? image.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = cgImage ?? image
         CATransaction.commit()
+        updateImageLayerFrame()
+    }
+
+    private func updateImageLayerFrame() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        guard currentImageSize.width > 0, currentImageSize.height > 0, !bounds.isEmpty else {
+            imageLayer.frame = bounds
+            CATransaction.commit()
+            return
+        }
+        // Keep tiny images crisp at 1x/Retina without upscaling them blurry, while scaling
+        // larger images down cleanly via aspect-fit over the checkerboard background.
+        let scaleFactor = window?.backingScaleFactor ?? 2
+        let naturalW = currentImageSize.width / scaleFactor
+        let naturalH = currentImageSize.height / scaleFactor
+        let fitScale = min(1, bounds.width / max(naturalW, 1), bounds.height / max(naturalH, 1))
+        let displayW = (naturalW * fitScale).rounded()
+        let displayH = (naturalH * fitScale).rounded()
+        imageLayer.frame = CGRect(
+            x: ((bounds.width - displayW) / 2).rounded(),
+            y: ((bounds.height - displayH) / 2).rounded(),
+            width: max(1, displayW),
+            height: max(1, displayH))
+        CATransaction.commit()
+    }
+
+    private func updateCheckerboard() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let pattern = isDark ? Self.darkCheckerboard : Self.lightCheckerboard
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = NSColor(patternImage: pattern).cgColor
+        CATransaction.commit()
+    }
+
+    private static func makeCheckerboard(light: CGFloat, dark: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            NSColor(white: light, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 16, height: 16))
+            NSColor(white: dark, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 8, height: 8))
+            NSBezierPath.fill(NSRect(x: 8, y: 8, width: 8, height: 8))
+            return true
+        }
+    }
+
+    nonisolated private static func readPixelSize(at url: URL) -> CGSize? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+            let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+            let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+            width > 0, height > 0
+        else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    private static func formatPixelSize(_ size: CGSize) -> String {
+        "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
     }
 }
 
@@ -743,25 +883,25 @@ private final class CardLinkBodyView: NSView {
             heroView.leadingAnchor.constraint(equalTo: leadingAnchor),
             heroView.trailingAnchor.constraint(equalTo: trailingAnchor),
             heroView.topAnchor.constraint(equalTo: topAnchor),
-            heroView.heightAnchor.constraint(equalToConstant: 112),
+            heroView.heightAnchor.constraint(equalToConstant: 96),
 
             tileView.centerXAnchor.constraint(equalTo: heroView.centerXAnchor),
             tileView.centerYAnchor.constraint(equalTo: heroView.centerYAnchor),
-            tileView.widthAnchor.constraint(equalToConstant: 54),
-            tileView.heightAnchor.constraint(equalToConstant: 54),
+            tileView.widthAnchor.constraint(equalToConstant: 48),
+            tileView.heightAnchor.constraint(equalToConstant: 48),
 
             tileIconView.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
             tileIconView.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
-            tileIconView.widthAnchor.constraint(equalToConstant: 34),
-            tileIconView.heightAnchor.constraint(equalToConstant: 34),
+            tileIconView.widthAnchor.constraint(equalToConstant: 30),
+            tileIconView.heightAnchor.constraint(equalToConstant: 30),
 
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            titleLabel.topAnchor.constraint(equalTo: heroView.bottomAnchor, constant: 12),
+            titleLabel.topAnchor.constraint(equalTo: heroView.bottomAnchor, constant: 10),
 
             urlLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             urlLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            urlLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
+            urlLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
         ])
     }
 
@@ -779,7 +919,7 @@ private final class CardLinkBodyView: NSView {
             tileIconView.image = sourceAppIcon
         } else {
             tileIconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
+                .withSymbolConfiguration(.init(pointSize: 22, weight: .medium)
                     .applying(.init(hierarchicalColor: .white)))
         }
 
@@ -872,7 +1012,7 @@ private final class LinkHeroTileView: NSView {
         guard let layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.cornerRadius = 14
+        layer.cornerRadius = 12
         layer.cornerCurve = .continuous
         layer.backgroundColor = NSColor.white.withAlphaComponent(0.26).cgColor
         layer.borderWidth = 1
@@ -919,17 +1059,17 @@ private final class CardFileBodyView: NSView {
 
         NSLayoutConstraint.activate([
             iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 24),
-            iconView.widthAnchor.constraint(equalToConstant: 56),
-            iconView.heightAnchor.constraint(equalToConstant: 56),
+            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            iconView.widthAnchor.constraint(equalToConstant: 52),
+            iconView.heightAnchor.constraint(equalToConstant: 52),
 
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 10),
+            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 8),
 
             pathLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            pathLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
+            pathLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
         ])
     }
 
@@ -949,7 +1089,7 @@ private final class CardFileBodyView: NSView {
                 .replacingOccurrences(of: NSHomeDirectory(), with: "~")
         } else {
             iconView.image = NSImage(systemSymbolName: "doc.questionmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 36, weight: .regular))
+                .withSymbolConfiguration(.init(pointSize: 34, weight: .regular))
             iconView.contentTintColor = .secondaryLabelColor
             pathLabel.stringValue = AppLocalization.string("File Not Found", locale: locale)
         }

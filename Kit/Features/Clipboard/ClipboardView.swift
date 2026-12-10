@@ -13,6 +13,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
     var resultsStackAdvances: Bool = true
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
+    let commandHeld: Bool
     let query: String
     let scroll: ScrollIntent
     let interactionEnabled: Bool
@@ -43,6 +44,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             resultsStackAdvances: resultsStackAdvances,
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
+            commandHeld: commandHeld,
             query: query,
             scroll: scroll,
             interactionEnabled: interactionEnabled,
@@ -61,6 +63,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var items: [ClipboardItem] = []
         private var itemIndexByID: [ClipboardItem.ID: Int] = [:]
         private var selectedID: ClipboardItem.ID?
+        private var commandHeld = false
         private var query = ""
         private var locale = Locale.current
         private var activeStackColor: ClipboardStackColor?
@@ -99,7 +102,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 height: Theme.Size.cardHeight + pad * 2)
             layout.minimumLineSpacing = Theme.Size.cardSpacing
             layout.minimumInteritemSpacing = 0
-            layout.sectionInset = NSEdgeInsets(top: 6, left: 18, bottom: 14, right: 18)
+            layout.sectionInset = NSEdgeInsets(top: 6, left: 20, bottom: 14, right: 20)
 
             let collectionView = ClipboardShelfCollectionView()
             collectionView.collectionViewLayout = layout
@@ -153,7 +156,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
             activeStackColor: ClipboardStackColor?,
             resultsStackAdvances: Bool, hasMoreResults: Bool,
-            selectedID: ClipboardItem.ID?, query: String,
+            selectedID: ClipboardItem.ID?, commandHeld: Bool, query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
             onSelect: @escaping (ClipboardItem) -> Void,
             onActivate: @escaping (ClipboardItem) -> Void,
@@ -172,17 +175,21 @@ struct ClipboardCardShelf: NSViewRepresentable {
 
             let resultsChanged = lastResultsGeneration != resultsGeneration
             let stackColorChanged = lastStackColor != activeStackColor
-            let appearanceChanged = self.query != query || self.locale != locale || stackColorChanged
+            let queryChanged = self.query != query
+            let appearanceChanged = queryChanged || self.locale != locale || stackColorChanged
             let filterChanged = lastKindFilter != nil
                 && (lastKindFilter != resultsKindFilter || lastStackFilter != resultsStackFilter)
             let selectionChanged = self.selectedID != selectedID
+            let commandChanged = self.commandHeld != commandHeld
 
             self.query = query
             self.locale = locale
             self.activeStackColor = activeStackColor
             self.selectedID = selectedID
+            self.commandHeld = commandHeld
 
             if resultsChanged {
+                let previousItems = items
                 items = results
                 itemIndexByID.removeAll(keepingCapacity: true)
                 for (index, item) in results.enumerated() {
@@ -193,16 +200,32 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 lastStackFilter = resultsStackFilter
                 lastStackColor = activeStackColor
                 collectionView.clearHover()
-                collectionView.reloadData()
-                if filterChanged && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                    cascadeVisibleCards(in: collectionView, advancing: resultsStackAdvances)
+
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let canAnimateIncremental = !filterChanged && !queryChanged
+                    && !previousItems.isEmpty && !results.isEmpty
+                    && collectionView.window?.isVisible == true && !reduceMotion
+                if canAnimateIncremental && applyIncrementalUpdate(
+                    from: previousItems, to: results, in: collectionView)
+                {
+                    // Animated batch insert/remove pushed existing cards cleanly sideways.
+                } else {
+                    collectionView.reloadData()
+                    if filterChanged && !reduceMotion {
+                        cascadeVisibleCards(in: collectionView, advancing: resultsStackAdvances)
+                    }
                 }
                 queueThumbnailPrefetch()
             } else if appearanceChanged {
                 lastStackColor = activeStackColor
                 reconfigureVisibleCards(in: collectionView)
-            } else if selectionChanged {
-                updateVisibleSelection(in: collectionView)
+            } else {
+                if selectionChanged {
+                    updateVisibleSelection(in: collectionView)
+                }
+                if commandChanged {
+                    updateVisibleCommandBadges(in: collectionView, animated: true)
+                }
             }
 
             if lastScroll != scroll {
@@ -211,6 +234,67 @@ struct ClipboardCardShelf: NSViewRepresentable {
             }
 
             reportSelectedCardFrame(in: collectionView)
+        }
+
+        /// Animates small insertions/removals so newly copied items physically push existing cards
+        /// to the right ("挤出去") instead of snapping in place.
+        private func applyIncrementalUpdate(
+            from previous: [ClipboardItem], to current: [ClipboardItem],
+            in collectionView: ClipboardShelfCollectionView
+        ) -> Bool {
+            let diff = current.map(\.id).difference(from: previous.map(\.id))
+            guard !diff.isEmpty, diff.count <= 16 else { return false }
+
+            var removals = Set<IndexPath>()
+            var insertions = Set<IndexPath>()
+            for change in diff {
+                switch change {
+                case .remove(let offset, _, _):
+                    removals.insert(IndexPath(item: offset, section: 0))
+                case .insert(let offset, _, _):
+                    insertions.insert(IndexPath(item: offset, section: 0))
+                }
+            }
+
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.28
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                collectionView.animator().performBatchUpdates({
+                    if !removals.isEmpty { collectionView.deleteItems(at: removals) }
+                    if !insertions.isEmpty { collectionView.insertItems(at: insertions) }
+                }, completionHandler: nil)
+            }, completionHandler: { [weak self, weak collectionView] in
+                MainActor.assumeIsolated {
+                    guard let self, let collectionView else { return }
+                    self.updateVisibleSelection(in: collectionView)
+                    self.updateVisibleCommandBadges(in: collectionView, animated: false)
+                    self.reportSelectedCardFrame(in: collectionView)
+                }
+            })
+
+            collectionView.layoutSubtreeIfNeeded()
+            for indexPath in insertions {
+                guard let cardItem = collectionView.item(at: indexPath),
+                    let layer = cardItem.view.layer
+                else { continue }
+                let opacity = CASpringAnimation(keyPath: "opacity")
+                opacity.mass = 1
+                opacity.stiffness = 480
+                opacity.damping = 34
+                opacity.fromValue = Float(0)
+                opacity.toValue = Float(1)
+                opacity.duration = opacity.settlingDuration
+                let slide = CASpringAnimation(keyPath: "transform")
+                slide.mass = 1
+                slide.stiffness = 400
+                slide.damping = 32
+                slide.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(-26, 0, 0))
+                slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                slide.duration = slide.settlingDuration
+                layer.add(opacity, forKey: "cardInsert.opacity")
+                layer.add(slide, forKey: "cardInsert.slide")
+            }
+            return true
         }
 
         // MARK: - NSCollectionViewDataSource
@@ -237,6 +321,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 stackColor: activeStackColor,
                 selected: entry.id == selectedID,
                 hovered: isHovered,
+                commandHeld: commandHeld,
                 query: query,
                 imageURL: store?.imageURL(for: entry),
                 locale: locale,
@@ -290,11 +375,22 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     stackColor: activeStackColor,
                     selected: entry.id == selectedID,
                     hovered: collectionView.hoveredIndex == indexPath.item,
+                    commandHeld: commandHeld,
                     query: query,
                     imageURL: store?.imageURL(for: entry),
                     locale: locale,
                     store: store
                 )
+            }
+        }
+
+        private func updateVisibleCommandBadges(
+            in collectionView: ClipboardShelfCollectionView, animated: Bool
+        ) {
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem else { continue }
+                cardItem.cardView.updateIndexBadge(
+                    index: indexPath.item, commandHeld: commandHeld, animated: animated)
             }
         }
 

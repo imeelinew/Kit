@@ -332,15 +332,34 @@ enum PaletteNativeMenu {
             }
         }
 
+        let adjustedAnchor = unclampedAboveScreenBottom(
+            anchorPoint, menuHeight: menu.size.height, in: contentView, panel: panel)
+
         core.performWithNativeMenu {
             _ = withExtendedLifetime(retainedTargets) {
-                menu.popUp(positioning: nil, at: anchorPoint, in: contentView)
+                menu.popUp(positioning: nil, at: adjustedAnchor, in: contentView)
             }
         }
 
         if panel.isVisible && !vm.isNamingStack {
             panel.makeKey()
         }
+    }
+
+    /// Ensures the full native menu fits vertically above the bottom screen edge so right-clicking
+    /// the upper half of a bottom-shelf card never squishes the menu into a folded scroll list.
+    private static func unclampedAboveScreenBottom(
+        _ point: NSPoint, menuHeight: CGFloat, in view: NSView, panel: NSPanel
+    ) -> NSPoint {
+        guard menuHeight > 0 else { return point }
+        let inWindow = view.convert(point, to: nil)
+        let inScreen = panel.convertPoint(toScreen: inWindow)
+        let screenMinY = (panel.screen ?? NSScreen.main)?.frame.minY ?? 0
+        let requiredTopY = screenMinY + menuHeight + 16
+        guard inScreen.y < requiredTopY else { return point }
+        let raisedScreen = NSPoint(x: inScreen.x, y: requiredTopY)
+        let raisedWindow = panel.convertPoint(fromScreen: raisedScreen)
+        return view.convert(raisedWindow, from: nil)
     }
 
     private static func appKitPoint(fromFlipped point: CGPoint, in view: NSView) -> NSPoint {
