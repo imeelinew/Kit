@@ -148,9 +148,8 @@ struct RootPaletteView: View {
         }
     }
 
-    @ViewBuilder
     private var searchControl: some View {
-        let content = HStack(spacing: 6) {
+        HStack(spacing: searchActive ? 6 : 0) {
             Button(action: {
                 if searchActive && isQueryEmpty {
                     vm.isSearchExpanded = false
@@ -187,20 +186,23 @@ struct RootPaletteView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 2)
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, searchActive ? 10 : 3)
+        .padding(.horizontal, searchActive ? 10 : 1)
         .frame(height: 30)
+        .background {
+            if searchActive {
+                Capsule()
+                    .fill(.clear)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .transition(.opacity)
+            }
+        }
         .contentShape(Capsule())
         .background(AnchorResolver { view in
             (view.window as? PalettePanel)?.registerSearchPillView(view)
         })
-
-        if searchActive {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content
-        }
     }
 
     private var typeFilterControl: some View {

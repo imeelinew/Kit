@@ -9,6 +9,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var presentationTask: Task<Void, Never>?
     private var presentationID = UUID()
     private(set) var isPresenting = false
+    private(set) var isDismissing = false
     private var hiding = false
     private var modalAlertDepth = 0
     var isTrackingNativeMenu = false
@@ -24,7 +25,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    var isVisible: Bool { (panel?.isVisible ?? false) && !isDismissing }
     var activePanel: PalettePanel? { panel }
 
     var pasteTargetApp: NSRunningApplication? {
@@ -72,6 +73,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         }
 
         let panel = ensurePanel()
+        isDismissing = false
+        panel.ignoresMouseEvents = false
         let request = UUID()
         presentationID = request
         isPresenting = true
@@ -141,20 +144,50 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func hide(restoreFocus: Bool) {
-        if hiding { return }
+        if hiding || isDismissing { return }
         hiding = true
         defer { hiding = false }
-        presentationID = UUID()
+        let request = UUID()
+        presentationID = request
         presentationTask?.cancel()
         presentationTask = nil
         isPresenting = false
         sharePicker?.close()
-        // AppKit can redraw the parent while a popover closes or restores focus. Mask it
-        // before any teardown, and keep it masked until show() has prepared the next frame.
-        panel?.alphaValue = 0
         core.palette.imageQuickLookOpen = false
         core.palette.quickLookOpen = false
         ImageQuickLook.close(immediately: true)
+
+        if restoreFocus { restorePreviousFocus() }
+
+        guard let panel, panel.isVisible,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            finishHideTeardown(panel: panel, request: request)
+            return
+        }
+
+        isDismissing = true
+        panel.ignoresMouseEvents = true
+        let endFrame = panel.frame.offsetBy(dx: 0, dy: -64)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0, 0.67, 0)
+            panel.animator().setFrame(endFrame, display: true)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self, weak panel] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationID == request else { return }
+                self.finishHideTeardown(panel: panel, request: request)
+            }
+        })
+    }
+
+    private func finishHideTeardown(panel: PalettePanel?, request: UUID) {
+        isDismissing = false
+        panel?.ignoresMouseEvents = false
+        // AppKit can redraw the parent while a popover closes or restores focus. Mask it
+        // before any teardown, and keep it masked until show() has prepared the next frame.
+        panel?.alphaValue = 0
         if let panel, panel.isVisible {
             panel.orderOut(nil)
         }
@@ -169,17 +202,15 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         detachedContentView?.layoutSubtreeIfNeeded()
         ClipboardPreviewPayload.purgeSessionCaches()
         // Let orderOut and popover teardown finish before reattaching the empty hidden tree
-        let request = presentationID
         DispatchQueue.main.async { [weak self, weak panel] in
             guard let self, let panel, self.panel === panel,
-                presentationID == request, !isVisible, !isPresenting,
-                let contentView = detachedContentView
+                self.presentationID == request, !self.isVisible, !self.isPresenting, !self.isDismissing,
+                let contentView = self.detachedContentView
             else { return }
             panel.contentView = contentView
-            detachedContentView = nil
+            self.detachedContentView = nil
             contentView.layoutSubtreeIfNeeded()
         }
-        if restoreFocus { restorePreviousFocus() }
     }
 
     private func restorePreviousFocus() {
@@ -191,7 +222,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil else {
+        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil else {
             return
         }
         // Keep the shelf open when focus moves into a child Quick Look popover.
