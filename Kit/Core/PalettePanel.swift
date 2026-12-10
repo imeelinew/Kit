@@ -1,6 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
+import QuartzCore
 import SwiftUI
+
+extension NSPasteboard.PasteboardType {
+    static let kitClipboardItemID = NSPasteboard.PasteboardType("com.eli.kit.clipboard-item-id")
+}
 
 @MainActor
 protocol PaletteHoverHandling: AnyObject {
@@ -25,6 +30,9 @@ final class PalettePanel: NSPanel {
             }
             paletteViewModel?.onSearchQueryChanged = { [weak self] in
                 self?.beginKeyboardSelection()
+            }
+            paletteViewModel?.onLaunchStackFlight = { [weak self] request in
+                self?.flightOverlay?.launch(request)
             }
         }
     }
@@ -71,10 +79,29 @@ final class PalettePanel: NSPanel {
     private weak var typeFilterPillView: NSView?
     private weak var stackNamePillView: NSView?
     private weak var glassView: NSGlassEffectView?
+    private weak var flightOverlay: StackFlightOverlayView?
     private var pendingSearchFocusRequest: UUID?
+    private var isRetreatedForExternalDrag = false
+    var isDraggingCard = false
 
     /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
     var glassSurfaceView: NSView? { glassView }
+
+    func setExternalDragRetreat(_ retreated: Bool) {
+        guard isRetreatedForExternalDrag != retreated else { return }
+        isRetreatedForExternalDrag = retreated
+        ignoresMouseEvents = retreated
+        let targetAlpha: CGFloat = retreated ? 0 : 1
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            alphaValue = targetAlpha
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = retreated ? 0.14 : 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.animator().alphaValue = targetAlpha
+            }
+        }
+    }
 
     func registerSearchPillView(_ view: NSView) { searchPillView = view }
     func registerTypeFilterPillView(_ view: NSView) { typeFilterPillView = view }
@@ -150,6 +177,9 @@ final class PalettePanel: NSPanel {
 
     override func orderOut(_ sender: Any?) {
         paletteViewModel?.isCommandHeld = false
+        isDraggingCard = false
+        isRetreatedForExternalDrag = false
+        flightOverlay?.clearActiveFlights()
         super.orderOut(sender)
     }
 
@@ -569,7 +599,10 @@ final class PalettePanel: NSPanel {
         glass.contentView = hosting
         glassView = glass
 
-        let shell = ShelfGlassContainerView(frame: frame, glassView: glass)
+        let overlay = StackFlightOverlayView(frame: .zero)
+        flightOverlay = overlay
+
+        let shell = ShelfGlassContainerView(frame: frame, glassView: glass, flightOverlay: overlay)
         shell.autoresizingMask = [.width, .height]
         contentView = shell
     }
@@ -580,14 +613,18 @@ final class PalettePanel: NSPanel {
 
 private final class ShelfGlassContainerView: NSView {
     private let glassView: NSGlassEffectView
+    private let flightOverlay: StackFlightOverlayView
 
-    init(frame: NSRect, glassView: NSGlassEffectView) {
+    init(frame: NSRect, glassView: NSGlassEffectView, flightOverlay: StackFlightOverlayView) {
         self.glassView = glassView
+        self.flightOverlay = flightOverlay
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(glassView)
+        addSubview(flightOverlay)
+        registerForDraggedTypes([.kitClipboardItemID])
     }
 
     @available(*, unavailable)
@@ -598,11 +635,189 @@ private final class ShelfGlassContainerView: NSView {
         let padX = Theme.Size.panelShadowPadHorizontal
         let padTop = Theme.Size.panelShadowPadTop
         let padBottom = Theme.Size.panelShadowPadBottom
-        glassView.frame = NSRect(
+        let glassFrame = NSRect(
             x: padX,
             y: padBottom,
             width: max(1, bounds.width - padX * 2),
             height: max(1, bounds.height - padTop - padBottom))
+        glassView.frame = glassFrame
+        flightOverlay.frame = glassFrame
+    }
+
+    // MARK: - NSDraggingDestination (Drop cards onto top-bar Stack tabs)
+
+    private var viewModel: PaletteViewModel? {
+        (window as? PalettePanel)?.paletteViewModel
+    }
+
+    private func flippedSurfacePoint(from draggingInfo: NSDraggingInfo) -> CGPoint {
+        let local = glassView.convert(draggingInfo.draggingLocation, from: nil)
+        return CGPoint(x: local.x, y: glassView.bounds.height - local.y)
+    }
+
+    private func hitStackID(at surfacePoint: CGPoint) -> ClipboardStack.ID? {
+        viewModel?.stackID(atSurfacePoint: surfacePoint, inset: -8)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingPasteboard.string(forType: .kitClipboardItemID) != nil else {
+            viewModel?.hoveredDropStackID = nil
+            return []
+        }
+        let point = flippedSurfacePoint(from: sender)
+        let hit = hitStackID(at: point)
+        if viewModel?.hoveredDropStackID != hit {
+            viewModel?.hoveredDropStackID = hit
+        }
+        return hit != nil ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        viewModel?.hoveredDropStackID = nil
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        viewModel?.hoveredDropStackID = nil
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let point = flippedSurfacePoint(from: sender)
+        return hitStackID(at: point) != nil
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let vm = viewModel else { return false }
+        let point = flippedSurfacePoint(from: sender)
+        defer { vm.hoveredDropStackID = nil }
+        guard let targetStackID = hitStackID(at: point),
+            let rawID = sender.draggingPasteboard.string(forType: .kitClipboardItemID),
+            let itemID = UUID(uuidString: rawID)
+        else { return false }
+
+        // Anchor the final swoop from the drop point itself so the dropped card snaps into the pill.
+        let dropSize: CGFloat = 96
+        let dropRect = CGRect(
+            x: point.x - dropSize / 2,
+            y: point.y - dropSize / 2,
+            width: dropSize,
+            height: dropSize)
+        vm.assignItem(id: itemID, to: targetStackID, fromSurfaceRect: dropRect)
+        return true
+    }
+}
+
+/// Pure Core Animation overlay that glides a snapshot of a card along a buoyant curved arc
+/// into its destination Stack pill at 120fps without triggering SwiftUI layout passes.
+private final class StackFlightOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func clearActiveFlights() {
+        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+    }
+
+    func launch(_ request: PaletteViewModel.StackFlightRequest) {
+        guard let hostLayer = layer else { return }
+
+        let startRect = request.startFrameInSurface
+        let startCenter = CGPoint(x: startRect.midX, y: startRect.midY)
+        let targetCenter = CGPoint(
+            x: request.targetFrameInSurface.midX,
+            y: request.targetFrameInSurface.midY)
+
+        let cardLayer = CALayer()
+        cardLayer.bounds = CGRect(origin: .zero, size: startRect.size)
+        cardLayer.position = startCenter
+        cardLayer.contents = request.snapshot
+        cardLayer.contentsGravity = .resizeAspectFill
+        cardLayer.cornerRadius = Theme.Radius.card
+        cardLayer.cornerCurve = .continuous
+        cardLayer.masksToBounds = false
+        cardLayer.borderWidth = 1.5
+        cardLayer.borderColor = request.accentColor.withAlphaComponent(0.75).cgColor
+        cardLayer.shadowColor = NSColor.black.cgColor
+        cardLayer.shadowOpacity = 0.24
+        cardLayer.shadowRadius = 14
+        cardLayer.shadowOffset = CGSize(width: 0, height: 6)
+
+        // Wrap image inside an inner clipped layer so rounded corners and drop shadow coexist cleanly.
+        let imageLayer = CALayer()
+        imageLayer.frame = cardLayer.bounds
+        imageLayer.contents = request.snapshot
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.cornerRadius = Theme.Radius.card
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
+        cardLayer.contents = nil
+        cardLayer.addSublayer(imageLayer)
+
+        hostLayer.addSublayer(cardLayer)
+
+        let duration: CFTimeInterval = 0.34
+        let dx = targetCenter.x - startCenter.x
+        let gatherPoint = CGPoint(
+            x: startCenter.x + dx * 0.24,
+            y: min(startCenter.y - 26, max(targetCenter.y + 42, startCenter.y - 46)))
+        let controlPoint = CGPoint(
+            x: startCenter.x + dx * 0.68,
+            y: targetCenter.y + 18)
+
+        let path = CGMutablePath()
+        path.move(to: startCenter)
+        path.addCurve(to: targetCenter, control1: gatherPoint, control2: controlPoint)
+
+        let positionAnim = CAKeyframeAnimation(keyPath: "position")
+        positionAnim.path = path
+        positionAnim.calculationMode = .paced
+        positionAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.0, 0.18, 1.0)
+
+        let tiltAngle: CGFloat = dx >= 0 ? 0.09 : -0.09
+        let scaleAnim = CAKeyframeAnimation(keyPath: "transform")
+        scaleAnim.values = [
+            NSValue(caTransform3D: CATransform3DIdentity),
+            NSValue(caTransform3D: CATransform3DConcat(
+                CATransform3DMakeScale(0.56, 0.56, 1),
+                CATransform3DMakeRotation(tiltAngle, 0, 0, 1))),
+            NSValue(caTransform3D: CATransform3DConcat(
+                CATransform3DMakeScale(0.14, 0.14, 1),
+                CATransform3DMakeRotation(tiltAngle * 0.35, 0, 0, 1))),
+        ]
+        scaleAnim.keyTimes = [0, 0.28, 1.0]
+        scaleAnim.timingFunctions = [
+            CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+            CAMediaTimingFunction(controlPoints: 0.32, 0, 0.2, 1),
+        ]
+
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [Float(1.0), Float(0.96), Float(0.92), Float(0.0)]
+        opacityAnim.keyTimes = [0, 0.28, 0.78, 1.0]
+
+        let group = CAAnimationGroup()
+        group.animations = [positionAnim, scaleAnim, opacityAnim]
+        group.duration = duration
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            cardLayer.removeFromSuperlayer()
+        }
+        cardLayer.add(group, forKey: "stackGlideFlight")
+        CATransaction.commit()
     }
 }
 

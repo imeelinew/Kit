@@ -40,6 +40,8 @@ struct RootPaletteView: View {
                         selectedID: vm.selectedID,
                         commandHeld: vm.isCommandHeld,
                         holdToPaste: settings.holdToPaste,
+                        stackMembershipVersion: store.stackMembershipVersion,
+                        pasteFlashEvent: vm.pasteFlashEvent,
                         query: vm.query,
                         scroll: vm.scrollIntent,
                         interactionEnabled: !vm.menuOpen && !vm.quickLookOpen && vm.searchReady,
@@ -56,11 +58,34 @@ struct RootPaletteView: View {
                         onSelectedFrameChange: { frame in
                             vm.selectedCardFrame = frame
                         },
+                        onRegisterSnapshotProvider: { provider in
+                            vm.cardSnapshotProvider = provider
+                        },
+                        onExternalDragCompleted: { itemID in
+                            vm.recordExternalDragSuccess(for: itemID)
+                            vm.dismissShelfAfterExternalDrag()
+                        },
                         onLoadMore: { vm.loadMoreResults() }
                     )
                     .transition(.opacity)
                 }
             }
+            .overlay(alignment: .top) {
+                if let toast = vm.keepOpenPasteFeedback {
+                    KeepOpenPasteToast(
+                        feedback: toast,
+                        locale: settings.language.locale
+                    )
+                    .padding(.top, 4)
+                    .allowsHitTesting(false)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.92)).combined(with: .offset(y: -4))
+                    )
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: vm.keepOpenPasteFeedback != nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : Theme.Motion.content, value: clips.isEmpty)
         }
@@ -221,17 +246,21 @@ struct RootPaletteView: View {
             StackTabPill(
                 title: AppLocalization.string("Clipboard", locale: settings.language.locale),
                 isSelected: vm.stackFilter == nil,
-                hasUnread: store.unreadStacks.contains(nil) && vm.stackFilter != nil,
+                unreadCount: vm.stackFilter != nil ? store.unreadCount(for: nil) : 0,
+                accentColor: Color(nsColor: .systemBlue),
+                isDropTarget: false,
+                isBouncing: false,
                 leading: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(Color.primary)
                 },
+                onResolveAnchor: nil,
                 onTap: { vm.selectStackTab(nil) },
                 onRightClick: nil
             )
 
-            // Favorites (clean text, default yellow headers, no icon/color picker) & User Stacks
+            // Favorites (yellow star + yellow headers) & User Stacks
             ForEach(store.stacks) { stack in
                 if vm.stackNameEdit == .rename(stack.id) {
                     InlineStackNamePill(
@@ -245,7 +274,12 @@ struct RootPaletteView: View {
                     StackTabPill(
                         title: stack.displayName(locale: settings.language.locale),
                         isSelected: vm.stackFilter == stack.id,
-                        hasUnread: store.unreadStacks.contains(stack.id) && vm.stackFilter != stack.id,
+                        unreadCount: vm.stackFilter != stack.id ? store.unreadCount(for: stack.id) : 0,
+                        accentColor: stack.isFavorites
+                            ? ClipboardStackColor.amber.swiftUIColor
+                            : stack.color.swiftUIColor,
+                        isDropTarget: vm.hoveredDropStackID == stack.id,
+                        isBouncing: vm.bouncingStackID == stack.id,
                         leading: {
                             if stack.isFavorites {
                                 Image(systemName: "star.fill")
@@ -256,6 +290,9 @@ struct RootPaletteView: View {
                                     .fill(stack.color.swiftUIColor)
                                     .frame(width: 8.5, height: 8.5)
                             }
+                        },
+                        onResolveAnchor: { view in
+                            vm.registerStackTabView(view, for: stack.id)
                         },
                         onTap: { vm.selectStackTab(stack.id) },
                         onRightClick: stack.isFavorites ? nil : { point in
@@ -283,11 +320,21 @@ struct RootPaletteView: View {
 private struct StackTabPill<Leading: View>: View {
     let title: String
     let isSelected: Bool
-    let hasUnread: Bool
+    let unreadCount: Int
+    let accentColor: Color
+    let isDropTarget: Bool
+    let isBouncing: Bool
     @ViewBuilder let leading: () -> Leading
+    let onResolveAnchor: ((NSView) -> Void)?
     let onTap: () -> Void
     let onRightClick: ((CGPoint) -> Void)?
     @State private var hovered = false
+
+    private var activeScale: CGFloat {
+        if isDropTarget { return 1.08 }
+        if isBouncing { return 1.07 }
+        return 1.0
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -297,20 +344,34 @@ private struct StackTabPill<Leading: View>: View {
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
-                    .overlay(alignment: .topTrailing) {
-                        if hasUnread {
-                            Circle()
+                if unreadCount > 0 {
+                    Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, unreadCount >= 10 ? 4.5 : 0)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(
+                            Capsule(style: .continuous)
                                 .fill(Color(nsColor: .systemBlue))
-                                .frame(width: 5.5, height: 5.5)
-                                .offset(x: 6, y: -1)
-                        }
-                    }
+                        )
+                        .contentTransition(.numericText())
+                        .transition(.scale(scale: 0.35).combined(with: .opacity))
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, unreadCount > 0 ? 8 : 12)
             .frame(height: 30)
             .background {
-                if !isSelected && hovered {
+                if isDropTarget {
+                    Capsule().fill(accentColor.opacity(0.18))
+                } else if !isSelected && hovered {
                     Capsule().fill(Color.primary.opacity(0.055))
+                }
+            }
+            .overlay {
+                if isDropTarget {
+                    Capsule()
+                        .strokeBorder(accentColor.opacity(0.75), lineWidth: 1.5)
                 }
             }
             .contentShape(Capsule())
@@ -322,7 +383,52 @@ private struct StackTabPill<Leading: View>: View {
                 RightClickCatcher(onRightClick: onRightClick)
             }
         }
-        .glassEffect(isSelected ? .regular.interactive() : .identity, in: Capsule())
+        .background {
+            if let onResolveAnchor {
+                AnchorResolver(onResolve: onResolveAnchor)
+            }
+        }
+        .glassEffect(isSelected || isDropTarget ? .regular.interactive() : .identity, in: Capsule())
+        .scaleEffect(activeScale)
+        .animation(.spring(response: 0.24, dampingFraction: 0.68), value: isDropTarget)
+        .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isBouncing)
+        .animation(.spring(response: 0.26, dampingFraction: 0.78), value: unreadCount)
+    }
+}
+
+private struct KeepOpenPasteToast: View {
+    let feedback: PaletteViewModel.KeepOpenPasteFeedback
+    let locale: Locale
+
+    private var labelText: String {
+        if let target = feedback.targetName, !target.isEmpty {
+            return String(
+                format: AppLocalization.string("Pasted to %@", locale: locale),
+                target)
+        }
+        return AppLocalization.string("Pasted", locale: locale)
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color(red: 0.16, green: 0.78, blue: 0.36))
+            Text(labelText)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if feedback.count > 1 {
+                Text("· \(feedback.count)")
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 26)
+        .glassEffect(.regular, in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
     }
 }
 

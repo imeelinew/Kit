@@ -28,18 +28,30 @@ final class ClipboardStore {
     }
     /// Named stacks shown in the palette.
     var stacks: [ClipboardStack] = []
-    // The clipboard uses nil in the stack picker
-    private(set) var unreadStacks: Set<ClipboardStack.ID?> = []
+    // The clipboard uses nil in the stack picker. Tracks newly added unread item counts per stack.
+    private(set) var unreadStackCounts: [ClipboardStack.ID?: Int] = [:]
+    var unreadStacks: Set<ClipboardStack.ID?> { Set(unreadStackCounts.keys) }
+    private(set) var stackMembershipVersion: UInt64 = 0
     @ObservationIgnored var viewedStackID: ClipboardStack.ID? {
-        didSet { unreadStacks.remove(viewedStackID) }
+        didSet { unreadStackCounts.removeValue(forKey: viewedStackID) }
+    }
+
+    func unreadCount(for stackID: ClipboardStack.ID?) -> Int {
+        unreadStackCounts[stackID] ?? 0
     }
 
     func recordStackAddition(to stackID: ClipboardStack.ID?) {
-        if stackID != viewedStackID { unreadStacks.insert(stackID) }
+        if stackID != viewedStackID {
+            unreadStackCounts[stackID, default: 0] += 1
+        }
     }
 
     func clearStackIndicator(_ stackID: ClipboardStack.ID) {
-        unreadStacks.remove(stackID)
+        unreadStackCounts.removeValue(forKey: stackID)
+    }
+
+    func bumpStackMembershipVersion() {
+        stackMembershipVersion &+= 1
     }
 
     var imageTextIndexState: ImageTextIndexState = .none
@@ -391,8 +403,9 @@ final class ClipboardStore {
         loadedDataVersion = currentDataVersion()
         discardDeletion()
         hasDeferredHistoryUpdates = false
-        unreadStacks.removeAll()
+        unreadStackCounts.removeAll()
         stackMembership.removeAll()
+        stackMembershipVersion &+= 1
         items = []
         try? FileManager.default.removeItem(at: imagesDir)
         ImageThumbnail.removeCachedRows(in: imagesDir)

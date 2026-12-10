@@ -38,8 +38,9 @@ final class ClipboardCardView: NSView {
     private let imageBodyView = CardImageBodyView()
     private let linkBodyView = CardLinkBodyView()
 
-    // Zone 3: Floating bottom centered metadata capsule & independent Command-only circular digit badge
+    // Zone 3: Floating bottom centered metadata capsule, bottom-left stack badge & Command-only circular digit badge
     private let metaPillView = CardMetaPillView()
+    private let stackBadgeView = CardStackBadgeView()
     private let indexCircleView = CardIndexCircleView()
 
     private var representedID: ClipboardItem.ID?
@@ -48,6 +49,7 @@ final class ClipboardCardView: NSView {
     private var isHoveredCard = false
     private var isCommandHeld = false
     private var isHoldingCard = false
+    private var isImageCard = false
 
     override var isFlipped: Bool { true }
 
@@ -118,12 +120,15 @@ final class ClipboardCardView: NSView {
         bodyContainer.addSubview(linkBodyView)
 
         metaPillView.translatesAutoresizingMaskIntoConstraints = false
+        stackBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        stackBadgeView.isHidden = true
         indexCircleView.translatesAutoresizingMaskIntoConstraints = false
         indexCircleView.alphaValue = 0
 
         cardSurface.addSubview(headerContainer)
         cardSurface.addSubview(bodyContainer)
         cardSurface.addSubview(metaPillView)
+        cardSurface.addSubview(stackBadgeView)
         cardSurface.addSubview(indexCircleView)
 
         shadowContainer.addSubview(cardSurface)
@@ -194,10 +199,16 @@ final class ClipboardCardView: NSView {
             linkBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
             linkBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
-            // Perfectly centered bottom metadata capsule/label (independent of right Command circle)
+            // Perfectly centered bottom metadata capsule/label (independent of left stack dot & right Command circle)
             metaPillView.centerXAnchor.constraint(equalTo: cardSurface.centerXAnchor),
             metaPillView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
             metaPillView.widthAnchor.constraint(lessThanOrEqualTo: cardSurface.widthAnchor, constant: -76),
+
+            // Bottom-left stack membership dot / star (shown in Clipboard tab when assigned to a Stack)
+            stackBadgeView.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: 10),
+            stackBadgeView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
+            stackBadgeView.widthAnchor.constraint(equalToConstant: 20),
+            stackBadgeView.heightAnchor.constraint(equalToConstant: 20),
 
             // Independent circular digit badge anchored at bottom-right
             indexCircleView.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -10),
@@ -216,9 +227,11 @@ final class ClipboardCardView: NSView {
         isSelectedCard = false
         isHoveredCard = false
         isCommandHeld = false
+        isImageCard = false
         resetHoldImmediately()
         selectionRingView.isHidden = true
         metaPillView.isHidden = false
+        stackBadgeView.isHidden = true
         indexCircleView.alphaValue = 0
         imageBodyView.prepareForReuse()
         linkBodyView.prepareForReuse()
@@ -252,10 +265,16 @@ final class ClipboardCardView: NSView {
         isSelectedCard = selected
         isHoveredCard = hovered
         isCommandHeld = commandHeld
+        isImageCard = item.hasImagePreview
         selectionRingView.isHidden = !selected
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
         updateShadow()
+
+        updateStackMembership(
+            stack: stackColor == nil ? store?.stack(for: item.id) : nil,
+            isImage: item.hasImagePreview,
+            animated: false)
 
         // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
         let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
@@ -381,6 +400,56 @@ final class ClipboardCardView: NSView {
         isHoldingCard = false
         holdProgressRingView.finish()
         animateHoldScale(to: 1.0, duration: 0.10)
+    }
+
+    func updateStackMembership(stack: ClipboardStack?, isImage: Bool? = nil, animated: Bool) {
+        let onImage = isImage ?? isImageCard
+        stackBadgeView.configure(stack: stack, overImage: onImage, animated: animated)
+    }
+
+    func flashPasteConfirmation() {
+        holdProgressRingView.flashFullRing()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let targets: [NSView] = [shadowContainer, selectionRingView, holdProgressRingView]
+        for view in targets {
+            guard let layer = view.layer else { continue }
+            let anim = CAKeyframeAnimation(keyPath: "transform")
+            anim.values = [
+                NSValue(caTransform3D: CATransform3DIdentity),
+                NSValue(caTransform3D: Theme.Motion.scaled(layer, by: 0.976)),
+                NSValue(caTransform3D: CATransform3DIdentity),
+            ]
+            anim.keyTimes = [0, 0.35, 1.0]
+            anim.timingFunctions = [
+                CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+                CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1),
+            ]
+            anim.duration = 0.26
+            layer.add(anim, forKey: "kitPastePulse")
+        }
+    }
+
+    func snapshotImage() -> NSImage? {
+        layoutSubtreeIfNeeded()
+        let bounds = cardSurface.bounds
+        guard bounds.width > 1, bounds.height > 1,
+            let rep = cardSurface.bitmapImageRepForCachingDisplay(in: bounds)
+        else { return nil }
+        cardSurface.cacheDisplay(in: bounds, to: rep)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    func cardSurfaceFrame(in targetView: NSView?) -> CGRect {
+        let rect = cardSurface.convert(cardSurface.bounds, to: targetView)
+        guard let targetView else { return rect }
+        if targetView.isFlipped { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: targetView.bounds.height - rect.maxY,
+            width: rect.width,
+            height: rect.height)
     }
 
     private func resetHoldImmediately() {
@@ -634,6 +703,30 @@ private final class HoldProgressRingView: NSView {
 
     func finish() {
         resetImmediately()
+    }
+
+    func flashFullRing() {
+        layoutSubtreeIfNeeded()
+        isHidden = false
+        alphaValue = 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.removeAllAnimations()
+        layer?.opacity = 1
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 1
+        CATransaction.commit()
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.22 : 0.42
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+            self.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.alphaValue < 0.05 else { return }
+                self.resetImmediately()
+            }
+        })
     }
 
     func resetImmediately() {
@@ -1340,6 +1433,130 @@ private final class LinkHeroTileView: NSView {
         layer.shadowOpacity = 0.14
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: -2)
+        CATransaction.commit()
+    }
+}
+
+/// Restrained bottom-left membership indicator shown on cards in the all-history Clipboard tab
+/// whenever an entry belongs to Favorites (amber star) or a custom Stack (colored dot).
+private final class CardStackBadgeView: NSView {
+    private let backingView = NSView()
+    private let dotView = NSView()
+    private let starView = NSImageView()
+    private var currentStackID: ClipboardStack.ID?
+    private var currentColor: NSColor?
+    private var isFavorites = false
+    private var isOverImage = false
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        backingView.wantsLayer = true
+        backingView.translatesAutoresizingMaskIntoConstraints = false
+        backingView.layer?.cornerRadius = 10
+
+        dotView.wantsLayer = true
+        dotView.translatesAutoresizingMaskIntoConstraints = false
+        dotView.layer?.cornerRadius = 4.75
+
+        starView.imageScaling = .scaleProportionallyDown
+        starView.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(backingView)
+        addSubview(dotView)
+        addSubview(starView)
+
+        NSLayoutConstraint.activate([
+            backingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backingView.topAnchor.constraint(equalTo: topAnchor),
+            backingView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            dotView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dotView.widthAnchor.constraint(equalToConstant: 9.5),
+            dotView.heightAnchor.constraint(equalToConstant: 9.5),
+
+            starView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            starView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            starView.widthAnchor.constraint(equalToConstant: 12.5),
+            starView.heightAnchor.constraint(equalToConstant: 12.5),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    func configure(stack: ClipboardStack?, overImage: Bool, animated: Bool) {
+        guard let stack else {
+            currentStackID = nil
+            currentColor = nil
+            isHidden = true
+            toolTip = nil
+            return
+        }
+
+        let changed = currentStackID != stack.id || isHidden
+        currentStackID = stack.id
+        isFavorites = stack.isFavorites
+        currentColor = stack.isFavorites ? ClipboardStackColor.amber.nsColor : stack.color.nsColor
+        isOverImage = overImage
+        isHidden = false
+        toolTip = stack.name
+
+        dotView.isHidden = isFavorites
+        starView.isHidden = !isFavorites
+        if isFavorites {
+            starView.image = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(
+                    .init(pointSize: 11.5, weight: .semibold)
+                        .applying(.init(hierarchicalColor: ClipboardStackColor.amber.nsColor)))
+        }
+        applyColors()
+
+        if animated && changed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            let layer
+        {
+            let pop = CASpringAnimation(keyPath: "transform")
+            pop.mass = 0.8
+            pop.stiffness = 520
+            pop.damping = 22
+            pop.fromValue = NSValue(caTransform3D: Theme.Motion.scaled(layer, by: 0.25))
+            pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            pop.duration = pop.settlingDuration
+            layer.add(pop, forKey: "stackBadgePop")
+        }
+    }
+
+    private func applyColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if isOverImage {
+            backingView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.56).cgColor
+            backingView.layer?.borderWidth = 0.5
+            backingView.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        } else {
+            backingView.layer?.backgroundColor = NSColor.clear.cgColor
+            backingView.layer?.borderWidth = 0
+        }
+        if let color = currentColor {
+            dotView.layer?.backgroundColor = color.cgColor
+            dotView.layer?.borderWidth = isOverImage ? 1.0 : 0.5
+            dotView.layer?.borderColor = (isOverImage
+                ? NSColor.white.withAlphaComponent(0.85)
+                : (isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.10))
+            ).cgColor
+        }
         CATransaction.commit()
     }
 }

@@ -217,7 +217,9 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil else {
+        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil,
+            panel?.isDraggingCard != true
+        else {
             return
         }
         // Keep the shelf open when focus moves into a child Quick Look popover.

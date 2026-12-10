@@ -157,6 +157,36 @@ final class PaletteViewModel {
     var quickLookOpen = false
     /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
     var isCommandHeld = false
+    /// Stack pill currently highlighted as an active card drag-drop target.
+    var hoveredDropStackID: ClipboardStack.ID?
+    /// Stack pill currently performing a spring receive-bounce after an item glides in.
+    private(set) var bouncingStackID: ClipboardStack.ID?
+    private(set) var bouncingNonce: UInt64 = 0
+    /// Restrained confirmation toast for Shift keep-open paste (e.g. when shelf covers Terminal).
+    private(set) var keepOpenPasteFeedback: KeepOpenPasteFeedback?
+    /// Per-card green confirmation pulse triggered on Shift keep-open paste.
+    private(set) var pasteFlashEvent: PasteFlashEvent?
+
+    struct StackFlightRequest {
+        let itemID: ClipboardItem.ID
+        let targetStackID: ClipboardStack.ID
+        let startFrameInSurface: CGRect
+        let targetFrameInSurface: CGRect
+        let snapshot: NSImage
+        let accentColor: NSColor
+    }
+
+    struct KeepOpenPasteFeedback: Equatable {
+        let id: UUID
+        let itemID: ClipboardItem.ID
+        let targetName: String?
+        let count: Int
+    }
+
+    struct PasteFlashEvent: Equatable {
+        let itemID: ClipboardItem.ID
+        let nonce: UInt64
+    }
 
     var isNamingStack: Bool { stackNameEdit != nil }
 
@@ -225,6 +255,43 @@ final class PaletteViewModel {
     @ObservationIgnored var onMenuOpenChanged: ((Bool) -> Void)?
     @ObservationIgnored var onSearchFocusRequested: (() -> Void)?
     @ObservationIgnored var onSearchQueryChanged: (() -> Void)?
+    @ObservationIgnored private var stackTabViewAnchors: [ClipboardStack.ID: WeakViewBox] = [:]
+    @ObservationIgnored var cardSnapshotProvider: ((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?
+    @ObservationIgnored var onLaunchStackFlight: ((StackFlightRequest) -> Void)?
+
+    private final class WeakViewBox {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    func registerStackTabView(_ view: NSView, for stackID: ClipboardStack.ID) {
+        stackTabViewAnchors[stackID] = WeakViewBox(view)
+    }
+
+    func stackTabFrameInSurface(for stackID: ClipboardStack.ID) -> CGRect? {
+        guard let view = stackTabViewAnchors[stackID]?.view,
+            let panel = view.window as? PalettePanel,
+            let surface = panel.glassSurfaceView,
+            !view.isHiddenOrHasHiddenAncestor,
+            view.bounds.width > 1, view.bounds.height > 1
+        else { return nil }
+        let rect = view.convert(view.bounds, to: surface)
+        return CGRect(
+            x: rect.minX,
+            y: surface.bounds.height - rect.maxY,
+            width: rect.width,
+            height: rect.height)
+    }
+
+    func stackID(atSurfacePoint point: CGPoint, inset: CGFloat = -8) -> ClipboardStack.ID? {
+        for stack in core.clipboardStore.stacks {
+            guard let frame = stackTabFrameInSurface(for: stack.id) else { continue }
+            if frame.insetBy(dx: inset, dy: inset).contains(point) {
+                return stack.id
+            }
+        }
+        return nil
+    }
 
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
@@ -232,6 +299,8 @@ final class PaletteViewModel {
     private static let peekHoverExitDuration: Duration = .milliseconds(220)
     @ObservationIgnored private var lastNotifiedMenuOpen = false
     @ObservationIgnored private var peekDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var bounceClearTask: Task<Void, Never>?
+    @ObservationIgnored private var keepOpenToastTask: Task<Void, Never>?
     @ObservationIgnored private var isPeekHovered = false
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var normalizedQuery = ""
@@ -397,6 +466,94 @@ final class PaletteViewModel {
         perform(.delete(item))
     }
 
+    /// Assigns an item to a Stack and plays the card-to-Stack glide flight + target pill bounce.
+    func assignItem(
+        _ item: ClipboardItem,
+        to stackID: ClipboardStack.ID,
+        fromSurfaceRect: CGRect? = nil,
+        snapshot: NSImage? = nil
+    ) {
+        guard core.clipboardStore.stackID(for: item.id) != stackID else { return }
+        let captured = cardSnapshotProvider?(item.id)
+        let startRect = fromSurfaceRect ?? captured?.frameInSurface
+        let flightImage = snapshot ?? captured?.image
+        let targetRect = stackTabFrameInSurface(for: stackID)
+        let accentColor = core.clipboardStore.stacks.first(where: { $0.id == stackID })?.color.nsColor
+            ?? .systemBlue
+
+        guard core.clipboardStore.assign(item.id, to: stackID) else { return }
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduceMotion, let startRect, !startRect.isEmpty, let targetRect, !targetRect.isEmpty,
+            let flightImage
+        {
+            onLaunchStackFlight?(
+                StackFlightRequest(
+                    itemID: item.id,
+                    targetStackID: stackID,
+                    startFrameInSurface: startRect,
+                    targetFrameInSurface: targetRect,
+                    snapshot: flightImage,
+                    accentColor: accentColor
+                )
+            )
+            scheduleStackBounce(stackID, delay: .milliseconds(310))
+        } else {
+            scheduleStackBounce(stackID, delay: .zero)
+        }
+    }
+
+    func assignItem(
+        id itemID: ClipboardItem.ID,
+        to stackID: ClipboardStack.ID,
+        fromSurfaceRect: CGRect? = nil,
+        snapshot: NSImage? = nil
+    ) {
+        guard let item = item(withID: itemID) else { return }
+        assignItem(item, to: stackID, fromSurfaceRect: fromSurfaceRect, snapshot: snapshot)
+    }
+
+    func recordKeepOpenPasteSuccess(itemID: ClipboardItem.ID, targetName: String?) {
+        keepOpenToastTask?.cancel()
+        let nextCount = (keepOpenPasteFeedback?.count ?? 0) + 1
+        keepOpenPasteFeedback = KeepOpenPasteFeedback(
+            id: UUID(),
+            itemID: itemID,
+            targetName: targetName,
+            count: nextCount)
+        pasteFlashEvent = PasteFlashEvent(
+            itemID: itemID,
+            nonce: (pasteFlashEvent?.nonce ?? 0) &+ 1)
+        keepOpenToastTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1050)) } catch { return }
+            self?.keepOpenPasteFeedback = nil
+        }
+    }
+
+    func recordExternalDragSuccess(for itemID: ClipboardItem.ID) {
+        core.clipboardStore.recordHistoryAction(id: itemID, deferPublication: false)
+    }
+
+    func dismissShelfAfterExternalDrag() {
+        core.hidePalette(restoreFocus: false)
+    }
+
+    private func scheduleStackBounce(_ stackID: ClipboardStack.ID, delay: Duration) {
+        bounceClearTask?.cancel()
+        bounceClearTask = Task { [weak self] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            guard let self else { return }
+            self.bouncingStackID = stackID
+            self.bouncingNonce &+= 1
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            if self.bouncingStackID == stackID {
+                self.bouncingStackID = nil
+            }
+        }
+    }
+
     func confirmDeleteStack(_ stack: ClipboardStack) {
         confirmDelete(stack)
     }
@@ -467,6 +624,14 @@ final class PaletteViewModel {
         quickLookOpen = false
         isSearchExpanded = false
         isCommandHeld = false
+        hoveredDropStackID = nil
+        bouncingStackID = nil
+        keepOpenPasteFeedback = nil
+        pasteFlashEvent = nil
+        bounceClearTask?.cancel()
+        bounceClearTask = nil
+        keepOpenToastTask?.cancel()
+        keepOpenToastTask = nil
         if !query.isEmpty { query = "" }
     }
 
@@ -706,7 +871,7 @@ final class PaletteViewModel {
             if currentStack == ClipboardStack.favoritesID {
                 if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
             } else {
-                core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
+                assignItem(item, to: ClipboardStack.favoritesID)
             }
         case .cycleStack(let delta):
             guard !isNamingStack else { return true }
@@ -819,12 +984,12 @@ final class PaletteViewModel {
             core.revealClipboardItem(item)
         case .addToFavorites(let item):
             closeMenu()
-            core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
+            assignItem(item, to: ClipboardStack.favoritesID)
         case .addToStack(let item):
             openMenu(.addToStack(item.id))
         case .assignToStack(let item, let stack):
             closeMenu()
-            core.clipboardStore.assign(item.id, to: stack.id)
+            assignItem(item, to: stack.id)
         case .removeFromFavorites(let item), .removeFromStack(let item):
             closeMenu()
             if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }

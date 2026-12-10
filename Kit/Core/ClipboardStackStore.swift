@@ -6,20 +6,29 @@ extension ClipboardStore {
         stackMembership[itemID]
     }
 
+    func stack(for itemID: ClipboardItem.ID) -> ClipboardStack? {
+        guard let stackID = stackMembership[itemID] else { return nil }
+        return stacks.first { $0.id == stackID }
+    }
+
     /// Moves an item into `stackID`, leaving any stack it was in before.
-    func assign(_ itemID: ClipboardItem.ID, to stackID: ClipboardStack.ID) {
-        guard stacks.contains(where: { $0.id == stackID }) else { return }
-        guard stackMembership[itemID] != stackID else { return }
-        guard writeMembership(itemID, stackID: stackID) else { return }
+    @discardableResult
+    func assign(_ itemID: ClipboardItem.ID, to stackID: ClipboardStack.ID) -> Bool {
+        guard stacks.contains(where: { $0.id == stackID }) else { return false }
+        guard stackMembership[itemID] != stackID else { return false }
+        guard writeMembership(itemID, stackID: stackID) else { return false }
         stackMembership[itemID] = stackID
         recordStackAddition(to: stackID)
+        bumpStackMembershipVersion()
         revision &+= 1
+        return true
     }
 
     func removeFromStack(_ itemID: ClipboardItem.ID) -> Bool {
         guard stackMembership[itemID] != nil else { return true }
         guard deleteMembership(itemID) else { return false }
         stackMembership.removeValue(forKey: itemID)
+        bumpStackMembershipVersion()
         revision &+= 1
         return true
     }
@@ -56,6 +65,7 @@ extension ClipboardStore {
         ClipboardSQLite.bindText(id.uuidString, to: stmt, at: 2)
         guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
         stacks[index].color = color
+        bumpStackMembershipVersion()
         revision &+= 1
         return true
     }
@@ -93,6 +103,7 @@ extension ClipboardStore {
         clearStackIndicator(id)
         stacks.removeAll { $0.id == id }
         stackMembership = stackMembership.filter { $0.value != id }
+        bumpStackMembershipVersion()
         let remaining = items.filter { !contents.itemIDs.contains($0.id) }
         if remaining.count != items.count {
             items = remaining

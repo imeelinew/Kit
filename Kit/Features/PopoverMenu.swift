@@ -290,7 +290,7 @@ enum PaletteNativeMenu {
                     modifiers: favoriteShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("star")
                 ) {
-                    core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
+                    vm.assignItem(item, to: ClipboardStack.favoritesID)
                 })
             }
 
@@ -311,7 +311,7 @@ enum PaletteNativeMenu {
                         title: stack.name, verbatim: true,
                         image: Self.colorDotImage(stack.color.nsColor)
                     ) {
-                        core.clipboardStore.assign(item.id, to: stack.id)
+                        vm.assignItem(item, to: stack.id)
                     })
                 }
                 stackParent.submenu = stackMenu

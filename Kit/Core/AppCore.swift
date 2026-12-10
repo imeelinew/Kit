@@ -193,14 +193,24 @@ final class AppCore {
 
     func pasteKeepingWindowOpen(_ item: ClipboardItem) {
         if let target = windowController.pasteTargetTextField {
-            startTransfer { [clipboardStore] in
-                await Paster.paste(item, store: clipboardStore, into: target, keepingPaletteOpen: true)
+            startTransfer { [weak self, clipboardStore] in
+                let succeeded = await Paster.paste(
+                    item, store: clipboardStore, into: target, keepingPaletteOpen: true)
+                if succeeded, let self {
+                    self.palette.recordKeepOpenPasteSuccess(
+                        itemID: item.id, targetName: self.palette.pasteTarget?.name)
+                }
             }
             return
         }
         guard let previous = windowController.pasteTargetApp else { return }
-        startTransfer { [clipboardStore] in
-            await Paster.paste(item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+        startTransfer { [weak self, clipboardStore] in
+            let succeeded = await Paster.paste(
+                item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+            if succeeded, let self {
+                self.palette.recordKeepOpenPasteSuccess(
+                    itemID: item.id, targetName: self.palette.pasteTarget?.name)
+            }
         }
     }
 

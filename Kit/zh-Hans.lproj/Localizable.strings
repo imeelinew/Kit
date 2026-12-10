@@ -237,3 +237,5 @@
 "Download new updates when available" = "有可用更新时自动下载";
 "Downloads updates in the background and prompts to install." = "在后台自动下载更新并提示安装。";
 "Done" = "完成";
+"Pasted" = "已粘贴";
+"Pasted to %@" = "已粘贴到 %@";
