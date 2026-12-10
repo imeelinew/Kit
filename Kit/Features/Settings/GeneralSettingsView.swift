@@ -307,8 +307,7 @@ struct AboutSettingsView: View {
     @Environment(\.locale) private var locale
     private static let repositoryURL = URL(string: "https://github.com/imeelinew/Kit")!
     private static let acknowledgments: [(name: String, url: URL)] = [
-        ("Raycast", URL(string: "https://www.raycast.com")!),
-        ("TinyCast", URL(string: "https://github.com/abue-ammar/tinycast")!),
+        ("Paste", URL(string: "https://pasteapp.io")!),
         ("Sparkle", URL(string: "https://github.com/sparkle-project/Sparkle")!),
         ("swift-cmark", URL(string: "https://github.com/apple/swift-cmark")!),
         ("swift-markdown", URL(string: "https://github.com/apple/swift-markdown")!),
