@@ -26,8 +26,8 @@ h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -.04em; }
 .button.primary:hover { background: #484137; border-color: #484137; }
 .button svg { width: 15px; height: 15px; }
 .meta { display: flex; flex-wrap: wrap; gap: 9px 16px; color: #757575; font-size: 12px; margin-top: 14px; }
-figure { margin: 40px 0 46px; }
-.screenshot { display: block; width: 100%; height: auto; border-radius: 10px; }
+figure { width: min(980px, calc(100vw - 48px)); margin: 40px 0 46px 50%; transform: translateX(-50%); }
+.screenshot { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid rgba(0, 0, 0, 0.08); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.07); }
 section + section { margin-top: 38px; }
 h2 { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; color: #777; font-size: 12px; font-weight: 400; }
 h2::after { content: ""; height: 1px; flex: 1; background: #ededed; }
@@ -45,6 +45,7 @@ footer .copyright { margin-left: auto; }
   .tagline { font-size: 17px; }
   .features { grid-template-columns: 1fr; gap: 10px; }
   .shortcuts div { grid-template-columns: 130px 1fr; gap: 12px; }
-  figure { margin: 32px 0 36px; }
+  figure { width: 100%; margin: 32px 0 36px; transform: none; }
+  .screenshot { border-radius: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
