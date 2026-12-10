@@ -472,6 +472,7 @@ final class ClipboardStore {
             }
             for item in items {
                 if let kind, item.kind != kind { continue }
+                if membership[item.id] != nil { continue }
                 matched.append(item)
                 if matched.count > limit { break }
             }
@@ -524,7 +525,11 @@ final class ClipboardStore {
         let membership = stackMembership
         return items.filter { item in
             if let kind, item.kind != kind { return false }
-            if let stackID, membership[item.id] != stackID { return false }
+            if let stackID {
+                if membership[item.id] != stackID { return false }
+            } else if membership[item.id] != nil {
+                return false
+            }
             if needsUnicodeCaseScan || pendingIDs.contains(item.id) { return true }
             // Custom titles aren't indexed in the pinyin column; check only titled Han items
             if latinQuery, let title = item.customTitle, Pinyin.containsHan(title) { return true }

@@ -34,6 +34,7 @@ extension ClipboardStore {
         guard deleteMembership(itemID) else { return false }
         stackMembership.removeValue(forKey: itemID)
         stackAddedAt.removeValue(forKey: itemID)
+        recordStackAddition(to: nil)
         bumpStackMembershipVersion()
         revision &+= 1
         return true

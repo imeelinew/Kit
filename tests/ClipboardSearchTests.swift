@@ -172,14 +172,20 @@ struct ClipboardSearchTests {
         let t2 = newest.lastCopiedAt.addingTimeInterval(20)
         let t3 = newest.lastCopiedAt.addingTimeInterval(30)
 
-        // Add middle first, then oldest later -> oldest must surface at #1 in the Stack,
-        // while Clipboard stays strictly ordered by copy time (newest, middle, oldest).
+        // Add middle first, then oldest later -> stacked items move out of Clipboard,
+        // and oldest surfaces at #1 in the Stack regardless of original copy age.
         store.assign(middle.id, to: stack.id, at: t1)
         store.assign(oldest.id, to: stack.id, at: t2)
 
         let clipboardOrder = await store.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
-        expect(clipboardOrder == ["newest-item", "middle-item", "oldest-item"],
-               "Assigning an older item to a Stack never disturbs chronological Clipboard order")
+        expect(clipboardOrder == ["newest-item"],
+               "Items assigned to a Stack no longer appear in the main Clipboard tab")
+
+        let dbPath = directory.appendingPathComponent("clipboard.sqlite3").path
+        let dbClipboard = ClipboardSearch.queryDatabase(
+            path: dbPath, query: "", kind: nil, stackID: nil, after: nil, limit: 10)?.items.compactMap(\.text)
+        expect(dbClipboard == ["newest-item"],
+               "SQLite Clipboard query excludes items assigned to any Stack")
 
         let stackOrderAfterAdd = await store.searchAsync("", stackID: stack.id, after: nil, limit: 10)
             .items.compactMap(\.text)
@@ -187,7 +193,6 @@ struct ClipboardSearchTests {
                "Newly added item surfaces at #1 in the Stack regardless of original copy age")
 
         // Verify SQLite query path matches in-memory order (including pagination and restart).
-        let dbPath = directory.appendingPathComponent("clipboard.sqlite3").path
         let dbStackPage1 = ClipboardSearch.queryDatabase(
             path: dbPath, query: "", kind: nil, stackID: stack.id, after: nil, limit: 1)
         expect(dbStackPage1?.items.compactMap(\.text) == ["oldest-item"],
@@ -197,7 +202,7 @@ struct ClipboardSearchTests {
         expect(dbStackPage2?.items.compactMap(\.text) == ["middle-item"],
                "SQLite stack cursor paginates by MAX(added_at, created_at)")
 
-        // Pasting/updating middle inside the Stack promotes it to #1 in BOTH Clipboard and Stack.
+        // Pasting/updating middle inside the Stack promotes it to #1 in that Stack while staying out of Clipboard.
         store.updateHistoryAfterAction = true
         expect(store.recordHistoryAction(id: middle.id, at: t3), "Recording paste updates timestamp")
 
@@ -207,17 +212,26 @@ struct ClipboardSearchTests {
                "Pasting an item promotes it to #1 in the Stack consistently with Clipboard")
 
         let clipboardAfterPaste = await store.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
-        expect(clipboardAfterPaste.first == "middle-item",
-               "Pasting promotes the item to #1 in Clipboard as well")
+        expect(clipboardAfterPaste == ["newest-item"],
+               "Stacked item stays exclusively in its Stack after pasting")
 
-        // Reloading a fresh store instance preserves exact Stack ordering.
+        // Reloading a fresh store instance preserves exclusive Stack membership and ordering.
         let reloaded = ClipboardStore(directory: directory)
         reloaded.load()
         let reloadedStackOrder = await reloaded.searchAsync("", stackID: stack.id, after: nil, limit: 10)
             .items.compactMap(\.text)
         expect(reloadedStackOrder == ["middle-item", "oldest-item"],
                "Reloading preserves MAX(added_at, created_at) Stack ordering")
-        print("PASS: stack added_at + MAX(added_at, lastCopiedAt) ordering across memory, SQLite pagination, paste, and reload")
+        let reloadedClipboard = await reloaded.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
+        expect(reloadedClipboard == ["newest-item"],
+               "Reloading preserves Clipboard exclusion of stacked items")
+
+        // Removing from Stack returns the item to Clipboard cleanly.
+        expect(reloaded.removeFromStack(middle.id), "Removing from Stack succeeds")
+        let clipboardAfterRemove = await reloaded.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
+        expect(clipboardAfterRemove == ["middle-item", "newest-item"],
+               "Item removed from a Stack returns to Clipboard ordered by lastCopiedAt")
+        print("PASS: exclusive Stack membership and MAX(added_at, lastCopiedAt) ordering across memory, SQLite pagination, paste, remove, and reload")
     }
 
     static func main() async throws {

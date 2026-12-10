@@ -186,6 +186,9 @@ enum ClipboardSearch {
         let sortExpr = stackID == nil
             ? "i.created_at"
             : "MAX(COALESCE(si.added_at, i.created_at), i.created_at)"
+        let stackPredicate = stackID == nil
+            ? " AND NOT EXISTS (SELECT 1 FROM stack_items si WHERE si.item_id = i.id)"
+            : " AND si.stack_id = ?"
         let sql = """
             SELECT i.id, i.kind, i.text, i.image_path, i.created_at, i.source_app,
                    i.image_fingerprint, i.custom_title, i.first_copied_at,
@@ -193,7 +196,7 @@ enum ClipboardSearch {
                    i.rowid, \(sortExpr)
             FROM items i
             \(stackID == nil ? "" : "JOIN stack_items si ON si.item_id = i.id")
-            WHERE \(predicate.sql)\(kind == nil ? "" : " AND i.kind = ?")\(stackID == nil ? "" : " AND si.stack_id = ?")\(cursor == nil ? "" : " AND (\(sortExpr) < ? OR (\(sortExpr) = ? AND i.rowid < ?))")
+            WHERE \(predicate.sql)\(kind == nil ? "" : " AND i.kind = ?")\(stackPredicate)\(cursor == nil ? "" : " AND (\(sortExpr) < ? OR (\(sortExpr) = ? AND i.rowid < ?))")
             ORDER BY \(sortExpr) DESC, i.rowid DESC
             LIMIT ?
             """

@@ -40,7 +40,6 @@ struct RootPaletteView: View {
                         selectedID: vm.selectedID,
                         commandHeld: vm.isCommandHeld,
                         holdToPaste: settings.holdToPaste,
-                        stackMembershipVersion: store.stackMembershipVersion,
                         pasteFlashEvent: vm.pasteFlashEvent,
                         query: vm.query,
                         scroll: vm.scrollIntent,

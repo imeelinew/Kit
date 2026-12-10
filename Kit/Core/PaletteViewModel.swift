@@ -1000,8 +1000,9 @@ final class PaletteViewModel {
             query = ""
         }
         if let kind = kindFilter.kind, restored.kind != kind { kindFilter = .all }
-        if let stackFilter, core.clipboardStore.stackID(for: restored.id) != stackFilter {
-            self.stackFilter = nil
+        let restoredStackID = core.clipboardStore.stackID(for: restored.id)
+        if stackFilter != restoredStackID {
+            self.stackFilter = restoredStackID
         }
         pendingRestoredItemID = restored.id
         deletionWasLastEdit = true

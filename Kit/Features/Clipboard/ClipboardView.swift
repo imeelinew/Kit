@@ -15,7 +15,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
     let selectedID: ClipboardItem.ID?
     let commandHeld: Bool
     let holdToPaste: Bool
-    let stackMembershipVersion: UInt64
     let pasteFlashEvent: PaletteViewModel.PasteFlashEvent?
     let query: String
     let scroll: ScrollIntent
@@ -51,7 +50,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
             selectedID: selectedID,
             commandHeld: commandHeld,
             holdToPaste: holdToPaste,
-            stackMembershipVersion: stackMembershipVersion,
             pasteFlashEvent: pasteFlashEvent,
             query: query,
             scroll: scroll,
@@ -93,7 +91,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var lastKindFilter: ClipboardKindFilter?
         private var lastStackFilter: ClipboardStack.ID?
         private var lastStackColor: ClipboardStackColor?
-        private var lastStackMembershipVersion: UInt64?
         private var lastPasteFlashNonce: UInt64?
         private var lastScroll: ScrollIntent?
         private var lastReportedFrame: CGRect = .zero
@@ -194,7 +191,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             activeStackColor: ClipboardStackColor?,
             resultsStackAdvances: Bool, hasMoreResults: Bool,
             selectedID: ClipboardItem.ID?, commandHeld: Bool, holdToPaste: Bool,
-            stackMembershipVersion: UInt64, pasteFlashEvent: PaletteViewModel.PasteFlashEvent?,
+            pasteFlashEvent: PaletteViewModel.PasteFlashEvent?,
             query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
             onSelect: @escaping (ClipboardItem) -> Void,
@@ -225,8 +222,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
 
             let resultsChanged = lastResultsGeneration != resultsGeneration
             let stackColorChanged = lastStackColor != activeStackColor
-            let membershipChanged = lastStackMembershipVersion != nil
-                && lastStackMembershipVersion != stackMembershipVersion
             let queryChanged = self.query != query
             let appearanceChanged = queryChanged || self.locale != locale || stackColorChanged
             let filterChanged = lastKindFilter != nil
@@ -239,7 +234,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
             self.activeStackColor = activeStackColor
             self.selectedID = selectedID
             self.commandHeld = commandHeld
-            lastStackMembershipVersion = stackMembershipVersion
 
             if resultsChanged {
                 let previousItems = items
@@ -262,11 +256,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     from: previousItems, to: results, in: collectionView)
                 {
                     // Animated batch insert/remove pushed existing cards cleanly sideways.
-                } else if !filterChanged && !queryChanged
-                    && previousItems.map(\.id) == results.map(\.id)
-                {
-                    // Same items in place (e.g. stack membership badge changed in Clipboard tab).
-                    updateVisibleStackMemberships(in: collectionView, animated: true)
                 } else {
                     collectionView.reloadData()
                     if filterChanged && !reduceMotion {
@@ -278,9 +267,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 lastStackColor = activeStackColor
                 reconfigureVisibleCards(in: collectionView)
             } else {
-                if membershipChanged {
-                    updateVisibleStackMemberships(in: collectionView, animated: true)
-                }
                 if selectionChanged {
                     updateVisibleSelection(in: collectionView)
                 }
@@ -547,20 +533,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
                 else { continue }
                 cardItem.cardView.setSelected(items[indexPath.item].id == selectedID)
-            }
-        }
-
-        private func updateVisibleStackMemberships(
-            in collectionView: ClipboardShelfCollectionView, animated: Bool
-        ) {
-            for indexPath in collectionView.indexPathsForVisibleItems() {
-                guard items.indices.contains(indexPath.item),
-                    let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
-                else { continue }
-                let entry = items[indexPath.item]
-                let stack = activeStackColor == nil ? store?.stack(for: entry.id) : nil
-                cardItem.cardView.updateStackMembership(
-                    stack: stack, isImage: entry.hasImagePreview, animated: animated)
             }
         }
 
