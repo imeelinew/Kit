@@ -327,6 +327,7 @@ final class AppCore {
 
     func pinToScreen(_ item: ClipboardItem, dismissPalette: Bool = true) {
         guard item.canPinToScreen else { return }
+        let sourceRect = cardScreenRect(for: item.id)
         startTransfer { [weak self] in
             guard let self, !Task.isCancelled else { return }
             if self.pinnedWindows.contains(item.id) {
@@ -336,7 +337,7 @@ final class AppCore {
             }
             if !item.hasImagePreview, let text = item.text {
                 if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
-                self.pinnedWindows.showText(item: item, text: text)
+                self.pinnedWindows.showText(item: item, text: text, sourceRect: sourceRect)
                 return
             }
             guard let url = self.clipboardStore.imageURL(for: item) else { return }
@@ -348,10 +349,32 @@ final class AppCore {
             let title = item.displayTitle(locale: self.settings.language.locale)
             if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
             self.pinnedWindows.showImage(
-                itemID: item.id, title: title,
-                preferredLongEdge: self.settings.pinnedImageSize.longestEdge,
-                image: image)
+                itemID: item.id, title: title, image: image, sourceRect: sourceRect)
         }
+    }
+
+    private func cardScreenRect(for itemID: ClipboardItem.ID) -> CGRect? {
+        guard let panel = windowController.activePanel, panel.isVisible,
+            let surface = panel.glassSurfaceView
+        else { return nil }
+        let frameInSurface: CGRect?
+        if let snapshot = palette.cardSnapshotProvider?(itemID), !snapshot.frameInSurface.isEmpty {
+            frameInSurface = snapshot.frameInSurface
+        } else if palette.selectedID == itemID, !palette.selectedCardFrame.isEmpty {
+            frameInSurface = palette.selectedCardFrame
+        } else {
+            frameInSurface = nil
+        }
+        guard let frameInSurface else { return nil }
+        let nativeRect = surface.isFlipped
+            ? frameInSurface
+            : CGRect(
+                x: frameInSurface.minX,
+                y: surface.bounds.height - frameInSurface.maxY,
+                width: frameInSurface.width,
+                height: frameInSurface.height)
+        let inWindow = surface.convert(nativeRect, to: nil)
+        return panel.convertToScreen(inWindow)
     }
 
     private func handleCopySucceeded() {

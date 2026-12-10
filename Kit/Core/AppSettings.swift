@@ -18,6 +18,14 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    var segmentTitle: String {
+        switch self {
+        case .system: return "System"
+        case .english: return "English"
+        case .simplifiedChinese: return "简体中文"
+        }
+    }
+
     var locale: Locale {
         switch self {
         case .system: return .autoupdatingCurrent
@@ -78,30 +86,6 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
-        }
-    }
-}
-
-enum PinnedImageSize: String, CaseIterable, Identifiable {
-    case small
-    case medium
-    case large
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .small: return "Small"
-        case .medium: return "Medium"
-        case .large: return "Large"
-        }
-    }
-
-    var longestEdge: CGFloat {
-        switch self {
-        case .small: return 360
-        case .medium: return 480
-        case .large: return 640
         }
     }
 }
@@ -174,7 +158,6 @@ final class AppSettings {
         static let imageTextSearchEnabled = "imageTextSearchEnabled"
         static let language = "appLanguage"
         static let appearance = "appAppearance"
-        static let pinnedImageSize = "pinnedImageSize"
         static let showMenuBarIcon = "showMenuBarIcon"
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
@@ -245,10 +228,6 @@ final class AppSettings {
             defaults.set(appearance.rawValue, forKey: Key.appearance)
             appearance.apply()
         }
-    }
-
-    var pinnedImageSize: PinnedImageSize {
-        didSet { defaults.set(pinnedImageSize.rawValue, forKey: Key.pinnedImageSize) }
     }
 
     var showMenuBarIcon: Bool {
@@ -334,9 +313,6 @@ final class AppSettings {
         appearance =
             defaults.string(forKey: Key.appearance).flatMap(AppAppearance.init(rawValue:))
             ?? .system
-        pinnedImageSize =
-            defaults.string(forKey: Key.pinnedImageSize).flatMap(PinnedImageSize.init(rawValue:))
-            ?? .medium
         showMenuBarIcon = defaults.object(forKey: Key.showMenuBarIcon) as? Bool ?? true
         animateMenuBarIconOnCopy =
             defaults.object(forKey: Key.animateMenuBarIconOnCopy) as? Bool ?? true

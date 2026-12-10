@@ -1,17 +1,16 @@
 import SwiftUI
 
 enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
-    case general, appearance, clipboard, sound, shortcuts, about
+    case general, clipboard, interface, shortcuts, about
 
     var id: Int { rawValue }
 
     var localizationKey: String {
         switch self {
         case .general: return "General"
-        case .shortcuts: return "Shortcuts"
-        case .appearance: return "Appearance"
-        case .sound: return "Sound"
         case .clipboard: return "Clipboard"
+        case .interface: return "Interface"
+        case .shortcuts: return "Shortcuts"
         case .about: return "About"
         }
     }
@@ -19,9 +18,8 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
     var symbolName: String {
         switch self {
         case .general: return "gearshape.fill"
-        case .appearance: return "paintbrush.fill"
         case .clipboard: return "doc.on.clipboard.fill"
-        case .sound: return "speaker.wave.2.fill"
+        case .interface: return "macwindow"
         case .shortcuts: return "command"
         case .about: return "info.circle.fill"
         }
@@ -32,12 +30,10 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
         switch self {
         case .general:
             return (Color(red: 0.60, green: 0.60, blue: 0.64), Color(red: 0.48, green: 0.48, blue: 0.52))
-        case .appearance:
-            return (Color(red: 0.16, green: 0.56, blue: 1.00), Color(red: 0.04, green: 0.42, blue: 0.96))
         case .clipboard:
             return (Color(red: 1.00, green: 0.62, blue: 0.12), Color(red: 0.96, green: 0.48, blue: 0.04))
-        case .sound:
-            return (Color(red: 1.00, green: 0.30, blue: 0.36), Color(red: 0.92, green: 0.16, blue: 0.28))
+        case .interface:
+            return (Color(red: 0.16, green: 0.56, blue: 1.00), Color(red: 0.04, green: 0.42, blue: 0.96))
         case .shortcuts:
             return (Color(red: 0.44, green: 0.42, blue: 0.92), Color(red: 0.34, green: 0.32, blue: 0.84))
         case .about:
@@ -57,34 +53,31 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
             return [
                 "General", "Updates", "Update Channel", "Check Now",
                 "Automatically check for updates", "Download new updates when available",
-                "Startup", "Launch at Login",
-                "Language", "App Language",
-            ]
-        case .appearance:
-            return [
-                "Appearance", "Color Scheme", "Follow System", "Light", "Dark",
-                "Menu Bar", "Show Menu Bar Icon", "Icon Animation",
-                "Content Preview", "Render Markdown",
-                "Pinned Cards", "Pinned Image Size",
+                "Startup & Language", "Launch at Login", "App Language",
             ]
         case .clipboard:
             return [
-                "Clipboard", "System Clipboard", "Disable System Clipboard",
-                "Disabled Applications", "Add Application…",
-                "Clipboard History", "Hold to Paste", "Update history after action", "Keep history for", "Clear history",
-                "Image Text Recognition", "Search Text in Images", "Image Text Index",
+                "Clipboard", "Behavior", "Card Paste Gesture", "Click", "Hold",
+                "Move to Front After Pasting",
+                "History", "Keep History For", "Clear History",
+                "Image Text Search", "Recognize Text in Images", "Image Text Index",
+                "Ignored Apps", "Add Application…",
+                "System Integration", "Disable Spotlight Clipboard History",
             ]
-        case .sound:
+        case .interface:
             return [
-                "Sound", "Sound Effects", "Enable Sound Effects", "Sound Effect",
+                "Interface", "Appearance", "Follow System", "Light", "Dark",
+                "Content Display", "Markdown Display", "Rendered", "Raw Source",
+                "Menu Bar", "Show Menu Bar Icon", "Animate Icon on Copy",
+                "Sound", "Sound Effects", "Sound Effect",
             ]
         case .shortcuts:
             return [
-                "Shortcuts", "Activation", "Show Kit",
-                "Palette", "Search", "Previous Stack", "Next Stack",
-                "Show Next Type", "Show Previous Type",
-                "Actions", "Quick Look", "Copy to Clipboard", "Pin to Screen",
-                "Show in Finder", "Toggle Favorites", "Delete Entry",
+                "Shortcuts", "Global", "Show Kit",
+                "Navigation", "Search", "Previous Stack", "Next Stack",
+                "Previous Type", "Next Type",
+                "Card Actions", "Action Menu", "Quick Look", "Copy to Clipboard",
+                "Float on Top", "Toggle Favorites", "Show in Finder", "Delete Entry",
             ]
         case .about:
             return [

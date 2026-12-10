@@ -100,17 +100,20 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            Section("Startup") {
-                Toggle("Launch at Login", isOn: $settings.launchAtLogin)
-            }
+            Section("Startup & Language") {
+                SettingsToggleRow(
+                    title: "Launch at Login",
+                    description: "Starts Kit in the background when you log in so clipboard history is always ready.",
+                    isOn: $settings.launchAtLogin
+                )
 
-            Section("Language") {
-                Picker("App Language", selection: $settings.language) {
-                    ForEach(AppLanguage.allCases) { language in
-                        Text(LocalizedStringKey(language.title)).tag(language)
-                    }
+                PreferencesRow(label: "App Language") {
+                    LiquidGlassSegmentedPicker(
+                        options: AppLanguage.allCases,
+                        selection: $settings.language,
+                        labelKey: { LocalizedStringKey($0.segmentTitle) }
+                    )
                 }
-                .pickerStyle(.menu)
             }
         }
         .onAppear {
@@ -153,15 +156,10 @@ private struct UpdateOptionsSheet: View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Automatically check for updates")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                        Text("Checks for new Kit releases in the background.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    SettingsRowTitle(
+                        title: "Automatically check for updates",
+                        description: "Checks for new Kit releases in the background."
+                    )
                     Spacer(minLength: 12)
                     Toggle(
                         "Automatically check for updates",
@@ -182,15 +180,10 @@ private struct UpdateOptionsSheet: View {
                     .padding(.horizontal, 14)
 
                 HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Download new updates when available")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                        Text("Downloads updates in the background and prompts to install.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    SettingsRowTitle(
+                        title: "Download new updates when available",
+                        description: "Downloads updates in the background and prompts to install."
+                    )
                     Spacer(minLength: 12)
                     Toggle(
                         "Download new updates when available",
@@ -236,12 +229,35 @@ private struct UpdateOptionsSheet: View {
     }
 }
 
-struct AppearanceSettingsView: View {
+private enum MarkdownDisplayMode: Int, CaseIterable, Identifiable {
+    case rendered
+    case rawSource
+
+    var id: Int { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .rendered: "Rendered"
+        case .rawSource: "Raw Source"
+        }
+    }
+}
+
+struct InterfaceSettingsView: View {
     @Bindable var settings: AppSettings
+    let onPreviewSound: () -> Void
+    @Environment(\.locale) private var locale
+
+    private var markdownMode: Binding<MarkdownDisplayMode> {
+        Binding(
+            get: { settings.renderMarkdown ? .rendered : .rawSource },
+            set: { settings.renderMarkdown = ($0 == .rendered) }
+        )
+    }
 
     var body: some View {
         PreferencesForm {
-            Section("Color Scheme") {
+            Section("Appearance") {
                 HStack(spacing: 16) {
                     ForEach(AppAppearance.allCases) { option in
                         AppearanceSchemeCard(
@@ -255,45 +271,50 @@ struct AppearanceSettingsView: View {
                 .padding(.vertical, 4)
             }
 
-            Section("Menu Bar") {
-                Toggle("Show Menu Bar Icon", isOn: $settings.showMenuBarIcon)
-                Toggle("Icon Animation", isOn: $settings.animateMenuBarIconOnCopy)
-                    .disabled(!settings.showMenuBarIcon)
-            }
-
-            Section("Content Preview") {
-                Toggle("Render Markdown", isOn: $settings.renderMarkdown)
-            }
-
-            Section("Pinned Cards") {
-                PreferencesRow(label: "Pinned Image Size") {
+            Section("Content Display") {
+                PreferencesRow(
+                    label: "Markdown Display",
+                    description: "Formats Markdown in cards and Quick Look, or shows the raw source text."
+                ) {
                     LiquidGlassSegmentedPicker(
-                        options: PinnedImageSize.allCases,
-                        selection: $settings.pinnedImageSize,
-                        label: { LocalizedStringKey($0.title) }
+                        options: MarkdownDisplayMode.allCases,
+                        selection: markdownMode,
+                        labelKey: { $0.title }
                     )
                 }
             }
-        }
-    }
-}
 
-struct SoundSettingsView: View {
-    @Bindable var settings: AppSettings
-    let onPreviewSound: () -> Void
-    @Environment(\.locale) private var locale
+            Section("Menu Bar") {
+                SettingsToggleRow(
+                    title: "Show Menu Bar Icon",
+                    description: "Shows Kit in the menu bar for quick access to settings and pause controls.",
+                    isOn: $settings.showMenuBarIcon
+                )
 
-    var body: some View {
-        PreferencesForm {
-            Section("Sound Effects") {
-                Toggle("Enable Sound Effects", isOn: $settings.soundEffectsEnabled)
+                SettingsToggleRow(
+                    title: "Animate Icon on Copy",
+                    description: "Briefly spins the menu bar icon whenever Kit captures a new item.",
+                    isOn: $settings.animateMenuBarIconOnCopy
+                )
+                .disabled(!settings.showMenuBarIcon)
+                .opacity(settings.showMenuBarIcon ? 1 : 0.5)
+            }
 
-                Picker("Sound Effect", selection: $settings.copySoundEffect) {
-                    ForEach(CopySoundEffect.allCases) { option in
-                        Text(option.title(locale: locale)).tag(option)
+            Section("Sound") {
+                SettingsToggleRow(
+                    title: "Sound Effects",
+                    description: "Plays a subtle confirmation sound when Kit captures or copies an item.",
+                    isOn: $settings.soundEffectsEnabled
+                )
+
+                PreferencesRow(label: "Sound Effect") {
+                    LiquidGlassSegmentedPicker(
+                        options: CopySoundEffect.allCases,
+                        selection: $settings.copySoundEffect
+                    ) { option in
+                        Text(verbatim: option.title(locale: locale))
                     }
                 }
-                .pickerStyle(.menu)
                 .disabled(!settings.soundEffectsEnabled)
             }
         }
@@ -334,13 +355,17 @@ struct AboutSettingsView: View {
                         .interpolation(.high)
                         .frame(width: 56, height: 56)
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text(appName)
                             .font(.title2.weight(.semibold))
                         Text(
                             "\(AppLocalization.string("Version", locale: locale)) \(versionString)"
                         )
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        Text("Native clipboard manager for macOS")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
                     }
 
                     Spacer(minLength: 0)

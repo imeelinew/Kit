@@ -779,26 +779,34 @@ private struct KitShortcutRecorder: NSViewRepresentable {
 struct ShortcutsSettingsView: View {
     var body: some View {
         PreferencesForm {
-            Section("Activation") {
+            Section {
                 ShortcutSettingRow(label: "Show Kit", shortcut: .toggleClipboard)
+            } header: {
+                Text("Global")
+            } footer: {
+                Text("Press this shortcut from any app to show or hide Kit.")
             }
 
-            Section("Palette") {
+            Section("Navigation") {
                 ShortcutSettingRow(label: "Search", shortcut: .focusSearch)
                 ShortcutSettingRow(label: "Previous Stack", shortcut: .previousStack)
                 ShortcutSettingRow(label: "Next Stack", shortcut: .nextStack)
-                ShortcutSettingRow(label: "Show Previous Type", shortcut: .showPreviousType)
-                ShortcutSettingRow(label: "Show Next Type", shortcut: .showNextType)
+                ShortcutSettingRow(label: "Previous Type", shortcut: .showPreviousType)
+                ShortcutSettingRow(label: "Next Type", shortcut: .showNextType)
             }
 
-            Section("Actions") {
-                ShortcutSettingRow(label: "Actions", shortcut: .actions)
+            Section {
+                ShortcutSettingRow(label: "Action Menu", shortcut: .actions)
                 ShortcutSettingRow(label: "Quick Look", shortcut: .quickLook)
                 ShortcutSettingRow(label: "Copy to Clipboard", shortcut: .copyToClipboard)
-                ShortcutSettingRow(label: "Pin to Screen", shortcut: .pinToScreen)
-                ShortcutSettingRow(label: "Show in Finder", shortcut: .showInFinder)
+                ShortcutSettingRow(label: "Float on Top", shortcut: .pinToScreen)
                 ShortcutSettingRow(label: "Toggle Favorites", shortcut: .toggleFavorite)
+                ShortcutSettingRow(label: "Show in Finder", shortcut: .showInFinder)
                 ShortcutSettingRow(label: "Delete Entry", shortcut: .deleteEntry)
+            } header: {
+                Text("Card Actions")
+            } footer: {
+                Text("Hover over any customized shortcut to reset it to its default.")
             }
         }
     }

@@ -18,24 +18,37 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         self.core = core
     }
 
-    func contains(_ itemID: ClipboardItem.ID) -> Bool { panels[itemID] != nil }
+    func contains(_ itemID: ClipboardItem.ID) -> Bool {
+        guard let panel = panels[itemID] else { return false }
+        return !panel.isClosing
+    }
 
     func reveal(_ itemID: ClipboardItem.ID) {
-        guard let panel = panels[itemID] else { return }
-        reveal(panel, itemID: itemID)
+        guard let panel = panels[itemID], !panel.isClosing else { return }
+        reveal(panel, itemID: itemID, pulse: true)
     }
 
     func showImage(
         itemID: ClipboardItem.ID,
         title: String,
-        preferredLongEdge: CGFloat,
-        image: NSImage
+        image: NSImage,
+        sourceRect: CGRect? = nil
     ) {
-        let visibleFrame = targetVisibleFrame()
+        let screen = targetScreen()
+        let visibleFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1_280, height: 800)
+        let backingScale = screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let probe = PinnedImageGeometry(
+            pixelSize: image.size,
+            backingScale: backingScale,
+            visibleFrame: visibleFrame
+        )
+        let center = cascadedCenter(for: probe.baseSize, in: visibleFrame)
         let geometry = PinnedImageGeometry(
-            imageSize: image.size,
+            pixelSize: image.size,
+            backingScale: backingScale,
             visibleFrame: visibleFrame,
-            preferredLongEdge: preferredLongEdge
+            center: center
         )
         let panel = makePanel(title: title, frame: geometry.frame)
         panel.geometry = geometry
@@ -50,22 +63,29 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
             ),
             in: panel
         )
-        present(panel, itemID: itemID)
+        present(panel, itemID: itemID, finalFrame: geometry.frame, sourceRect: sourceRect)
     }
 
-    func showText(item: ClipboardItem, text: String) {
+    func showText(item: ClipboardItem, text: String, sourceRect: CGRect? = nil) {
         let settings = core.settings
         let locale = settings.language.locale
+        let visibleFrame = targetVisibleFrame()
         let terminalText = ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text)
             ? TerminalTextLayout(text) : nil
-        let frame = PinnedTextContent.initialFrame(
-            text: text, kind: item.kind, terminalText: terminalText, visibleFrame: targetVisibleFrame())
-        let panel = makePanel(title: item.displayTitle(locale: locale), frame: frame)
+        let baseFrame = PinnedTextContent.initialFrame(
+            text: text, kind: item.kind, terminalText: terminalText, visibleFrame: visibleFrame)
+        let center = cascadedCenter(for: baseFrame.size, in: visibleFrame)
+        let finalFrame = CGRect(
+            x: (center.x - baseFrame.width / 2).rounded(),
+            y: (center.y - baseFrame.height / 2).rounded(),
+            width: baseFrame.width,
+            height: baseFrame.height)
+        let panel = makePanel(title: item.displayTitle(locale: locale), frame: finalFrame)
         let onClose = closeAction(for: item.id)
         panel.onClose = onClose
         install(PinnedTextContent(text: text, kind: item.kind, terminalText: terminalText,
                                   settings: settings, onClose: onClose), in: panel)
-        present(panel, itemID: item.id)
+        present(panel, itemID: item.id, finalFrame: finalFrame, sourceRect: sourceRect)
     }
 
     var imageDecodeMaxPixel: CGFloat {
@@ -85,14 +105,14 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         DispatchQueue.main.async { [weak panel] in
-            guard let panel, panel.isVisible, !panel.isKeyWindow else { return }
+            guard let panel, panel.isVisible, !panel.isClosing, !panel.isKeyWindow else { return }
             NSApp.activate()
             panel.makeKeyAndOrderFront(nil)
         }
     }
 
     /// Bring an existing panel forward unless its display is in exclusive fullscreen.
-    private func reveal(_ panel: PinnedImagePanel, itemID: ClipboardItem.ID) {
+    private func reveal(_ panel: PinnedImagePanel, itemID: ClipboardItem.ID, pulse: Bool = false) {
         panel.fitToScreen()
         if hidesForExclusiveFullScreen(panel) {
             hideForFullscreen(itemID, panel)
@@ -100,6 +120,9 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
         hiddenForFullscreen.remove(itemID)
         activate(panel)
+        if pulse {
+            pulseAttention(panel)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -112,7 +135,61 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
 
     private func close(_ itemID: ClipboardItem.ID) {
         hiddenForFullscreen.remove(itemID)
-        panels[itemID]?.close()
+        guard let panel = panels.removeValue(forKey: itemID), !panel.isClosing else { return }
+        panel.isClosing = true
+        panel.ignoresMouseEvents = true
+
+        guard panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.close()
+            return
+        }
+
+        let startFrame = panel.frame
+        let closeTiming = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+        if panel.geometry != nil {
+            panel.minSize = NSSize(width: 1, height: 1)
+            let scale: CGFloat = 0.88
+            let endSize = CGSize(
+                width: max(1, (startFrame.width * scale).rounded()),
+                height: max(1, (startFrame.height * scale).rounded()))
+            let endFrame = CGRect(
+                x: (startFrame.midX - endSize.width / 2).rounded(),
+                y: (startFrame.midY - endSize.height / 2 - 14).rounded(),
+                width: endSize.width,
+                height: endSize.height)
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.17
+                context.timingFunction = closeTiming
+                panel.animator().setFrame(endFrame, display: true)
+                panel.animator().alphaValue = 0
+            }, completionHandler: {
+                MainActor.assumeIsolated {
+                    panel.close()
+                }
+            })
+        } else {
+            let endOrigin = CGPoint(x: startFrame.minX, y: startFrame.minY - 16)
+            if let layer = panel.contentView?.layer {
+                let scaleAnim = CABasicAnimation(keyPath: "transform")
+                scaleAnim.fromValue = CATransform3DIdentity
+                scaleAnim.toValue = Theme.Motion.scaled(layer, by: 0.92)
+                scaleAnim.duration = 0.17
+                scaleAnim.timingFunction = closeTiming
+                scaleAnim.fillMode = .forwards
+                scaleAnim.isRemovedOnCompletion = false
+                layer.add(scaleAnim, forKey: "kit.pinned.closeScale")
+            }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.17
+                context.timingFunction = closeTiming
+                panel.animator().setFrameOrigin(endOrigin)
+                panel.animator().alphaValue = 0
+            }, completionHandler: {
+                MainActor.assumeIsolated {
+                    panel.close()
+                }
+            })
+        }
     }
 
     private func closeAction(for itemID: ClipboardItem.ID) -> () -> Void {
@@ -168,7 +245,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let hosting = PinnedHostingView(rootView: view)
         hosting.sizingOptions = []
         hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = Theme.Radius.panel
+        hosting.layer?.cornerRadius = Theme.Radius.card
         hosting.layer?.cornerCurve = .continuous
         hosting.layer?.masksToBounds = true
         panel.contentView = hosting
@@ -178,11 +255,210 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func present(_ panel: PinnedImagePanel, itemID: ClipboardItem.ID) {
+    private func present(
+        _ panel: PinnedImagePanel, itemID: ClipboardItem.ID,
+        finalFrame: CGRect, sourceRect: CGRect?
+    ) {
         observeExclusiveFullScreenIfNeeded()
         observeTitlesIfNeeded()
         panels[itemID] = panel
-        reveal(panel, itemID: itemID)
+
+        if hidesForExclusiveFullScreen(panel) {
+            hideForFullscreen(itemID, panel)
+            return
+        }
+        hiddenForFullscreen.remove(itemID)
+
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrame(finalFrame, display: true)
+            panel.alphaValue = 1
+            panel.markAppliedFrame(finalFrame)
+            activate(panel)
+            return
+        }
+
+        // Pre-layout content at resting size before starting the lift-off transition.
+        panel.alphaValue = 0
+        panel.setFrame(finalFrame, display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+
+        let dx: CGFloat
+        let dy: CGFloat
+        if let sourceRect {
+            dx = min(max((sourceRect.midX - finalFrame.midX) * 0.52, -240), 240)
+            dy = min(max((sourceRect.midY - finalFrame.midY) * 0.52, -200), -52)
+        } else {
+            dx = 0
+            dy = -44
+        }
+
+        let targetMinSize = panel.minSize
+        let appearTiming = CAMediaTimingFunction(controlPoints: 0.18, 1.04, 0.32, 1.0)
+        let fadeTiming = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        panel.isTransitioning = true
+
+        if panel.geometry != nil {
+            let startScale: CGFloat = sourceRect != nil ? 0.80 : 0.88
+            let startSize = CGSize(
+                width: max(1, (finalFrame.width * startScale).rounded()),
+                height: max(1, (finalFrame.height * startScale).rounded()))
+            let startFrame = CGRect(
+                x: (finalFrame.midX + dx - startSize.width / 2).rounded(),
+                y: (finalFrame.midY + dy - startSize.height / 2).rounded(),
+                width: startSize.width,
+                height: startSize.height)
+            panel.minSize = NSSize(width: 1, height: 1)
+            panel.setFrame(startFrame, display: false)
+            activate(panel)
+
+            DispatchQueue.main.async { [weak panel] in
+                guard let panel, panel.isVisible, !panel.isClosing else { return }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.14
+                    context.timingFunction = fadeTiming
+                    panel.animator().alphaValue = 1
+                }
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.34
+                    context.timingFunction = appearTiming
+                    panel.animator().setFrame(finalFrame, display: true)
+                }, completionHandler: {
+                    MainActor.assumeIsolated {
+                        panel.isTransitioning = false
+                        panel.minSize = targetMinSize
+                        guard !panel.isClosing, !panel.hasUserInteracted else { return }
+                        if panel.frame != finalFrame {
+                            panel.setFrame(finalFrame, display: true)
+                        }
+                        panel.markAppliedFrame(panel.frame)
+                    }
+                })
+            }
+        } else {
+            let startOrigin = CGPoint(
+                x: (finalFrame.minX + dx).rounded(),
+                y: (finalFrame.minY + dy).rounded())
+            panel.setFrameOrigin(startOrigin)
+            activate(panel)
+
+            DispatchQueue.main.async { [weak panel] in
+                guard let panel, panel.isVisible, !panel.isClosing else { return }
+                if let layer = panel.contentView?.layer {
+                    let spring = Theme.Motion.spring(
+                        "transform",
+                        from: Theme.Motion.scaled(layer, by: 0.90),
+                        to: CATransform3DIdentity)
+                    layer.add(spring, forKey: "kit.pinned.appearScale")
+                }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.14
+                    context.timingFunction = fadeTiming
+                    panel.animator().alphaValue = 1
+                }
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.34
+                    context.timingFunction = appearTiming
+                    panel.animator().setFrameOrigin(finalFrame.origin)
+                }, completionHandler: {
+                    MainActor.assumeIsolated {
+                        panel.isTransitioning = false
+                        panel.invalidateShadow()
+                        guard !panel.isClosing, !panel.hasUserInteracted else { return }
+                        panel.markAppliedFrame(panel.frame)
+                    }
+                })
+            }
+        }
+    }
+
+    private func pulseAttention(_ panel: PinnedImagePanel) {
+        guard panel.isVisible, !panel.isClosing, !panel.isTransitioning,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else { return }
+        let restFrame = panel.frame
+        panel.isTransitioning = true
+        if panel.geometry != nil {
+            let popSize = CGSize(
+                width: (restFrame.width * 1.035).rounded(),
+                height: (restFrame.height * 1.035).rounded())
+            let popFrame = CGRect(
+                x: (restFrame.midX - popSize.width / 2).rounded(),
+                y: (restFrame.midY - popSize.height / 2).rounded(),
+                width: popSize.width,
+                height: popSize.height)
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.10
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                panel.animator().setFrame(popFrame, display: true)
+            }, completionHandler: {
+                MainActor.assumeIsolated {
+                    guard !panel.isClosing else { return }
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = 0.18
+                        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                        panel.animator().setFrame(restFrame, display: true)
+                    }, completionHandler: {
+                        MainActor.assumeIsolated {
+                            panel.isTransitioning = false
+                            panel.markAppliedFrame(panel.frame)
+                        }
+                    })
+                }
+            })
+        } else {
+            let liftedOrigin = CGPoint(x: restFrame.minX, y: restFrame.minY + 8)
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.09
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                panel.animator().setFrameOrigin(liftedOrigin)
+            }, completionHandler: {
+                MainActor.assumeIsolated {
+                    guard !panel.isClosing else { return }
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = 0.18
+                        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                        panel.animator().setFrameOrigin(restFrame.origin)
+                    }, completionHandler: {
+                        MainActor.assumeIsolated {
+                            panel.isTransitioning = false
+                            panel.markAppliedFrame(panel.frame)
+                        }
+                    })
+                }
+            })
+        }
+    }
+
+    /// Staggers newly opened floating cards slightly when another card already occupies the center.
+    private func cascadedCenter(for size: CGSize, in visibleFrame: CGRect) -> CGPoint {
+        let inset = min(12, max((min(visibleFrame.width, visibleFrame.height) - 1) / 2, 0))
+        let bounds = visibleFrame.insetBy(dx: inset, dy: inset)
+        let base = CGPoint(x: bounds.midX, y: bounds.midY)
+        let existingCenters = panels.values
+            .filter { !$0.isClosing && $0.isVisible }
+            .map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+
+        let step: CGFloat = 28
+        for index in 0..<8 {
+            let offset = CGFloat(index) * step
+            let candidate = clampCenter(
+                CGPoint(x: base.x + offset, y: base.y - offset),
+                size: size, in: bounds)
+            let overlaps = existingCenters.contains {
+                abs($0.x - candidate.x) < 20 && abs($0.y - candidate.y) < 20
+            }
+            if !overlaps { return candidate }
+        }
+        return clampCenter(base, size: size, in: bounds)
+    }
+
+    private func clampCenter(_ center: CGPoint, size: CGSize, in bounds: CGRect) -> CGPoint {
+        let halfW = min(size.width / 2, bounds.width / 2)
+        let halfH = min(size.height / 2, bounds.height / 2)
+        return CGPoint(
+            x: min(max(center.x, bounds.minX + halfW), bounds.maxX - halfW),
+            y: min(max(center.y, bounds.minY + halfH), bounds.maxY - halfH))
     }
 
     private func observeExclusiveFullScreenIfNeeded() {

@@ -243,7 +243,7 @@ enum PaletteNativeMenu {
             if item.canPinToScreen {
                 let pinShortcut = KitShortcut.pinToScreen.shortcut
                 menu.addItem(makeItem(
-                    title: "Pin to Screen",
+                    title: "Float on Top",
                     keyEquivalent: pinShortcut?.menuKeyEquivalent ?? "",
                     modifiers: pinShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("pin")

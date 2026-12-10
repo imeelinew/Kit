@@ -1,30 +1,49 @@
 import AppKit
 
-/// The sole sizing policy for pinned cards. The image fits inside the card; its aspect ratio
-/// never overrides the minimum space needed for the controls.
+/// Automatic sizing policy for floating image cards. Displays screenshots at their 1:1 Retina
+/// logical size whenever they fit comfortably on screen, scaling oversized images down cleanly
+/// while preserving exact aspect ratio and avoiding artificial letterbox bars.
 struct PinnedImageGeometry {
-    static let minimumSize = CGSize(width: 240, height: 160)
+    /// Minimum frame dimensions so the close button (`28×28` with `10pt` padding) and drag/resize
+    /// bands always remain usable without padding out panoramic or tall images.
+    static let minimumSize = CGSize(width: 112, height: 48)
+    static let maxInitialWidth: CGFloat = 1_040
+    static let maxInitialHeight: CGFloat = 720
+    static let maxInitialScreenRatio: CGFloat = 0.68
 
     let baseSize: CGSize
     private(set) var center: CGPoint
     private(set) var logarithmicScale: CGFloat = 0
 
-    init(imageSize: CGSize, visibleFrame: CGRect, preferredLongEdge: CGFloat) {
+    init(pixelSize: CGSize, backingScale: CGFloat, visibleFrame: CGRect, center: CGPoint? = nil) {
         let bounds = Self.usableBounds(visibleFrame)
+        let scale = backingScale.isFinite && backingScale >= 1 ? backingScale : 2
         let natural = CGSize(
-            width: Self.positive(imageSize.width, fallback: 1_200),
-            height: Self.positive(imageSize.height, fallback: 900)
+            width: Self.positive(pixelSize.width, fallback: 960) / scale,
+            height: Self.positive(pixelSize.height, fallback: 640) / scale
         )
-        let preferred = Self.positive(preferredLongEdge, fallback: 480)
-        let factor = min(
-            preferred / max(natural.width, natural.height),
-            bounds.width / natural.width, bounds.height / natural.height, 1
-        )
+        let maxWidth = min(bounds.width * Self.maxInitialScreenRatio, Self.maxInitialWidth)
+        let maxHeight = min(bounds.height * Self.maxInitialScreenRatio, Self.maxInitialHeight)
+        let downScale = min(1, maxWidth / natural.width, maxHeight / natural.height)
+        let idealScale: CGFloat
+        if downScale < 1 {
+            idealScale = downScale
+        } else if natural.width < Self.minimumSize.width && natural.height < Self.minimumSize.width {
+            let boostCap = min(2, maxWidth / natural.width, maxHeight / natural.height)
+            let needed = Self.minimumSize.width / max(natural.width, natural.height)
+            idealScale = min(max(1, needed), boostCap)
+        } else {
+            idealScale = 1
+        }
         baseSize = CGSize(
-            width: min(max(natural.width * factor, Self.minimumSize.width), bounds.width),
-            height: min(max(natural.height * factor, Self.minimumSize.height), bounds.height)
+            width: min(max((natural.width * idealScale).rounded(), Self.minimumSize.width), bounds.width),
+            height: min(max((natural.height * idealScale).rounded(), Self.minimumSize.height), bounds.height)
         )
-        center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let requested = center ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        self.center = CGPoint(
+            x: min(max(requested.x, bounds.minX + baseSize.width / 2), bounds.maxX - baseSize.width / 2),
+            y: min(max(requested.y, bounds.minY + baseSize.height / 2), bounds.maxY - baseSize.height / 2)
+        )
     }
 
     var frame: CGRect {

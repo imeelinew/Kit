@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Native macOS 27 Tahoe grouped settings form: inherits automatic Liquid Glass segmented controls,
-/// borderless circular-chevron menu pickers, switches, and grouped card chrome.
+/// Native macOS 27 Tahoe grouped settings form: inherits automatic grouped card chrome,
+/// switches, circular-chevron menu pickers, and Rex-style section headers & footers.
 struct PreferencesForm<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -16,14 +16,49 @@ struct PreferencesForm<Content: View>: View {
     }
 }
 
+/// Consistent row title + optional Rex-style concise description.
+struct SettingsRowTitle: View {
+    let title: LocalizedStringKey
+    var description: LocalizedStringKey? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+            if let description {
+                Text(description)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Switch row with optional calm, factual inline description underneath the label.
+struct SettingsToggleRow: View {
+    let title: LocalizedStringKey
+    var description: LocalizedStringKey? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            SettingsRowTitle(title: title, description: description)
+        }
+        .toggleStyle(.switch)
+    }
+}
+
 struct PreferencesRow<Content: View>: View {
     let label: LocalizedStringKey
+    var description: LocalizedStringKey? = nil
     var alignment: VerticalAlignment = .center
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(alignment: alignment, spacing: 12) {
-            Text(label)
+        HStack(alignment: alignment, spacing: 14) {
+            SettingsRowTitle(title: label, description: description)
             Spacer(minLength: 12)
             content
                 .textSelection(.disabled)
@@ -31,17 +66,45 @@ struct PreferencesRow<Content: View>: View {
     }
 }
 
-/// Rex / macOS 27 Tahoe Liquid Glass capsule segmented control: crisp white pill on a subtle
-/// capsule track that elevates into an interactive translucent Liquid Glass lens bubble on press/drag.
+/// Rex / macOS 27 Tahoe Liquid Glass capsule segmented control: crisp floating pill on a subtle
+/// capsule track that inflates into a magnified, interactive Liquid Glass lens on press and drag.
 struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
     let options: [Option]
     @Binding var selection: Option
-    let label: (Option) -> LocalizedStringKey
+    let label: (Option) -> Text
 
     @Namespace private var pillNamespace
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isPressing = false
+    @State private var dragX: CGFloat?
     @State private var segmentFrames: [Option: CGRect] = [:]
+
+    init(
+        options: [Option],
+        selection: Binding<Option>,
+        @ViewBuilder label: @escaping (Option) -> Text
+    ) {
+        self.options = options
+        self._selection = selection
+        self.label = label
+    }
+
+    init(
+        options: [Option],
+        selection: Binding<Option>,
+        labelKey: @escaping (Option) -> LocalizedStringKey
+    ) {
+        self.options = options
+        self._selection = selection
+        self.label = { Text(labelKey($0)) }
+    }
+
+    private var magneticPullX: CGFloat {
+        guard isPressing, let dragX, let frame = segmentFrames[selection] else { return 0 }
+        let delta = dragX - frame.midX
+        return max(-3.5, min(3.5, delta * 0.14))
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -52,7 +115,13 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
         .padding(2)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04),
+                            lineWidth: 0.5)
+                )
         )
         .fixedSize()
         .textSelection(.disabled)
@@ -65,40 +134,52 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named("lgSegmentTrack"))
                 .onChanged { value in
+                    guard isEnabled else { return }
+                    dragX = value.location.x
                     if !isPressing {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
                             isPressing = true
                         }
                     }
                     if let hit = option(at: value.location.x), hit != selection {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
                             selection = hit
                         }
                     }
                 }
                 .onEnded { value in
+                    guard isEnabled else { return }
                     if let hit = option(at: value.location.x), hit != selection {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
                             selection = hit
                         }
                     }
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
                         isPressing = false
+                        dragX = nil
                     }
                 }
         )
+        .opacity(isEnabled ? 1 : 0.5)
+        .zIndex(isPressing ? 10 : 0)
     }
 
     private func segmentItem(for option: Option) -> some View {
         let isSelected = selection == option
-        return Text(label(option))
+        let isLensActive = isSelected && isPressing
+        return label(option)
             .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
+            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.76))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .scaleEffect(isLensActive ? 1.06 : 1)
+            .offset(x: isLensActive ? magneticPullX : 0)
             .padding(.horizontal, 12)
-            .frame(height: 22)
+            .frame(height: 24)
             .background {
                 if isSelected {
                     selectedPillBackground
+                        .offset(x: isLensActive ? magneticPullX : 0)
                         .matchedGeometryEffect(id: "selectedPill", in: pillNamespace)
                 }
             }
@@ -110,6 +191,7 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
                     )
                 }
             )
+            .zIndex(isSelected ? 2 : 0)
             .contentShape(Capsule())
     }
 
@@ -117,9 +199,27 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
     private var selectedPillBackground: some View {
         if isPressing {
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35))
+                .fill(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.22))
                 .glassEffect(.regular.interactive(), in: Capsule())
-                .scaleEffect(x: 1.06, y: 1.12)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(colorScheme == .dark ? 0.45 : 0.88),
+                                    Color.white.opacity(colorScheme == .dark ? 0.10 : 0.18),
+                                    Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .scaleEffect(x: 1.20, y: 1.42)
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14),
+                    radius: 8, y: 3)
         } else {
             Capsule(style: .continuous)
                 .fill(colorScheme == .dark ? Color.white.opacity(0.20) : Color.white)
@@ -127,7 +227,7 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(
-                            Color.black.opacity(colorScheme == .dark ? 0.15 : 0.06),
+                            Color.black.opacity(colorScheme == .dark ? 0.16 : 0.06),
                             lineWidth: 0.5)
                 )
         }
@@ -181,7 +281,7 @@ struct AppearanceSchemeCard: View {
                     miniWindowPreview
                         .padding(8)
                 }
-                .frame(width: 80, height: 56)
+                .frame(width: 82, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

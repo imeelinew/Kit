@@ -2,6 +2,20 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum CardPasteGesture: Int, CaseIterable, Identifiable {
+    case click
+    case hold
+
+    var id: Int { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .click: "Click"
+        case .hold: "Hold"
+        }
+    }
+}
+
 struct ClipboardSettingsView: View {
     @Bindable var settings: AppSettings
     let store: ClipboardStore
@@ -17,22 +31,95 @@ struct ClipboardSettingsView: View {
     @State private var confirmingRebuildImageIndex = false
     @State private var imageCountForRebuild = 0
 
+    private var pasteGesture: Binding<CardPasteGesture> {
+        Binding(
+            get: { settings.holdToPaste ? .hold : .click },
+            set: { settings.holdToPaste = ($0 == .hold) }
+        )
+    }
+
     var body: some View {
         PreferencesForm {
-            Section("System Clipboard") {
-                Toggle(
-                    "Disable System Clipboard",
-                    isOn: Binding(
-                        get: { systemClipboardHistory.isDisabled },
-                        set: { systemClipboardHistory.setDisabled($0) }
+            Section("Behavior") {
+                PreferencesRow(
+                    label: "Card Paste Gesture",
+                    description: "Choose how pointer clicks paste a card. Hold helps prevent accidental pastes. Keyboard shortcuts are unaffected."
+                ) {
+                    LiquidGlassSegmentedPicker(
+                        options: CardPasteGesture.allCases,
+                        selection: pasteGesture,
+                        labelKey: { $0.title }
                     )
+                }
+
+                SettingsToggleRow(
+                    title: "Move to Front After Pasting",
+                    description: "Moves an item to the front of the list when pasted or copied from Kit. When off, items keep their original order.",
+                    isOn: $settings.updateHistoryAfterAction
                 )
             }
 
-            Section("Disabled Applications") {
-                ForEach(settings.clipboardDisabledApps, id: \.self) { bundleID in
-                    DisabledAppRow(bundleID: bundleID) {
-                        settings.clipboardDisabledApps.removeAll { $0 == bundleID }
+            Section("History") {
+                PreferencesRow(
+                    label: "Keep History For",
+                    description: "Entries older than this are removed automatically. Shortening the period asks for confirmation first."
+                ) {
+                    Picker("Keep History For", selection: Binding(
+                        get: { settings.clipboardRetention },
+                        set: { changeRetention(to: $0) }
+                    )) {
+                        ForEach(ClipboardRetention.allCases) { retention in
+                            Text(LocalizedStringKey(retention.title)).tag(retention)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                PreferencesRow(label: "Clear History") {
+                    Button("Clear…", action: clearHistory)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section("Image Text Search") {
+                SettingsToggleRow(
+                    title: "Recognize Text in Images",
+                    description: "Extracts text from images locally on your Mac so you can find screenshots by searching their text.",
+                    isOn: $settings.imageTextSearchEnabled
+                )
+
+                if settings.imageTextSearchEnabled || store.imageTextIndexState != .none {
+                    PreferencesRow(label: "Image Text Index") {
+                        switch store.imageTextIndexState {
+                        case .indexed:
+                            Button("Clear…", action: clearImageTextIndex)
+                                .foregroundStyle(.red)
+                                .accessibilityLabel("Clear Index")
+                        case .none:
+                            Button("Rebuild Index…") {
+                                imageCountForRebuild = store.imageTextIndexImageCount()
+                                confirmingRebuildImageIndex = true
+                            }
+                        case .indexing:
+                            Button("Indexing…") {}
+                                .disabled(true)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                if settings.clipboardDisabledApps.isEmpty {
+                    Text("No ignored apps")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(settings.clipboardDisabledApps, id: \.self) { bundleID in
+                        DisabledAppRow(bundleID: bundleID) {
+                            settings.clipboardDisabledApps.removeAll { $0 == bundleID }
+                        }
                     }
                 }
 
@@ -40,75 +127,24 @@ struct ClipboardSettingsView: View {
                     Label("Add Application…", systemImage: "plus")
                 }
                 .buttonStyle(.borderless)
+            } header: {
+                Text("Ignored Apps")
+            } footer: {
+                Text("Anything copied from these apps won’t be saved to Kit. Password managers are excluded by default.")
             }
 
-            Section("Clipboard History") {
-                Toggle(isOn: $settings.holdToPaste) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hold to Paste")
-                        Text("Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Toggle("Update history after action", isOn: $settings.updateHistoryAfterAction)
-
-                Picker("Keep history for", selection: Binding(
-                    get: { settings.clipboardRetention },
-                    set: { changeRetention(to: $0) }
-                )) {
-                    ForEach(ClipboardRetention.allCases) { retention in
-                        Text(LocalizedStringKey(retention.title)).tag(retention)
-                    }
-                }
-                .pickerStyle(.menu)
-                .confirmationDialog(
-                    Text(verbatim: retentionConfirmationTitle),
-                    isPresented: $confirmingRetentionChange,
-                    titleVisibility: .visible,
-                    presenting: retentionConfirmation
-                ) { confirmation in
-                    Button("Delete and Change", role: .destructive) {
-                        changeRetention(to: confirmation.retention, confirming: confirmation.impact)
-                    }
-                    Button("Cancel", role: .cancel) { retentionConfirmation = nil }
-                } message: { confirmation in
-                    Text(verbatim: retentionConfirmationMessage(confirmation.impact))
-                }
-                .task(id: retentionConfirmation?.id) {
-                    guard retentionConfirmation != nil else { return }
-                    // Let the previous native sheet dismiss before presenting revised counts.
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    confirmingRetentionChange = true
-                }
-
-                PreferencesRow(label: "Clear history") {
-                    Button("Clear…", action: clearHistory)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Section("Image Text Recognition") {
-                Toggle("Search Text in Images", isOn: $settings.imageTextSearchEnabled)
-
-                PreferencesRow(label: "Image Text Index") {
-                    switch store.imageTextIndexState {
-                    case .indexed:
-                        Button("Clear…", action: clearImageTextIndex)
-                            .foregroundStyle(.red)
-                            .accessibilityLabel("Clear Index")
-                    case .none:
-                        Button("Rebuild Index…") {
-                            imageCountForRebuild = store.imageTextIndexImageCount()
-                            confirmingRebuildImageIndex = true
-                        }
-                    case .indexing:
-                        Button("Indexing…") {}
-                            .disabled(true)
-                    }
-                }
+            Section {
+                SettingsToggleRow(
+                    title: "Disable Spotlight Clipboard History",
+                    isOn: Binding(
+                        get: { systemClipboardHistory.isDisabled },
+                        set: { systemClipboardHistory.setDisabled($0) }
+                    )
+                )
+            } header: {
+                Text("System Integration")
+            } footer: {
+                Text("Turns off macOS Spotlight’s built-in clipboard history so it doesn’t duplicate Kit. Standard copy and paste continue to work normally.")
             }
         }
         .onAppear {
@@ -120,6 +156,26 @@ struct ClipboardSettingsView: View {
             ) {
                 systemClipboardHistory.refresh()
             }
+        }
+        .confirmationDialog(
+            Text(verbatim: retentionConfirmationTitle),
+            isPresented: $confirmingRetentionChange,
+            titleVisibility: .visible,
+            presenting: retentionConfirmation
+        ) { confirmation in
+            Button("Delete and Change", role: .destructive) {
+                changeRetention(to: confirmation.retention, confirming: confirmation.impact)
+            }
+            Button("Cancel", role: .cancel) { retentionConfirmation = nil }
+        } message: { confirmation in
+            Text(verbatim: retentionConfirmationMessage(confirmation.impact))
+        }
+        .task(id: retentionConfirmation?.id) {
+            guard retentionConfirmation != nil else { return }
+            // Let the previous native sheet dismiss before presenting revised counts.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            confirmingRetentionChange = true
         }
         .alert("Couldn't change history retention", isPresented: $retentionChangeFailed) {
             Button("OK", role: .cancel) {}

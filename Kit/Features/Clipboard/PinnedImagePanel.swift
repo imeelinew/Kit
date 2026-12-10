@@ -9,18 +9,28 @@ final class PinnedImagePanel: NSPanel {
 
     var onClose: (() -> Void)?
     var geometry: PinnedImageGeometry?
+    var isTransitioning = false
+    var isClosing = false
+    private(set) var hasUserInteracted = false
     private var appliedFrame: CGRect?
     private var cursorEdge: PinnedResizeEdge?
     private(set) var isRoutingLeftMouseDown = false
     private static let commandModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
 
+    func markAppliedFrame(_ rect: CGRect) {
+        appliedFrame = rect
+    }
+
     func zoom(by delta: CGFloat) {
+        guard !isClosing else { return }
+        hasUserInteracted = true
         fitToScreen()
         geometry?.zoom(by: delta, visibleFrame: visibleFrame)
         applyGeometry()
     }
 
     func fitToScreen() {
+        guard !isTransitioning, !isClosing else { return }
         guard var geometry else {
             let bounds = resizeBounds
             let size = CGSize(width: min(frame.width, bounds.width), height: min(frame.height, bounds.height))
@@ -114,6 +124,8 @@ final class PinnedImagePanel: NSPanel {
     /// Track window movement inside AppKit instead of `performDrag(with:)` so mouse-down
     /// activation and mouse-up stay balanced with AppKit's deferred activation tracking.
     func trackMove() {
+        guard !isClosing else { return }
+        hasUserInteracted = true
         let startOrigin = frame.origin
         let startPointer = NSEvent.mouseLocation
         defer {
@@ -136,6 +148,8 @@ final class PinnedImagePanel: NSPanel {
     /// Synchronous tracking owns every drag event until mouse up, so neither SwiftUI nor the
     /// Window Server can turn an edge press into a click-through or a window move.
     func trackResize(_ edge: PinnedResizeEdge) {
+        guard !isClosing else { return }
+        hasUserInteracted = true
         makeKeyAndOrderFront(nil)
         let start = frame
         let pointer = NSEvent.mouseLocation

@@ -3,33 +3,39 @@ import SwiftUI
 
 @MainActor
 private struct PinnedCardBackground: View {
-    private static let tileImage: Image = {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let lightTile: Image = makeTile(a: 0.95, b: 0.86)
+    private static let darkTile: Image = makeTile(a: 0.22, b: 0.16)
+
+    private static func makeTile(a: CGFloat, b: CGFloat) -> Image {
         let img = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
-            NSColor(white: 0.94, alpha: 1).setFill()
+            NSColor(white: a, alpha: 1).setFill()
             NSBezierPath.fill(NSRect(x: 0, y: 0, width: 16, height: 16))
-            NSColor(white: 0.82, alpha: 1).setFill()
+            NSColor(white: b, alpha: 1).setFill()
             NSBezierPath.fill(NSRect(x: 0, y: 0, width: 8, height: 8))
             NSBezierPath.fill(NSRect(x: 8, y: 8, width: 8, height: 8))
             return true
         }
         return Image(nsImage: img)
-    }()
+    }
 
     var body: some View {
         Rectangle()
-            .fill(ImagePaint(image: Self.tileImage))
-            .opacity(0.65)
+            .fill(ImagePaint(image: colorScheme == .dark ? Self.darkTile : Self.lightTile))
+            .opacity(colorScheme == .dark ? 0.92 : 0.72)
             .ignoresSafeArea()
     }
 }
 
 @MainActor
 struct PinnedImageContent: View {
+    @Environment(\.colorScheme) private var colorScheme
     let image: NSImage
     let onClose: () -> Void
 
-
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         ZStack(alignment: .top) {
             PinnedCardBackground()
 
@@ -38,15 +44,19 @@ struct PinnedImageContent: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            PinnedCloseButton(isImage: true, action: onClose)
+            PinnedCloseButton(action: onClose)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                lineWidth: 0.5)
+        )
         .ignoresSafeArea()
-
     }
 }
 
@@ -56,6 +66,7 @@ struct PinnedTextContent: View {
     private static let headerHeight: CGFloat = 42
     private static let contentInset: CGFloat = 14
 
+    @Environment(\.colorScheme) private var colorScheme
     let text: String
     let kind: ClipboardItem.Kind
     let terminalText: TerminalTextLayout?
@@ -64,16 +75,23 @@ struct PinnedTextContent: View {
 
     var body: some View {
         let edge = Self.contentInset
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         ZStack(alignment: .topLeading) {
             preview
                 .environment(\.previewTextSelectable, false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: Self.headerHeight, leading: edge, bottom: edge, trailing: edge))
 
-            PinnedCloseButton(isImage: false, action: onClose)
+            PinnedCloseButton(action: onClose)
                 .padding(10)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10),
+                lineWidth: 0.5)
+        )
         .ignoresSafeArea()
     }
 
@@ -124,27 +142,23 @@ struct PinnedTextContent: View {
 }
 
 private struct PinnedCloseButton: View {
-    private static let systemLabel = NSWindow.standardWindowButton(.closeButton, for: [.titled, .closable])?
-        .accessibilityLabel() ?? ""
-
-    let isImage: Bool
     let action: () -> Void
+    @State private var isHovering = false
 
     var body: some View {
-        let button = Button(action: action) {
+        Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(.primary.opacity(isHovering ? 1 : 0.85))
                 .frame(width: 28, height: 28)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .frosted(in: Circle())
-
-        if isImage {
-            button.accessibilityLabel("Close Pinned Image").help("Close Pinned Image")
-        } else {
-            button.accessibilityLabel(Text(verbatim: Self.systemLabel))
-        }
+        .scaleEffect(isHovering ? 1.06 : 1)
+        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovering)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel("Close Floating Card")
+        .help("Close Floating Card")
     }
 }

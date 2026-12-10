@@ -252,16 +252,14 @@ private struct KitSettingsRootView: View {
         switch navigation.selectedTab {
         case .general:
             GeneralSettingsView(settings: settings, updateService: core.updateService)
-        case .appearance:
-            AppearanceSettingsView(settings: settings)
         case .clipboard:
             ClipboardSettingsView(
                 settings: settings,
                 store: core.clipboardStore,
                 systemClipboardHistory: core.systemClipboardHistory
             )
-        case .sound:
-            SoundSettingsView(settings: settings) {
+        case .interface:
+            InterfaceSettingsView(settings: settings) {
                 core.previewCopySound()
             }
         case .shortcuts:
