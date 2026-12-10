@@ -97,7 +97,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 panel.makeKeyAndOrderFront(nil)
                 panel.orderFrontRegardless()
             } else {
-                let startFrame = finalFrame.offsetBy(dx: 0, dy: -26)
+                let startFrame = finalFrame.offsetBy(dx: 0, dy: -64)
                 panel.setFrame(startFrame, display: false)
                 panel.alphaValue = 0
                 // Commit the complete selection, cards and top bar while still offscreen.
@@ -105,12 +105,24 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 panel.displayIfNeeded()
                 panel.makeKeyAndOrderFront(nil)
                 panel.orderFrontRegardless()
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.18
-                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-                    panel.animator().setFrameOrigin(finalFrame.origin)
-                    panel.animator().alphaValue = 1
-                }, completionHandler: nil)
+                // Run on the next turn so WindowServer commits startFrame before animating upward.
+                DispatchQueue.main.async { [weak self, weak panel] in
+                    guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = 0.24
+                        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                        panel.animator().setFrame(finalFrame, display: true)
+                        panel.animator().alphaValue = 1
+                    }, completionHandler: { [weak self, weak panel] in
+                        MainActor.assumeIsolated {
+                            guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
+                            if panel.frame != finalFrame {
+                                panel.setFrame(finalFrame, display: true)
+                            }
+                            panel.alphaValue = 1
+                        }
+                    })
+                }
             }
             NotificationCenter.default.post(name: ImageThumbnail.fileDidChange, object: nil)
             isPresenting = false

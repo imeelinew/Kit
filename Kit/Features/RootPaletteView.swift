@@ -6,6 +6,7 @@ struct RootPaletteView: View {
     let store: ClipboardStore
     let settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var searchHovered = false
 
     private var isQueryEmpty: Bool {
         vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -21,9 +22,9 @@ struct RootPaletteView: View {
             ZStack {
                 if clips.isEmpty {
                     EmptyResults(
-                        text: isQueryEmpty && vm.kindFilter == .all && vm.stackFilter == nil
-                            ? "Clipboard history is empty" : "No matching entries",
-                        systemImage: isQueryEmpty ? "tray" : "magnifyingglass"
+                        text: isQueryEmpty && vm.kindFilter == .all
+                            ? "No items" : "No matching entries",
+                        systemImage: isQueryEmpty && vm.kindFilter == .all ? "tray" : "magnifyingglass"
                     )
                     .transition(reduceMotion ? .opacity : Theme.Motion.emptyState)
                 } else {
@@ -159,10 +160,15 @@ struct RootPaletteView: View {
             }) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(searchActive ? Color.primary : Color.primary.opacity(0.78))
-                    .frame(width: 24, height: 24)
+                    .foregroundStyle(searchActive || searchHovered ? Color.primary : Color.primary.opacity(0.75))
+                    .frame(width: searchActive ? 24 : 28, height: searchActive ? 24 : 28)
+                    .background(
+                        Circle().fill(!searchActive && searchHovered ? Color.primary.opacity(0.07) : Color.clear)
+                    )
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .onHover { searchHovered = $0 }
 
             // Always mounted so typing any character (including IME composition) never drops the first keystroke.
             PaletteSearchInput(text: $vm.query)

@@ -80,6 +80,7 @@
 "Markdown" = "Markdown";
 "Launch at Login" = "登录时启动";
 "No matching entries" = "没有匹配的项目";
+"No items" = "无项目";
 "Scroll for more" = "继续滚动以加载更多";
 "Name" = "名称";
 "New Stack" = "新建 Stack";

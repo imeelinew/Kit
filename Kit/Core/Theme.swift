@@ -126,13 +126,13 @@ enum Theme {
     enum Size {
         static let panelWidth: CGFloat = 1120
         static let panelHeight: CGFloat = 336
-        static let panelHorizontalInset: CGFloat = 8
-        static let panelBottomInset: CGFloat = 8
+        static let panelHorizontalInset: CGFloat = 10
+        static let panelBottomInset: CGFloat = 10
         /// Transparent breathing room around `NSGlassEffectView` so its native Liquid Glass rim
         /// and ambient shadow render unclipped without macOS WindowServer's borderless dark edge.
-        static let panelShadowPadHorizontal: CGFloat = 14
-        static let panelShadowPadTop: CGFloat = 16
-        static let panelShadowPadBottom: CGFloat = 8
+        static let panelShadowPadHorizontal: CGFloat = 10
+        static let panelShadowPadTop: CGFloat = 14
+        static let panelShadowPadBottom: CGFloat = 10
         static let panelMaxWidth: CGFloat = 3840
         static let headerHeight: CGFloat = 46
         /// Vertical breathing room above the top bar.
