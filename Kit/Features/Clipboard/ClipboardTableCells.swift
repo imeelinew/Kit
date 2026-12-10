@@ -511,8 +511,12 @@ private final class SelectionRingView: NSView {
     }
 }
 
+private final class InstantGradientLayer: CAGradientLayer {
+    override func action(forKey event: String) -> (any CAAction)? { nil }
+}
+
 private final class HeaderBannerView: NSView {
-    private let gradientLayer = CAGradientLayer()
+    private let gradientLayer = InstantGradientLayer()
 
     var bannerColor: NSColor = NSColor(srgbRed: 0.36, green: 0.42, blue: 0.50, alpha: 1) {
         didSet { updateColors() }
@@ -546,6 +550,7 @@ private final class HeaderBannerView: NSView {
         let bottom = base.blended(withFraction: 0.06, of: .black) ?? base
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        layer?.backgroundColor = base.cgColor
         gradientLayer.colors = [top.cgColor, bottom.cgColor]
         CATransaction.commit()
     }
@@ -803,7 +808,7 @@ private final class CardLinkBodyView: NSView {
 }
 
 private final class LinkHeroBackdropView: NSView {
-    private let gradientLayer = CAGradientLayer()
+    private let gradientLayer = InstantGradientLayer()
 
     var accentColor: NSColor = NSColor(srgbRed: 0.93, green: 0.29, blue: 0.24, alpha: 1) {
         didSet { updateColors() }

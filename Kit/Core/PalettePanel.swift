@@ -42,13 +42,6 @@ final class PalettePanel: NSPanel {
         beginKeyboardSelection()
     }
 
-    func animateShelfEntrance() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            let layer = glassShell?.layer
-        else { return }
-        Theme.Motion.rise(layer, lift: 16, scale: 0.985, fromOpacity: 0, key: "kitShelfEntrance")
-    }
-
     func registerHoverHandler(_ handler: any PaletteHoverHandling) {
         hoverHandler = handler
     }
@@ -74,7 +67,6 @@ final class PalettePanel: NSPanel {
     }
 
     private weak var searchField: NSTextField?
-    private weak var glassShell: NSView?
     private var pendingSearchFocusRequest: UUID?
 
     private static let relevantModifiers: NSEvent.ModifierFlags = [
@@ -489,7 +481,8 @@ final class PalettePanel: NSPanel {
 
         isFloatingPanel = true
         acceptsMouseMovedEvents = true
-        level = .floating
+        // Sit cleanly above the Dock (level 20) while remaining below native NSMenu (.popUpMenu = 101).
+        level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = false
         titleVisibility = .hidden
@@ -509,44 +502,16 @@ final class PalettePanel: NSPanel {
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
 
-        let backdrop = PaletteBackdropView(frame: frame)
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.material = .headerView
-        backdrop.blendingMode = .behindWindow
-        backdrop.state = .active
-
         let glass = NSGlassEffectView(frame: frame)
         glass.autoresizingMask = [.width, .height]
         glass.style = .regular
         glass.cornerRadius = Theme.Radius.panel
         glass.contentView = hosting
-
-        // Clip the window corners so its shadow follows the glass surface
-        let shell = NSView(frame: frame)
-        shell.autoresizingMask = [.width, .height]
-        shell.wantsLayer = true
-        shell.layer?.backgroundColor = NSColor.clear.cgColor
-        shell.layer?.cornerRadius = Theme.Radius.panel
-        shell.layer?.masksToBounds = true
-        shell.addSubview(backdrop)
-        shell.addSubview(glass)
-        glassShell = shell
-        contentView = shell
+        contentView = glass
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-}
-
-private final class PaletteBackdropView: NSVisualEffectView {
-    override func updateLayer() {
-        super.updateLayer()
-        for variant in layer?.sublayers ?? [] {
-            for sublayer in variant.sublayers ?? [] where sublayer.name == "fill" {
-                sublayer.opacity = 0.38
-            }
-        }
-    }
 }
 
 private final class TransparentPaletteHostingView<Content: View>: NSHostingView<Content> {

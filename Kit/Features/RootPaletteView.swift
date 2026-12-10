@@ -11,8 +11,6 @@ struct RootPaletteView: View {
         vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var showAppMenu: Bool { vm.overlay == .appMenu }
-    private var showTypeFilter: Bool { vm.overlay == .typeFilter }
     private var searchActive: Bool { vm.isSearchExpanded || !isQueryEmpty }
 
     var body: some View {
@@ -63,10 +61,6 @@ struct RootPaletteView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : Theme.Motion.content, value: clips.isEmpty)
         }
-        .overlay {
-            PaletteMenuHost(
-                vm: vm, store: store, settings: settings, reduceMotion: reduceMotion)
-        }
         .background {
             CardQuickLookHost(
                 isPresented: Binding(
@@ -85,7 +79,7 @@ struct RootPaletteView: View {
         .environment(\.locale, settings.language.locale)
     }
 
-    // MARK: - Paste-Style Centered Top Bar
+    // MARK: - Paste-Style Centered Top Bar (System Liquid Glass)
 
     private var topBar: some View {
         ZStack {
@@ -102,16 +96,16 @@ struct RootPaletteView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        .frame(height: 28)
                     }
                     .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
                 }
                 Spacer()
             }
             .padding(.leading, 18)
 
-            // Center: Search + Clipboard & Stack pills + Add Stack (optically centered when fitting, scrollable on overflow)
+            // Center: Search + Type Filter + Clipboard & Stack pills + Add Stack
             ViewThatFits(in: .horizontal) {
                 centerStripContent
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -123,11 +117,11 @@ struct RootPaletteView: View {
             .animation(reduceMotion ? nil : Theme.Motion.button, value: searchActive)
             .animation(reduceMotion ? nil : Theme.Motion.button, value: vm.kindFilter)
 
-            // Right: `···` App Menu trigger (Paste screenshot 1)
+            // Right: `···` native macOS App Menu trigger
             HStack {
                 Spacer()
-                MoreMenuButton(pressed: showAppMenu) {
-                    vm.toggleAppMenu()
+                MoreMenuButton { anchor in
+                    vm.toggleAppMenu(anchor: anchor)
                 }
             }
             .padding(.trailing, 16)
@@ -137,8 +131,22 @@ struct RootPaletteView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var centerStripContent: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 6) {
+                searchControl
+                if searchActive || vm.kindFilter != .all {
+                    typeFilterControl
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                }
+                stackTabsContent
+            }
+        }
+    }
+
+    @ViewBuilder
     private var searchControl: some View {
-        HStack(spacing: 6) {
+        let content = HStack(spacing: 6) {
             Button(action: {
                 if searchActive && isQueryEmpty {
                     vm.isSearchExpanded = false
@@ -148,7 +156,7 @@ struct RootPaletteView: View {
             }) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(searchActive ? Color.primary : Color.primary.opacity(0.75))
+                    .foregroundStyle(searchActive ? Color.primary : Color.primary.opacity(0.78))
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
@@ -172,16 +180,21 @@ struct RootPaletteView: View {
                 .padding(.trailing, 2)
             }
         }
-        .padding(.horizontal, searchActive ? 8 : 3)
+        .padding(.horizontal, searchActive ? 10 : 3)
         .frame(height: 30)
-        .background {
-            Capsule().fill(searchActive ? Color.primary.opacity(0.09) : Color.clear)
-        }
         .contentShape(Capsule())
+
+        if searchActive {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+        }
     }
 
     private var typeFilterControl: some View {
-        Button(action: { vm.toggleTypeFilter() }) {
+        AnchoredButton(onTap: { anchor in
+            vm.toggleTypeFilter(anchor: anchor)
+        }) {
             HStack(spacing: 5) {
                 Image(systemName: vm.kindFilter.symbolName)
                     .font(.system(size: 12.5, weight: .medium))
@@ -193,28 +206,12 @@ struct RootPaletteView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Color.secondary)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-                Capsule().fill(
-                    showTypeFilter ? Theme.Colors.selection
-                        : vm.kindFilter != .all ? Color.accentColor.opacity(0.14)
-                        : Color.primary.opacity(0.06))
-            )
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
-    }
-
-    private var centerStripContent: some View {
-        HStack(spacing: 4) {
-            searchControl
-            if searchActive || vm.kindFilter != .all {
-                typeFilterControl
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
-            }
-            stackTabsContent
-        }
     }
 
     private var stackTabsContent: some View {
@@ -233,7 +230,7 @@ struct RootPaletteView: View {
                 onRightClick: nil
             )
 
-            // Favorites & User Stacks
+            // Favorites (clean text, default yellow headers, no icon/color picker) & User Stacks
             ForEach(store.stacks) { stack in
                 if vm.stackNameEdit == .rename(stack.id) {
                     InlineStackNamePill(
@@ -248,18 +245,14 @@ struct RootPaletteView: View {
                         isSelected: vm.stackFilter == stack.id,
                         hasUnread: store.unreadStacks.contains(stack.id) && vm.stackFilter != stack.id,
                         leading: {
-                            if stack.isFavorites {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(stack.color.swiftUIColor)
-                            } else {
+                            if !stack.isFavorites {
                                 Circle()
                                     .fill(stack.color.swiftUIColor)
                                     .frame(width: 8.5, height: 8.5)
                             }
                         },
                         onTap: { vm.selectStackTab(stack.id) },
-                        onRightClick: { point in
+                        onRightClick: stack.isFavorites ? nil : { point in
                             vm.openStackActions(stack, anchor: point)
                         }
                     )
@@ -295,12 +288,12 @@ private struct StackTabPill<Leading: View>: View {
     @State private var hovered = false
 
     var body: some View {
-        Button(action: onTap) {
+        let label = Button(action: onTap) {
             HStack(spacing: 6) {
                 leading()
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.72))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.75))
                     .lineLimit(1)
                     .overlay(alignment: .topTrailing) {
                         if hasUnread {
@@ -314,10 +307,9 @@ private struct StackTabPill<Leading: View>: View {
             .padding(.horizontal, 12)
             .frame(height: 30)
             .background {
-                Capsule().fill(
-                    isSelected ? Color.primary.opacity(0.11)
-                        : hovered ? Color.primary.opacity(0.055) : Color.clear
-                )
+                if !isSelected && hovered {
+                    Capsule().fill(Color.primary.opacity(0.055))
+                }
             }
             .contentShape(Capsule())
         }
@@ -328,6 +320,48 @@ private struct StackTabPill<Leading: View>: View {
                 RightClickCatcher(onRightClick: onRightClick)
             }
         }
+
+        if isSelected {
+            label.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            label
+        }
+    }
+}
+
+private struct AnchoredButton<Label: View>: View {
+    let onTap: (CGPoint) -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var anchorView: NSView?
+
+    var body: some View {
+        Button(action: {
+            if let view = anchorView, let window = view.window {
+                let bottomLeading = view.convert(NSPoint(x: 0, y: view.bounds.minY), to: nil)
+                let flipped = CGPoint(x: bottomLeading.x, y: window.frame.height - bottomLeading.y + 4)
+                onTap(flipped)
+            } else {
+                onTap(.zero)
+            }
+        }) {
+            label()
+        }
+        .buttonStyle(.plain)
+        .background(AnchorResolver { anchorView = $0 })
+    }
+}
+
+private struct AnchorResolver: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async { onResolve(view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { onResolve(nsView) }
     }
 }
 
@@ -365,8 +399,8 @@ private final class RightClickCatcherView: NSView {
 
     private func emit(_ event: NSEvent) {
         guard let window else { return }
-        let centerInWindow = convert(NSPoint(x: bounds.midX, y: bounds.minY), to: nil)
-        let flipped = CGPoint(x: centerInWindow.x, y: window.frame.height - centerInWindow.y)
+        let bottomLeading = convert(NSPoint(x: bounds.minX, y: bounds.minY), to: nil)
+        let flipped = CGPoint(x: bottomLeading.x, y: window.frame.height - bottomLeading.y + 4)
         onRightClick?(flipped)
     }
 }
@@ -379,11 +413,7 @@ private struct InlineStackNamePill: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if isFavorites {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(color.swiftUIColor)
-            } else {
+            if !isFavorites {
                 Circle()
                     .fill(color.swiftUIColor)
                     .frame(width: 8.5, height: 8.5)
@@ -393,11 +423,7 @@ private struct InlineStackNamePill: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(
-            Capsule()
-                .fill(Color.primary.opacity(0.10))
-                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1.5))
-        )
+        .glassEffect(.regular.interactive(), in: Capsule())
     }
 }
 
@@ -479,77 +505,31 @@ private struct AddStackButton: View {
 }
 
 private struct MoreMenuButton: View {
-    var pressed: Bool = false
-    let action: () -> Void
+    let onTap: (CGPoint?) -> Void
     @State private var hovered = false
+    @State private var anchorView: NSView?
 
     var body: some View {
-        Button(action: action) {
+        Button(action: {
+            if let view = anchorView, let window = view.window {
+                let trailingBottom = view.convert(NSPoint(x: view.bounds.maxX, y: view.bounds.minY), to: nil)
+                let flipped = CGPoint(x: trailingBottom.x, y: window.frame.height - trailingBottom.y + 4)
+                onTap(flipped)
+            } else {
+                onTap(nil)
+            }
+        }) {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(pressed || hovered ? Color.primary : Color.primary.opacity(0.70))
+                .foregroundStyle(hovered ? Color.primary : Color.primary.opacity(0.72))
                 .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
-                .background(
-                    Circle().fill(
-                        pressed ? Theme.Colors.selection
-                            : hovered ? Color.primary.opacity(0.07) : Color.clear)
-                )
+                .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
                 .contentShape(Circle())
-                .scaleEffect(pressed ? 0.92 : 1)
-                .animation(Theme.Motion.button, value: pressed)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        .background(AnchorResolver { anchorView = $0 })
         .accessibilityLabel(Text("Actions"))
-    }
-}
-
-// MARK: - Overlay Menu Host
-
-/// Isolates menu selection observation so hovering a menu never re-renders the card shelf.
-private struct PaletteMenuHost: View {
-    @Bindable var vm: PaletteViewModel
-    let store: ClipboardStore
-    let settings: AppSettings
-    let reduceMotion: Bool
-
-    @MainActor
-    private var menuItems: [PopoverMenuItem] {
-        let locale = settings.language.locale
-        return vm.menuActions.enumerated().map { _, action in
-            var menuItem = PopoverMenuItem(
-                action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
-                stackFilter: vm.stackFilter)
-            switch action {
-            case .paste(let item), .copy(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-                if let count = vm.copyableFileCount(for: item), count > 0, count < item.fileURLs.count {
-                    let key = if case .paste = action { "Paste %@ Available Files" } else { "Copy %@ Available Files" }
-                    menuItem.verbatimTitle = String(
-                        format: AppLocalization.string(key, locale: locale),
-                        count.formatted(.number.locale(locale)))
-                }
-            case .pasteKeepingOpen(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-            default:
-                break
-            }
-            return menuItem
-        }
-    }
-
-    var body: some View {
-        PaletteMenuOverlay(
-            overlay: vm.overlay, isPeeking: vm.isPeekingOverlay, items: menuItems,
-            selection: $vm.menuSelection, anchorPoint: vm.contextAnchorPoint,
-            namingRow: nil, namingEdit: nil, namingText: .constant(""),
-            reduceMotion: reduceMotion,
-            onActivate: { vm.activateMenuItem(at: $0) },
-            onRightClick: { _ in },
-            onHoverChange: { vm.setPeekHovered($0) },
-            onClose: { vm.closeMenu() }
-        )
-        .allowsHitTesting(vm.overlay.isOpen)
     }
 }
 
@@ -639,7 +619,6 @@ private struct CardQuickLookHost: NSViewRepresentable {
             self.popover = popover
             self.shownItemID = item.id
 
-            // Convert flipped window cardFrame back into hostView coordinates, anchored at card top edge.
             let targetX = cardFrame.isEmpty ? window.frame.width / 2 : cardFrame.midX
             let anchorInWindow = NSRect(
                 x: min(max(40, targetX), window.frame.width - 40) - 1,

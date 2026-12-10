@@ -11,6 +11,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private(set) var isPresenting = false
     private var hiding = false
     private var modalAlertDepth = 0
+    var isTrackingNativeMenu = false
     private var sharePicker: NSSharingServicePicker?
     private var sharePickerFileAccess: FileAccessLease?
     // Keep security scopes open after the picker hands the file to a service
@@ -24,6 +25,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
+    var activePanel: PalettePanel? { panel }
 
     var pasteTargetApp: NSRunningApplication? {
         guard let previousApp, !previousApp.isTerminated else { return nil }
@@ -86,14 +88,30 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 panel.contentView = detachedContentView
                 self.detachedContentView = nil
             }
-            panel.alphaValue = 1
-            panel.setFrame(finalFrame, display: false)
-            // Commit the complete selection, cards and top bar while still offscreen.
-            panel.contentView?.layoutSubtreeIfNeeded()
-            panel.displayIfNeeded()
-            panel.makeKeyAndOrderFront(nil)
-            panel.orderFrontRegardless()
-            panel.animateShelfEntrance()
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if reduceMotion {
+                panel.setFrame(finalFrame, display: false)
+                panel.alphaValue = 1
+                panel.contentView?.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                panel.makeKeyAndOrderFront(nil)
+                panel.orderFrontRegardless()
+            } else {
+                let startFrame = finalFrame.offsetBy(dx: 0, dy: -26)
+                panel.setFrame(startFrame, display: false)
+                panel.alphaValue = 0
+                // Commit the complete selection, cards and top bar while still offscreen.
+                panel.contentView?.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                panel.makeKeyAndOrderFront(nil)
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.18
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                    panel.animator().setFrameOrigin(finalFrame.origin)
+                    panel.animator().alphaValue = 1
+                }, completionHandler: nil)
+            }
             NotificationCenter.default.post(name: ImageThumbnail.fileDidChange, object: nil)
             isPresenting = false
             presentationTask = nil
@@ -161,7 +179,9 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, modalAlertDepth == 0, sharePicker == nil else { return }
+        guard isVisible, !hiding, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil else {
+            return
+        }
         // Keep the shelf open when focus moves into a child Quick Look popover.
         if let panel, let keyWindow = NSApp.keyWindow,
             panel.childWindows?.contains(where: { $0 === keyWindow }) == true

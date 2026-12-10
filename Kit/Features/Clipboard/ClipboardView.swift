@@ -384,22 +384,42 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private func cascadeVisibleCards(in collectionView: ClipboardShelfCollectionView, advancing: Bool) {
             collectionView.layoutSubtreeIfNeeded()
             let visible = collectionView.indexPathsForVisibleItems().sorted { $0.item < $1.item }
-            let shiftX: CGFloat = (advancing ? 18 : -18)
+            let shiftX: CGFloat = advancing ? 16 : -16
             for (step, indexPath) in visible.prefix(8).enumerated() {
-                guard let cardItem = collectionView.item(at: indexPath),
-                    let layer = cardItem.view.layer
-                else { continue }
-                let delay = Double(step) * 0.016
+                guard let cardItem = collectionView.item(at: indexPath) else { continue }
+                cardItem.view.layoutSubtreeIfNeeded()
+                guard let layer = cardItem.view.layer else { continue }
+                layer.removeAllAnimations()
+                let delay = Double(step) * 0.012
                 let start = CATransform3DMakeTranslation(shiftX, 0, 0)
-                let opacity = Theme.Motion.spring("opacity", from: Float(0), to: Float(1), in: layer, delay: delay)
-                opacity.stiffness = Theme.Motion.springStiffness * 1.8
-                opacity.damping = Theme.Motion.springDamping * 1.5
+                let opacity = CASpringAnimation(keyPath: "opacity")
+                opacity.mass = 1
+                opacity.stiffness = 620
+                opacity.damping = 40
+                opacity.fromValue = Float(0)
+                opacity.toValue = Float(1)
                 opacity.duration = opacity.settlingDuration
-                let transform = Theme.Motion.spring(
-                    "transform", from: NSValue(caTransform3D: start),
-                    to: NSValue(caTransform3D: CATransform3DIdentity), in: layer, delay: delay)
+                let transform = CASpringAnimation(keyPath: "transform")
+                transform.mass = 1
+                transform.stiffness = 460
+                transform.damping = 34
+                transform.fromValue = NSValue(caTransform3D: start)
+                transform.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                transform.duration = transform.settlingDuration
+                if delay > 0 {
+                    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+                    opacity.beginTime = begin
+                    opacity.fillMode = .backwards
+                    transform.beginTime = begin
+                    transform.fillMode = .backwards
+                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
                 layer.add(opacity, forKey: "cardCascade.opacity")
                 layer.add(transform, forKey: "cardCascade.transform")
+                CATransaction.commit()
             }
         }
 

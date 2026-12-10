@@ -152,6 +152,16 @@ final class AppCore {
         windowController.runFileAccessPanel(panel)
     }
 
+    var activePalettePanel: PalettePanel? {
+        windowController.activePanel
+    }
+
+    func performWithNativeMenu(_ body: () -> Void) {
+        windowController.isTrackingNativeMenu = true
+        defer { windowController.isTrackingNativeMenu = false }
+        body()
+    }
+
     func requestQuit() {
         let locale = settings.language.locale
         let alert = NSAlert()

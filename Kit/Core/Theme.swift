@@ -125,10 +125,10 @@ enum Theme {
 
     enum Size {
         static let panelWidth: CGFloat = 1120
-        static let panelHeight: CGFloat = 338
-        static let panelHorizontalInset: CGFloat = 14
-        static let panelBottomInset: CGFloat = 12
-        static let panelMaxWidth: CGFloat = 1800
+        static let panelHeight: CGFloat = 336
+        static let panelHorizontalInset: CGFloat = 8
+        static let panelBottomInset: CGFloat = 8
+        static let panelMaxWidth: CGFloat = 3840
         static let headerHeight: CGFloat = 46
         /// Vertical breathing room above the top bar.
         static let headerPadding: CGFloat = 8

@@ -395,8 +395,21 @@ final class PaletteViewModel {
     }
 
     func openStackActions(_ stack: ClipboardStack, anchor: CGPoint? = nil) {
-        contextAnchorPoint = anchor
-        openMenu(.stackActions(stack.id))
+        guard !stack.isFavorites else { return }
+        quickLookOpen = false
+        PaletteNativeMenu.present(.stackActions(stack, anchor: anchor), core: core, vm: self)
+    }
+
+    func selectKindFilter(_ filter: ClipboardKindFilter) {
+        applyKindFilter(filter)
+    }
+
+    func deleteEntry(_ item: ClipboardItem) {
+        perform(.delete(item))
+    }
+
+    func confirmDeleteStack(_ stack: ClipboardStack) {
+        confirmDelete(stack)
     }
 
     func selectStackTab(_ stackID: ClipboardStack.ID?) {
@@ -503,24 +516,20 @@ final class PaletteViewModel {
     }
 
     func openActions(for id: ClipboardItem.ID, anchor: CGPoint? = nil) {
-        guard searchReady, item(withID: id) != nil else { return }
+        guard searchReady, let item = item(withID: id) else { return }
         select(id)
-        contextAnchorPoint = anchor
-        openMenu(.actions(id))
+        quickLookOpen = false
+        PaletteNativeMenu.present(.cardActions(item, anchor: anchor), core: core, vm: self)
     }
 
-    func toggleAppMenu() {
-        openMenu(overlay == .appMenu ? .none : .appMenu)
+    func toggleAppMenu(anchor: CGPoint? = nil) {
+        quickLookOpen = false
+        PaletteNativeMenu.present(.appMenu(anchor: anchor), core: core, vm: self)
     }
 
-    func toggleTypeFilter() {
-        if overlay == .typeFilter, !isPeekingOverlay {
-            closeMenu()
-        } else {
-            openMenu(
-                .typeFilter,
-                selection: ClipboardKindFilter.allCases.firstIndex(of: kindFilter) ?? 0)
-        }
+    func toggleTypeFilter(anchor: CGPoint? = nil) {
+        quickLookOpen = false
+        PaletteNativeMenu.present(.typeFilter(anchor: anchor), core: core, vm: self)
     }
 
     func toggleStackFilter() {
@@ -674,15 +683,11 @@ final class PaletteViewModel {
                 core.hidePalette()
             }
         case .toggleActions:
-            guard searchReady, let id = selectedID else { return true }
-            if overlay == .actions(id) {
-                closeMenu()
-            } else {
-                contextAnchorPoint = selectedCardFrame.isEmpty
-                    ? nil
-                    : CGPoint(x: selectedCardFrame.midX, y: selectedCardFrame.minY)
-                openMenu(.actions(id))
-            }
+            guard searchReady, let item = selectedItem else { return true }
+            let anchor = selectedCardFrame.isEmpty
+                ? nil
+                : CGPoint(x: selectedCardFrame.midX, y: selectedCardFrame.minY + 24)
+            openActions(for: item.id, anchor: anchor)
         case .toggleQuickLook:
             toggleQuickLook()
         case .focusSearch:

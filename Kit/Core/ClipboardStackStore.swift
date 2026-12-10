@@ -154,10 +154,10 @@ extension ClipboardStore {
                     let storedColor = ClipboardSQLite.columnString(stmt, 2)
                         .flatMap(ClipboardStackColor.init(rawValue:))
                     let resolvedColor: ClipboardStackColor
-                    if let storedColor {
-                        resolvedColor = storedColor
-                    } else if id == ClipboardStack.favoritesID {
+                    if id == ClipboardStack.favoritesID {
                         resolvedColor = .amber
+                    } else if let storedColor {
+                        resolvedColor = storedColor
                     } else {
                         resolvedColor = ClipboardStackColor.defaultColor(for: customIndex)
                     }
