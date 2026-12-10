@@ -124,14 +124,17 @@ struct ClipboardCardShelf: NSViewRepresentable {
 
             let scrollView = ClipboardShelfScrollView()
             scrollView.drawsBackground = false
+            scrollView.verticalScrollElasticity = .none
+            scrollView.horizontalScrollElasticity = .allowed
+            // Attach documentView BEFORE disabling scrollers: NSCollectionViewFlowLayout(.horizontal)
+            // re-enables hasHorizontalScroller when attached to an NSScrollView.
+            scrollView.documentView = collectionView
+            scrollView.scrollerStyle = .overlay
+            scrollView.autohidesScrollers = true
             scrollView.hasVerticalScroller = false
             scrollView.hasHorizontalScroller = false
             scrollView.verticalScroller = nil
             scrollView.horizontalScroller = nil
-            scrollView.autohidesScrollers = false
-            scrollView.verticalScrollElasticity = .none
-            scrollView.horizontalScrollElasticity = .allowed
-            scrollView.documentView = collectionView
             scrollView.contentView.postsBoundsChangedNotifications = true
 
             let boundsObserver = NotificationCenter.default.addObserver(
@@ -578,6 +581,28 @@ struct ClipboardCardShelf: NSViewRepresentable {
 // MARK: - Horizontal Shelf Scroll View (maps vertical mouse wheel seamlessly to horizontal scroll)
 
 final class ClipboardShelfScrollView: NSScrollView {
+    override var hasHorizontalScroller: Bool {
+        get { false }
+        set { super.hasHorizontalScroller = false }
+    }
+
+    override var hasVerticalScroller: Bool {
+        get { false }
+        set { super.hasVerticalScroller = false }
+    }
+
+    override func tile() {
+        super.tile()
+        if let h = horizontalScroller {
+            h.isHidden = true
+            h.alphaValue = 0
+        }
+        if let v = verticalScroller {
+            v.isHidden = true
+            v.alphaValue = 0
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY

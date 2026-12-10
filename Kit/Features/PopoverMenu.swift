@@ -22,6 +22,7 @@ enum PaletteNativeMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.appearance = panel.effectiveAppearance
+        menu.font = .menuFont(ofSize: 13)
 
         func makeItem(
             title: String,
@@ -107,7 +108,7 @@ enum PaletteNativeMenu {
                 core.requestQuit()
             })
 
-            let menuWidth = max(180, menu.size.width)
+            let menuWidth: CGFloat = 196
             if let anchor {
                 let pt = appKitPoint(fromFlipped: anchor, in: contentView)
                 anchorPoint = NSPoint(x: max(8, pt.x - menuWidth), y: pt.y)
@@ -118,12 +119,11 @@ enum PaletteNativeMenu {
         case .typeFilter(let anchor):
             for filter in ClipboardKindFilter.allCases {
                 if filter == .text { menu.addItem(.separator()) }
-                let symbol = NSImage(systemSymbolName: filter.symbolName, accessibilityDescription: nil)
                 let title = filter.kind?.typeLabel ?? "All Types"
                 menu.addItem(makeItem(
                     title: title,
                     checked: vm.kindFilter == filter,
-                    image: symbol
+                    image: Self.menuSymbol(filter.symbolName)
                 ) {
                     vm.selectKindFilter(filter)
                 })
@@ -199,7 +199,7 @@ enum PaletteNativeMenu {
             menu.addItem(makeItem(
                 title: "Copy to Clipboard",
                 enabled: canCopy,
-                image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+                image: Self.menuSymbol("doc.on.doc")
             ) {
                 core.copyToClipboard(item)
             })
@@ -209,7 +209,7 @@ enum PaletteNativeMenu {
             menu.addItem(makeItem(
                 title: "Quick Look",
                 keyEquivalent: "y", modifiers: [.command],
-                image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil)
+                image: Self.menuSymbol("eye")
             ) {
                 vm.select(item.id, follow: true)
                 vm.quickLookOpen = true
@@ -217,7 +217,7 @@ enum PaletteNativeMenu {
             if item.canPinToScreen {
                 menu.addItem(makeItem(
                     title: "Pin to Screen",
-                    image: NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
+                    image: Self.menuSymbol("pin")
                 ) {
                     core.pinToScreen(item)
                 })
@@ -225,7 +225,7 @@ enum PaletteNativeMenu {
             if item.hasImagePreview {
                 menu.addItem(makeItem(
                     title: "Share…",
-                    image: NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+                    image: Self.menuSymbol("square.and.arrow.up")
                 ) {
                     core.shareImage(item)
                 })
@@ -233,7 +233,7 @@ enum PaletteNativeMenu {
             if item.hasImagePreview || item.kind == .path {
                 menu.addItem(makeItem(
                     title: "Show in Finder",
-                    image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+                    image: Self.menuSymbol("folder")
                 ) {
                     core.revealClipboardItem(item)
                 })
@@ -245,14 +245,14 @@ enum PaletteNativeMenu {
             if currentStack == ClipboardStack.favoritesID {
                 menu.addItem(makeItem(
                     title: "Remove from Favorites",
-                    image: NSImage(systemSymbolName: "star.slash", accessibilityDescription: nil)
+                    image: Self.menuSymbol("star.slash")
                 ) {
                     if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
                 })
             } else {
                 menu.addItem(makeItem(
                     title: "Add to Favorites",
-                    image: NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+                    image: Self.menuSymbol("star")
                 ) {
                     core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
                 })
@@ -263,14 +263,13 @@ enum PaletteNativeMenu {
                 let stackTitle = currentStack == nil ? "Add to Stack" : "Move to Another Stack"
                 let stackParent = makeItem(
                     title: stackTitle,
-                    image: NSImage(
-                        systemSymbolName: currentStack == nil
-                            ? "rectangle.stack.badge.plus" : "arrow.left.arrow.right",
-                        accessibilityDescription: nil)
+                    image: Self.menuSymbol(
+                        currentStack == nil ? "rectangle.stack.badge.plus" : "arrow.left.arrow.right")
                 )
                 let stackMenu = NSMenu()
                 stackMenu.autoenablesItems = false
                 stackMenu.appearance = panel.effectiveAppearance
+                stackMenu.font = .menuFont(ofSize: 13)
                 for stack in otherStacks {
                     stackMenu.addItem(makeItem(
                         title: stack.name, verbatim: true,
@@ -286,7 +285,7 @@ enum PaletteNativeMenu {
             if let currentStack, currentStack != ClipboardStack.favoritesID {
                 menu.addItem(makeItem(
                     title: "Remove from Stack",
-                    image: NSImage(systemSymbolName: "rectangle.stack.badge.minus", accessibilityDescription: nil)
+                    image: Self.menuSymbol("rectangle.stack.badge.minus")
                 ) {
                     if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
                 })
@@ -297,7 +296,7 @@ enum PaletteNativeMenu {
             menu.addItem(makeItem(
                 title: "Delete Entry",
                 keyEquivalent: "\u{8}", modifiers: [.control],
-                image: NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+                image: Self.menuSymbol("trash")
             ) {
                 vm.deleteEntry(item)
             })
@@ -313,14 +312,19 @@ enum PaletteNativeMenu {
             }
         }
 
-        // macOS Tahoe Liquid Glass menus have taller rows and glass chrome than legacy NSMenu.size reports.
-        let nonSeparatorCount = menu.items.filter { !$0.isSeparatorItem }.count
-        let separatorCount = menu.items.count - nonSeparatorCount
-        let estimatedHeight = max(
-            menu.size.height + 90,
-            CGFloat(nonSeparatorCount) * 34 + CGFloat(separatorCount) * 14 + 36)
-        let adjustedAnchor = unclampedAboveScreenBottom(
-            anchorPoint, menuHeight: estimatedHeight, in: contentView, panel: panel)
+        // Only raise card context menus (tall menus opened near screen bottom) so top-bar
+        // dropdowns stay cleanly anchored below their trigger pills without overlapping them.
+        // Avoid calling `menu.size` synchronously before `popUp` to prevent Tahoe double-layout lag.
+        let adjustedAnchor: NSPoint
+        if case .cardActions = request {
+            let nonSeparatorCount = menu.items.filter { !$0.isSeparatorItem }.count
+            let separatorCount = menu.items.count - nonSeparatorCount
+            let estimatedHeight = CGFloat(nonSeparatorCount) * 34 + CGFloat(separatorCount) * 14 + 36
+            adjustedAnchor = unclampedAboveScreenBottom(
+                anchorPoint, menuHeight: estimatedHeight, in: contentView, panel: panel)
+        } else {
+            adjustedAnchor = anchorPoint
+        }
 
         core.performWithNativeMenu {
             _ = withExtendedLifetime(retainedTargets) {
@@ -356,6 +360,13 @@ enum PaletteNativeMenu {
         return NSPoint(
             x: min(max(8, point.x), max(8, view.bounds.width - 8)),
             y: min(max(8, y), max(8, view.bounds.height - 8)))
+    }
+
+    private static let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+
+    private static func menuSymbol(_ name: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig)
     }
 
     private static func pasteTargetIcon(_ target: PasteTarget?) -> NSImage? {

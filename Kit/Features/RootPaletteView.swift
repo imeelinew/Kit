@@ -201,28 +201,17 @@ struct RootPaletteView: View {
     }
 
     private var typeFilterControl: some View {
-        AnchoredButton(onTap: { anchor in
-            vm.toggleTypeFilter(anchor: anchor)
-        }) {
-            HStack(spacing: 5) {
-                Image(systemName: vm.kindFilter.symbolName)
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(vm.kindFilter == .all ? Color.secondary : Color.accentColor)
-                Text(vm.kindFilter.title)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(Color.primary)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(Color.secondary)
+        TypeFilterPillButton(
+            symbolName: vm.kindFilter.symbolName,
+            title: vm.kindFilter.title,
+            isActive: vm.kindFilter != .all,
+            onPress: { anchor in
+                vm.toggleTypeFilter(anchor: anchor)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .contentShape(Capsule())
-        }
+        )
         .background(AnchorResolver { view in
             (view.window as? PalettePanel)?.registerTypeFilterPillView(view)
         })
-        .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
     }
 
@@ -332,27 +321,78 @@ private struct StackTabPill<Leading: View>: View {
     }
 }
 
-private struct AnchoredButton<Label: View>: View {
-    let onTap: (CGPoint) -> Void
-    @ViewBuilder let label: () -> Label
-    @State private var anchorView: NSView?
+private struct TypeFilterPillButton: View {
+    let symbolName: String
+    let title: LocalizedStringKey
+    let isActive: Bool
+    let onPress: (CGPoint) -> Void
+    @State private var hovered = false
 
     var body: some View {
-        Button(action: {
-            if let view = anchorView, let window = view.window {
-                let surface = (window as? PalettePanel)?.glassSurfaceView
-                let bottomLeading = view.convert(NSPoint(x: 0, y: view.bounds.minY), to: surface)
-                let height = surface?.bounds.height ?? window.frame.height
-                let flipped = CGPoint(x: bottomLeading.x, y: height - bottomLeading.y + 4)
-                onTap(flipped)
-            } else {
-                onTap(.zero)
-            }
-        }) {
-            label()
+        HStack(spacing: 5) {
+            Image(systemName: symbolName)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            Text(title)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(Color.primary)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color.secondary)
         }
-        .buttonStyle(.plain)
-        .background(AnchorResolver { anchorView = $0 })
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(Capsule().fill(hovered ? Color.primary.opacity(0.045) : Color.clear))
+        .contentShape(Capsule())
+        .glassEffect(.regular, in: Capsule())
+        .onHover { hovered = $0 }
+        .overlay {
+            MenuMouseDownTrigger(alignTrailing: false, verticalGap: 6, onPress: onPress)
+        }
+    }
+}
+
+private struct MenuMouseDownTrigger: NSViewRepresentable {
+    let alignTrailing: Bool
+    let verticalGap: CGFloat
+    let onPress: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> MenuMouseDownTriggerView {
+        let view = MenuMouseDownTriggerView()
+        view.alignTrailing = alignTrailing
+        view.verticalGap = verticalGap
+        view.onPress = onPress
+        return view
+    }
+
+    func updateNSView(_ view: MenuMouseDownTriggerView, context: Context) {
+        view.alignTrailing = alignTrailing
+        view.verticalGap = verticalGap
+        view.onPress = onPress
+    }
+}
+
+private final class MenuMouseDownTriggerView: NSView {
+    var alignTrailing = false
+    var verticalGap: CGFloat = 6
+    var onPress: ((CGPoint) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            onPress?(.zero)
+            return
+        }
+        let surface = (window as? PalettePanel)?.glassSurfaceView
+        let edgeX = alignTrailing ? bounds.maxX : bounds.minX
+        let bottomEdge = convert(NSPoint(x: edgeX, y: bounds.minY), to: surface)
+        let height = surface?.bounds.height ?? window.frame.height
+        let flipped = CGPoint(x: bottomEdge.x, y: height - bottomEdge.y + verticalGap)
+        onPress?(flipped)
     }
 }
 
@@ -552,31 +592,21 @@ private struct NewStackSlot: View {
 private struct MoreMenuButton: View {
     let onTap: (CGPoint?) -> Void
     @State private var hovered = false
-    @State private var anchorView: NSView?
 
     var body: some View {
-        Button(action: {
-            if let view = anchorView, let window = view.window {
-                let surface = (window as? PalettePanel)?.glassSurfaceView
-                let trailingBottom = view.convert(NSPoint(x: view.bounds.maxX, y: view.bounds.minY), to: surface)
-                let height = surface?.bounds.height ?? window.frame.height
-                let flipped = CGPoint(x: trailingBottom.x, y: height - trailingBottom.y + 4)
-                onTap(flipped)
-            } else {
-                onTap(nil)
+        Image(systemName: "ellipsis")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(hovered ? Color.primary : Color.primary.opacity(0.72))
+            .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
+            .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
+            .contentShape(Circle())
+            .onHover { hovered = $0 }
+            .overlay {
+                MenuMouseDownTrigger(alignTrailing: true, verticalGap: 6) { anchor in
+                    onTap(anchor)
+                }
             }
-        }) {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(hovered ? Color.primary : Color.primary.opacity(0.72))
-                .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
-                .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .background(AnchorResolver { anchorView = $0 })
-        .accessibilityLabel(Text("Actions"))
+            .accessibilityLabel(Text("Actions"))
     }
 }
 
