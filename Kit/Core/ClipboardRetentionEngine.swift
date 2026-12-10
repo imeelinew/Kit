@@ -51,6 +51,23 @@ extension ClipboardStore {
         return sqlite3_step(stmt) == SQLITE_DONE ? impact : nil
     }
 
+    /// Counts all history entries, images, and Stack entries before clearing the entire history.
+    func clearAllImpact() -> RetentionImpact? {
+        guard loadStmt != nil else { return nil }
+        guard let stmt = prepare("""
+            SELECT COUNT(*), COALESCE(SUM(kind = 'image'), 0),
+                   COALESCE(SUM(EXISTS(SELECT 1 FROM stack_items s WHERE s.item_id = items.id)), 0)
+            FROM items
+            """) else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        let impact = RetentionImpact(
+            itemCount: Int(sqlite3_column_int64(stmt, 0)),
+            imageCount: Int(sqlite3_column_int64(stmt, 1)),
+            stackItemCount: Int(sqlite3_column_int64(stmt, 2)))
+        return sqlite3_step(stmt) == SQLITE_DONE ? impact : nil
+    }
+
     /// Shorter policies require explicit approval only when existing rows would be deleted.
     /// Recheck the approved counts under the deletion transaction's write lock.
     func changeRetention(

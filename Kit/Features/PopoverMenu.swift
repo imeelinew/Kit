@@ -21,7 +21,7 @@ enum PaletteNativeMenu {
             let contentView = panel.glassSurfaceView ?? panel.contentView
         else { return }
 
-        var retainedTargets: [MenuActionTarget] = []
+        var retainedTargets: [AnyObject] = []
         let locale = core.settings.language.locale
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -189,7 +189,6 @@ enum PaletteNativeMenu {
         case .cardActions(let item, let anchor):
             let canCopy = vm.canCopy(item)
             let canPaste = vm.canPaste && canCopy
-            let pasteIcon = Self.pasteTargetIcon(vm.pasteTarget)
 
             let pasteTitle: String
             let isVerbatimPaste: Bool
@@ -205,71 +204,38 @@ enum PaletteNativeMenu {
             menu.addItem(makeItem(
                 title: pasteTitle, verbatim: isVerbatimPaste,
                 keyEquivalent: "\r", modifiers: [],
-                enabled: canPaste, image: pasteIcon
+                enabled: canPaste
             ) {
                 core.paste(item)
             })
             menu.addItem(makeItem(
                 title: "Paste & Keep Window Open",
                 keyEquivalent: "\r", modifiers: [.shift],
-                enabled: canPaste, image: pasteIcon
+                enabled: canPaste
             ) {
                 core.pasteKeepingWindowOpen(item)
             })
 
             let copyShortcut = KitShortcut.copyToClipboard.shortcut
             menu.addItem(makeItem(
-                title: "Copy to Clipboard",
+                title: "Copy",
                 keyEquivalent: copyShortcut?.menuKeyEquivalent ?? "",
                 modifiers: copyShortcut?.modifierFlags ?? [],
-                enabled: canCopy,
-                image: Self.menuSymbol("doc.on.doc")
+                enabled: canCopy
             ) {
                 core.copyToClipboard(item)
             })
 
             menu.addItem(.separator())
 
-            let quickLookShortcut = KitShortcut.quickLook.shortcut
+            let deleteShortcut = KitShortcut.deleteEntry.shortcut
             menu.addItem(makeItem(
-                title: "Quick Look",
-                keyEquivalent: quickLookShortcut?.menuKeyEquivalent ?? "",
-                modifiers: quickLookShortcut?.modifierFlags ?? [],
-                image: Self.menuSymbol("eye")
+                title: "Delete",
+                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
+                modifiers: deleteShortcut?.modifierFlags ?? []
             ) {
-                vm.select(item.id, follow: true)
-                vm.quickLookOpen = true
+                vm.deleteEntry(item)
             })
-            if item.canPinToScreen {
-                let pinShortcut = KitShortcut.pinToScreen.shortcut
-                menu.addItem(makeItem(
-                    title: "Float on Top",
-                    keyEquivalent: pinShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: pinShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("pin")
-                ) {
-                    core.pinToScreen(item)
-                })
-            }
-            if item.hasImagePreview {
-                menu.addItem(makeItem(
-                    title: "Share…",
-                    image: Self.menuSymbol("square.and.arrow.up")
-                ) {
-                    core.shareImage(item)
-                })
-            }
-            if item.hasImagePreview || item.kind == .path {
-                let finderShortcut = KitShortcut.showInFinder.shortcut
-                menu.addItem(makeItem(
-                    title: "Show in Finder",
-                    keyEquivalent: finderShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: finderShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("folder")
-                ) {
-                    core.revealClipboardItem(item)
-                })
-            }
 
             menu.addItem(.separator())
 
@@ -279,8 +245,7 @@ enum PaletteNativeMenu {
                 menu.addItem(makeItem(
                     title: "Remove from Favorites",
                     keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: favoriteShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("star.slash")
+                    modifiers: favoriteShortcut?.modifierFlags ?? []
                 ) {
                     vm.removeItemFromStack(item)
                 })
@@ -288,8 +253,7 @@ enum PaletteNativeMenu {
                 menu.addItem(makeItem(
                     title: "Add to Favorites",
                     keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: favoriteShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("star")
+                    modifiers: favoriteShortcut?.modifierFlags ?? []
                 ) {
                     vm.assignItem(item, to: ClipboardStack.favoritesID)
                 })
@@ -298,11 +262,7 @@ enum PaletteNativeMenu {
             let otherStacks = core.clipboardStore.stacks.filter { $0.id != currentStack && !$0.isFavorites }
             if !otherStacks.isEmpty {
                 let stackTitle = currentStack == nil ? "Add to Stack" : "Move to Another Stack"
-                let stackParent = makeItem(
-                    title: stackTitle,
-                    image: Self.menuSymbol(
-                        currentStack == nil ? "rectangle.stack.badge.plus" : "arrow.left.arrow.right")
-                )
+                let stackParent = makeItem(title: stackTitle)
                 let stackMenu = NSMenu()
                 stackMenu.autoenablesItems = false
                 stackMenu.appearance = panel.effectiveAppearance
@@ -320,25 +280,39 @@ enum PaletteNativeMenu {
             }
 
             if let currentStack, currentStack != ClipboardStack.favoritesID {
-                menu.addItem(makeItem(
-                    title: "Remove from Stack",
-                    image: Self.menuSymbol("rectangle.stack.badge.minus")
-                ) {
+                menu.addItem(makeItem(title: "Remove from Stack") {
                     vm.removeItemFromStack(item)
                 })
             }
 
             menu.addItem(.separator())
 
-            let deleteShortcut = KitShortcut.deleteEntry.shortcut
+            let quickLookShortcut = KitShortcut.quickLook.shortcut
             menu.addItem(makeItem(
-                title: "Delete Entry",
-                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
-                modifiers: deleteShortcut?.modifierFlags ?? [],
-                image: Self.menuSymbol("trash")
+                title: "Preview",
+                keyEquivalent: quickLookShortcut?.menuKeyEquivalent ?? "",
+                modifiers: quickLookShortcut?.modifierFlags ?? []
             ) {
-                vm.deleteEntry(item)
+                vm.select(item.id, follow: true)
+                vm.quickLookOpen = true
             })
+            if item.canPinToScreen {
+                let pinShortcut = KitShortcut.pinToScreen.shortcut
+                menu.addItem(makeItem(
+                    title: "Float",
+                    keyEquivalent: pinShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: pinShortcut?.modifierFlags ?? []
+                ) {
+                    core.pinToScreen(item)
+                })
+            }
+            if let shareItems = Self.shareableItems(for: [item], store: core.clipboardStore),
+                let shareItem = Self.makeShareMenuItem(
+                    for: shareItems, locale: locale, core: core,
+                    retainedTargets: &retainedTargets)
+            {
+                menu.addItem(shareItem)
+            }
 
             if let anchor {
                 anchorPoint = appKitPoint(fromFlipped: anchor, in: contentView)
@@ -354,7 +328,6 @@ enum PaletteNativeMenu {
             let count = Int64(items.count)
             let canCopy = items.contains { vm.canCopy($0) }
             let canPaste = vm.canPaste && canCopy
-            let pasteIcon = Self.pasteTargetIcon(vm.pasteTarget)
 
             let pasteTitle: String
             if let target = vm.pasteTarget {
@@ -370,14 +343,14 @@ enum PaletteNativeMenu {
             menu.addItem(makeItem(
                 title: pasteTitle, verbatim: true,
                 keyEquivalent: "\r", modifiers: [],
-                enabled: canPaste, image: pasteIcon
+                enabled: canPaste
             ) {
                 vm.pasteItems(items, keepingOpen: false)
             })
             menu.addItem(makeItem(
                 title: "Paste & Keep Window Open",
                 keyEquivalent: "\r", modifiers: [.shift],
-                enabled: canPaste, image: pasteIcon
+                enabled: canPaste
             ) {
                 vm.pasteItems(items, keepingOpen: true)
             })
@@ -390,10 +363,23 @@ enum PaletteNativeMenu {
                 title: copyTitle, verbatim: true,
                 keyEquivalent: copyShortcut?.menuKeyEquivalent ?? "",
                 modifiers: copyShortcut?.modifierFlags ?? [],
-                enabled: canCopy,
-                image: Self.menuSymbol("doc.on.doc")
+                enabled: canCopy
             ) {
                 vm.copyItems(items)
+            })
+
+            menu.addItem(.separator())
+
+            let deleteShortcut = KitShortcut.deleteEntry.shortcut
+            let deleteTitle = String(
+                format: AppLocalization.string("Delete %lld Entries", locale: locale),
+                count)
+            menu.addItem(makeItem(
+                title: deleteTitle, verbatim: true,
+                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
+                modifiers: deleteShortcut?.modifierFlags ?? []
+            ) {
+                vm.deleteEntries(items)
             })
 
             menu.addItem(.separator())
@@ -409,8 +395,7 @@ enum PaletteNativeMenu {
                 menu.addItem(makeItem(
                     title: title, verbatim: true,
                     keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: favoriteShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("star.slash")
+                    modifiers: favoriteShortcut?.modifierFlags ?? []
                 ) {
                     vm.removeItemsFromStack(items)
                 })
@@ -421,8 +406,7 @@ enum PaletteNativeMenu {
                 menu.addItem(makeItem(
                     title: title, verbatim: true,
                     keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: favoriteShortcut?.modifierFlags ?? [],
-                    image: Self.menuSymbol("star")
+                    modifiers: favoriteShortcut?.modifierFlags ?? []
                 ) {
                     vm.assignItems(items, to: ClipboardStack.favoritesID)
                 })
@@ -440,11 +424,7 @@ enum PaletteNativeMenu {
                         commonStackID == nil ? "Add %lld Items to Stack" : "Move %lld Items to Another Stack",
                         locale: locale),
                     count)
-                let stackParent = makeItem(
-                    title: stackTitle, verbatim: true,
-                    image: Self.menuSymbol(
-                        commonStackID == nil ? "rectangle.stack.badge.plus" : "arrow.left.arrow.right")
-                )
+                let stackParent = makeItem(title: stackTitle, verbatim: true)
                 let stackMenu = NSMenu()
                 stackMenu.autoenablesItems = false
                 stackMenu.appearance = panel.effectiveAppearance
@@ -471,28 +451,19 @@ enum PaletteNativeMenu {
                 let title = String(
                     format: AppLocalization.string("Remove %lld Items from Stack", locale: locale),
                     count)
-                menu.addItem(makeItem(
-                    title: title, verbatim: true,
-                    image: Self.menuSymbol("rectangle.stack.badge.minus")
-                ) {
+                menu.addItem(makeItem(title: title, verbatim: true) {
                     vm.removeItemsFromStack(items)
                 })
             }
 
-            menu.addItem(.separator())
-
-            let deleteShortcut = KitShortcut.deleteEntry.shortcut
-            let deleteTitle = String(
-                format: AppLocalization.string("Delete %lld Entries", locale: locale),
-                count)
-            menu.addItem(makeItem(
-                title: deleteTitle, verbatim: true,
-                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
-                modifiers: deleteShortcut?.modifierFlags ?? [],
-                image: Self.menuSymbol("trash")
-            ) {
-                vm.deleteEntries(items)
-            })
+            if let shareItems = Self.shareableItems(for: items, store: core.clipboardStore),
+                let shareItem = Self.makeShareMenuItem(
+                    for: shareItems, locale: locale, core: core,
+                    retainedTargets: &retainedTargets)
+            {
+                menu.addItem(.separator())
+                menu.addItem(shareItem)
+            }
 
             if let anchor {
                 anchorPoint = appKitPoint(fromFlipped: anchor, in: contentView)
@@ -563,9 +534,42 @@ enum PaletteNativeMenu {
             .withSymbolConfiguration(symbolConfig)
     }
 
-    private static func pasteTargetIcon(_ target: PasteTarget?) -> NSImage? {
-        guard let path = target?.iconPath, FileManager.default.fileExists(atPath: path) else { return nil }
-        return IconCache.icon(forFile: path, size: 16)
+    private static func shareableItems(for items: [ClipboardItem], store: ClipboardStore) -> [Any]? {
+        var result: [Any] = []
+        for item in items {
+            if item.hasImagePreview {
+                if let url = store.imageURL(for: item),
+                    FileManager.default.fileExists(atPath: url.path)
+                {
+                    result.append(url as NSURL)
+                }
+            } else if item.kind == .link,
+                let raw = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                let url = URL(string: raw), url.scheme != nil
+            {
+                result.append(url as NSURL)
+            } else if let text = item.text, !text.isEmpty {
+                result.append(text as NSString)
+            }
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    private static func makeShareMenuItem(
+        for shareItems: [Any],
+        locale: Locale,
+        core: AppCore,
+        retainedTargets: inout [AnyObject]
+    ) -> NSMenuItem? {
+        let picker = NSSharingServicePicker(items: shareItems)
+        let delegate = ShareMenuPickerDelegate(core: core)
+        picker.delegate = delegate
+        let item = picker.standardShareMenuItem
+        item.title = AppLocalization.string("Share", locale: locale)
+        item.image = nil
+        retainedTargets.append(picker)
+        retainedTargets.append(delegate)
+        return item
     }
 
     private static func colorDotImage(_ color: NSColor) -> NSImage {
@@ -590,5 +594,22 @@ private final class MenuActionTarget: NSObject {
 
     @objc func invoke(_ sender: Any?) {
         handler()
+    }
+}
+
+@MainActor
+private final class ShareMenuPickerDelegate: NSObject, @preconcurrency NSSharingServicePickerDelegate {
+    private weak var core: AppCore?
+
+    init(core: AppCore) {
+        self.core = core
+    }
+
+    func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        guard service != nil else { return }
+        core?.hidePalette(restoreFocus: false)
     }
 }

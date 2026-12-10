@@ -13,7 +13,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var hiding = false
     private var modalAlertDepth = 0
     var isTrackingNativeMenu = false
-    private var sharePicker: NSSharingServicePicker?
     private(set) var previousApp: NSRunningApplication?
     private var previousTextField: TextFieldPasteTarget?
 
@@ -147,7 +146,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         presentationTask?.cancel()
         presentationTask = nil
         isPresenting = false
-        sharePicker?.close()
         core.palette.quickLookOpen = false
 
         if restoreFocus { restorePreviousFocus() }
@@ -215,7 +213,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil,
+        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu,
             panel?.isDraggingCard != true
         else {
             return
@@ -227,19 +225,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             return
         }
         core.hidePalette(restoreFocus: false)
-    }
-
-    func showImageSharePicker(for url: NSURL) {
-        guard let panel, panel.isVisible, let view = panel.contentView else { return }
-        sharePicker?.close()
-        let picker = NSSharingServicePicker(items: [url])
-        picker.delegate = self
-        sharePicker = picker
-        let anchor = NSRect(
-            x: view.bounds.midX,
-            y: view.isFlipped ? Theme.Size.headerHeight : view.bounds.maxY - Theme.Size.headerHeight,
-            width: 1, height: 1)
-        picker.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
     }
 
     /// The delete confirmation takes key focus. Keep the palette up until that alert closes.
@@ -271,18 +256,5 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private func targetScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-    }
-}
-
-extension PaletteWindowController: @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
-    func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker, delegateFor sharingService: NSSharingService
-    ) -> (any NSSharingServiceDelegate)? { self }
-
-    func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?
-    ) {
-        guard sharePicker === sharingServicePicker else { return }
-        sharePicker = nil
     }
 }

@@ -41,7 +41,6 @@ enum PaletteCommand: Equatable {
     case toggleQuickLook
     case focusSearch
     case pinToScreen
-    case revealInFinder
     case toggleFavorite
     case cycleStack(Int)
     case selectStack(Int)
@@ -764,10 +763,6 @@ final class PaletteViewModel {
         case .pinToScreen:
             guard searchReady, let item = selectedItem, item.canPinToScreen else { return true }
             core.pinToScreen(item)
-        case .revealInFinder:
-            guard searchReady, let item = selectedItem,
-                item.hasImagePreview || item.kind == .path else { return true }
-            core.revealClipboardItem(item)
         case .toggleFavorite:
             guard searchReady else { return true }
             let targets = selectedItems

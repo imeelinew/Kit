@@ -198,9 +198,6 @@ final class PalettePanel: NSPanel {
         if modifiers == .shift, keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
             return handleOnce(.pasteKeepingOpen, event: event)
         }
-        if modifiers == .shift, keyCode == kVK_Tab {
-            return paletteViewModel.handle(.cycleStack(-1))
-        }
 
         if modifiers == .command, keyCode == kVK_ANSI_Z {
             if event.isARepeat { return true }
@@ -234,41 +231,47 @@ final class PalettePanel: NSPanel {
             return true
         }
 
-        // User-customizable palette & action shortcuts
-        if KitShortcut.focusSearch.matches(shortcut) {
+        // User-customizable palette & action shortcuts (single source of truth).
+        // Text-editing bare keys (Space / Backspace / Delete) yield to the search field when expanded.
+        func matchesShortcut(_ action: KitShortcut) -> Bool {
+            guard action.matches(shortcut) else { return false }
+            if paletteViewModel.isSearchExpanded, let shortcut, shortcut.isTextEditingSingleKey {
+                return false
+            }
+            return true
+        }
+
+        if matchesShortcut(.focusSearch) {
             return handleOnce(.focusSearch, event: event)
         }
-        if KitShortcut.previousStack.matches(shortcut) {
+        if matchesShortcut(.previousStack) {
             return paletteViewModel.handle(.cycleStack(-1))
         }
-        if KitShortcut.nextStack.matches(shortcut) {
+        if matchesShortcut(.nextStack) {
             return paletteViewModel.handle(.cycleStack(1))
         }
-        if KitShortcut.showNextType.matches(shortcut) {
+        if matchesShortcut(.showNextType) {
             return paletteViewModel.handle(.cycleType(1))
         }
-        if KitShortcut.showPreviousType.matches(shortcut) {
+        if matchesShortcut(.showPreviousType) {
             return paletteViewModel.handle(.cycleType(-1))
         }
-        if KitShortcut.actions.matches(shortcut) {
+        if matchesShortcut(.actions) {
             return handleOnce(.toggleActions, event: event)
         }
-        if KitShortcut.quickLook.matches(shortcut) {
+        if matchesShortcut(.quickLook) {
             return handleOnce(.toggleQuickLook, event: event)
         }
-        if KitShortcut.copyToClipboard.matches(shortcut) {
+        if matchesShortcut(.copyToClipboard) {
             return handleOnce(.copy, event: event)
         }
-        if KitShortcut.pinToScreen.matches(shortcut) {
+        if matchesShortcut(.pinToScreen) {
             return handleOnce(.pinToScreen, event: event)
         }
-        if KitShortcut.showInFinder.matches(shortcut) {
-            return handleOnce(.revealInFinder, event: event)
-        }
-        if KitShortcut.toggleFavorite.matches(shortcut) {
+        if matchesShortcut(.toggleFavorite) {
             return handleOnce(.toggleFavorite, event: event)
         }
-        if KitShortcut.deleteEntry.matches(shortcut) {
+        if matchesShortcut(.deleteEntry) {
             return handleOnce(.delete, event: event)
         }
 
@@ -293,11 +296,6 @@ final class PalettePanel: NSPanel {
             case kVK_RightArrow:
                 guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
                 return paletteViewModel.handle(.move(1))
-            case kVK_Space:
-                guard !paletteViewModel.isSearchExpanded else { break }
-                return handleOnce(.toggleQuickLook, event: event)
-            case kVK_Tab:
-                return paletteViewModel.handle(.cycleStack(1))
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 return handleOnce(.activate, event: event)
             case kVK_Escape:

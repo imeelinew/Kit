@@ -56,12 +56,16 @@ final class KitSettingsWindowController {
         navigation.select(tab, recordHistory: false)
         navigation.searchQuery = ""
         guard let window else { return }
+        clampWindowFrame(window)
+        lockSidebar(in: window)
         window.title = AppLocalization.string(tab.localizationKey, locale: core.settings.language.locale)
         activationPolicy.acquire("settings")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { [weak window] in
-            window?.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let window else { return }
+            self?.lockSidebar(in: window)
+            window.makeFirstResponder(nil)
         }
     }
 
@@ -92,15 +96,18 @@ final class KitSettingsWindowController {
         window.titleVisibility = .visible
         window.title = AppLocalization.string(
             navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
-        window.setContentSize(NSSize(width: 760, height: 540))
-        window.minSize = NSSize(width: 680, height: 460)
+        window.setContentSize(Self.defaultSize)
+        window.minSize = Self.minWindowSize
+        window.maxSize = Self.maxWindowSize
         window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
         window.isReleasedWhenClosed = false
 
-        if !window.setFrameUsingName("KitSettingsWindowV3") {
+        if !window.setFrameUsingName("KitSettingsWindowV4") {
             window.center()
         }
-        window.setFrameAutosaveName("KitSettingsWindowV3")
+        clampWindowFrame(window)
+        window.setFrameAutosaveName("KitSettingsWindowV4")
 
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
@@ -112,6 +119,46 @@ final class KitSettingsWindowController {
             }
         }
         self.window = window
+    }
+
+    private static let defaultSize = NSSize(width: 780, height: 560)
+    private static let minWindowSize = NSSize(width: 720, height: 480)
+    private static let maxWindowSize = NSSize(width: 960, height: 760)
+
+    private func clampWindowFrame(_ window: NSWindow) {
+        var frame = window.frame
+        let clampedW = min(max(frame.width, Self.minWindowSize.width), Self.maxWindowSize.width)
+        let clampedH = min(max(frame.height, Self.minWindowSize.height), Self.maxWindowSize.height)
+        if abs(clampedW - frame.width) > 0.5 || abs(clampedH - frame.height) > 0.5 {
+            let oldTop = frame.maxY
+            frame.size = NSSize(width: clampedW, height: clampedH)
+            frame.origin.y = oldTop - clampedH
+            window.setFrame(frame, display: false)
+        }
+    }
+
+    /// Locks the underlying AppKit `NSSplitViewController` so the sidebar can never collapse
+    /// via divider drags, window resizing, or system menu actions.
+    private func lockSidebar(in window: NSWindow) {
+        guard let rootVC = window.contentViewController else { return }
+        func visit(_ vc: NSViewController) {
+            if let splitVC = vc as? NSSplitViewController, let sidebarItem = splitVC.splitViewItems.first {
+                sidebarItem.canCollapse = false
+                sidebarItem.canCollapseFromWindowResize = false
+                sidebarItem.minimumThickness = 212
+                sidebarItem.maximumThickness = 248
+                if sidebarItem.isCollapsed {
+                    sidebarItem.isCollapsed = false
+                }
+                if splitVC.splitViewItems.count > 1 {
+                    splitVC.splitViewItems[1].minimumThickness = 500
+                }
+            }
+            for child in vc.children {
+                visit(child)
+            }
+        }
+        visit(rootVC)
     }
 }
 
@@ -325,6 +372,10 @@ private struct SidebarTabRow: View {
 }
 
 private final class KitSettingsWindow: NSWindow {
+    override func toggleFullScreen(_ sender: Any?) {}
+    override func zoom(_ sender: Any?) {}
+    override func performZoom(_ sender: Any?) {}
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Never intercept key equivalents while a shortcut recorder is actively capturing keys.
         if ShortcutRecorderControl.activeRecorder != nil {

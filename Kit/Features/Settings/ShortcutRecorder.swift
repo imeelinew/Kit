@@ -64,6 +64,24 @@ struct AppShortcut: Codable, Hashable, Sendable {
         Self.functionKeyNames[keyCode] != nil
     }
 
+    /// Single keys (optionally with Shift) safe to bind inside the palette without a Command/Option/Control chord.
+    static func isPaletteSingleKey(keyCode: Int) -> Bool {
+        switch keyCode {
+        case kVK_Space, kVK_Tab, kVK_Delete, kVK_ForwardDelete:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// True when this shortcut uses no primary modifier and is a text-editing key (Space / Backspace / Delete),
+    /// so the search box should receive it while search is expanded.
+    var isTextEditingSingleKey: Bool {
+        guard modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
+        let code = Int(keyCode)
+        return code != kVK_Tab && !Self.isFunctionKey(keyCode: code)
+    }
+
     private static let modifierOnlyKeyCodes: Set<Int> = [
         kVK_Command, kVK_RightCommand,
         kVK_Shift, kVK_RightShift,
@@ -293,7 +311,6 @@ enum KitShortcut: String, CaseIterable, Identifiable {
     case quickLook = "quickLook"
     case copyToClipboard = "copyToClipboard"
     case pinToScreen = "pinToScreen"
-    case showInFinder = "showInFinder"
     case toggleFavorite = "toggleFavorite"
     case deleteEntry = "deleteEntry"
 
@@ -331,17 +348,16 @@ enum KitShortcut: String, CaseIterable, Identifiable {
         switch self {
         case .toggleClipboard: AppShortcut(keyCode: kVK_Space, modifiers: [.option])
         case .focusSearch: AppShortcut(keyCode: kVK_ANSI_F, modifiers: [.command])
-        case .previousStack: AppShortcut(keyCode: kVK_ANSI_LeftBracket, modifiers: [.command])
-        case .nextStack: AppShortcut(keyCode: kVK_ANSI_RightBracket, modifiers: [.command])
+        case .previousStack: AppShortcut(keyCode: kVK_Tab, modifiers: [.shift])
+        case .nextStack: AppShortcut(keyCode: kVK_Tab, modifiers: [])
         case .showPreviousType: AppShortcut(keyCode: kVK_UpArrow, modifiers: [.option, .command])
         case .showNextType: AppShortcut(keyCode: kVK_DownArrow, modifiers: [.option, .command])
         case .actions: AppShortcut(keyCode: kVK_ANSI_K, modifiers: [.command])
-        case .quickLook: AppShortcut(keyCode: kVK_ANSI_Y, modifiers: [.command])
+        case .quickLook: AppShortcut(keyCode: kVK_Space, modifiers: [])
         case .copyToClipboard: AppShortcut(keyCode: kVK_Return, modifiers: [.command])
         case .pinToScreen: AppShortcut(keyCode: kVK_ANSI_P, modifiers: [.command])
-        case .showInFinder: AppShortcut(keyCode: kVK_ANSI_R, modifiers: [.shift, .command])
         case .toggleFavorite: AppShortcut(keyCode: kVK_ANSI_D, modifiers: [.command])
-        case .deleteEntry: AppShortcut(keyCode: kVK_Delete, modifiers: [.control])
+        case .deleteEntry: AppShortcut(keyCode: kVK_Delete, modifiers: [])
         }
     }
 
@@ -430,10 +446,22 @@ enum KitShortcut: String, CaseIterable, Identifiable {
     @MainActor
     func resetToDefault(in defaults: UserDefaults = .standard) {
         if let defaultShortcut {
-            setShortcut(defaultShortcut, in: defaults)
-        } else {
-            setShortcut(nil, in: defaults)
+            for other in Self.allCases where other != self && other.shortcut(from: defaults) == defaultShortcut {
+                other.storeRaw(nil, in: defaults)
+            }
         }
+        defaults.removeObject(forKey: storageKey)
+        Self.cache.withLock {
+            $0[CacheKey(defaultsID: ObjectIdentifier(defaults), shortcut: self)] = defaultShortcut
+        }
+        if isGlobal && defaults === UserDefaults.standard {
+            GlobalHotkeyManager.shared.updateShortcut(defaultShortcut)
+        }
+        NotificationCenter.default.post(
+            name: .kitShortcutDidChange,
+            object: nil,
+            userInfo: ["shortcut": self]
+        )
     }
 
     @MainActor
@@ -687,20 +715,14 @@ final class ShortcutRecorderControl: NSView {
         let modifiers = event.modifierFlags.intersection(AppShortcut.supportedModifiers)
         let keyCode = Int(event.keyCode)
 
-        if modifiers.isEmpty {
-            if keyCode == kVK_Escape {
-                stopRecording()
-                return true
-            }
-            if keyCode == kVK_Delete || keyCode == kVK_ForwardDelete {
-                targetShortcut.setShortcut(nil)
-                stopRecording()
-                return true
-            }
+        if modifiers.isEmpty && keyCode == kVK_Escape {
+            stopRecording()
+            return true
         }
 
         let hasPrimaryModifier = !modifiers.subtracting([.shift]).isEmpty
-        guard (hasPrimaryModifier || AppShortcut.isFunctionKey(keyCode: keyCode)),
+        let allowedSingleKey = !targetShortcut.isGlobal && AppShortcut.isPaletteSingleKey(keyCode: keyCode)
+        guard (hasPrimaryModifier || AppShortcut.isFunctionKey(keyCode: keyCode) || allowedSingleKey),
             let candidate = AppShortcut(event: event)
         else {
             NSSound.beep()
@@ -797,12 +819,11 @@ struct ShortcutsSettingsView: View {
 
             Section {
                 ShortcutSettingRow(label: "Action Menu", shortcut: .actions)
-                ShortcutSettingRow(label: "Quick Look", shortcut: .quickLook)
-                ShortcutSettingRow(label: "Copy to Clipboard", shortcut: .copyToClipboard)
-                ShortcutSettingRow(label: "Float on Top", shortcut: .pinToScreen)
+                ShortcutSettingRow(label: "Preview", shortcut: .quickLook)
+                ShortcutSettingRow(label: "Copy", shortcut: .copyToClipboard)
+                ShortcutSettingRow(label: "Float", shortcut: .pinToScreen)
                 ShortcutSettingRow(label: "Toggle Favorites", shortcut: .toggleFavorite)
-                ShortcutSettingRow(label: "Show in Finder", shortcut: .showInFinder)
-                ShortcutSettingRow(label: "Delete Entry", shortcut: .deleteEntry)
+                ShortcutSettingRow(label: "Delete", shortcut: .deleteEntry)
             } header: {
                 Text("Card Actions")
             } footer: {

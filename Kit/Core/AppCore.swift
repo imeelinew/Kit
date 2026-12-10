@@ -290,41 +290,6 @@ final class AppCore {
         }
     }
 
-    func shareImage(_ item: ClipboardItem) {
-        guard item.hasImagePreview, windowController.isVisible else { return }
-        guard let url = clipboardStore.imageURL(for: item),
-            FileManager.default.fileExists(atPath: url.path)
-        else {
-            NSSound.beep()
-            return
-        }
-        windowController.showImageSharePicker(for: url as NSURL)
-    }
-
-    func revealClipboardItem(_ item: ClipboardItem, dismissPalette: Bool = true) {
-        let url: URL
-        switch item.kind {
-        case .image:
-            guard let imageURL = clipboardStore.imageURL(for: item) else { return }
-            url = imageURL
-        case .path:
-            guard let text = item.text, let pathURL = ClipboardTextClassifier.fileURL(for: text)
-            else { return }
-            url = pathURL
-        default:
-            return
-        }
-        if dismissPalette { hidePalette(restoreFocus: false) }
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-            isDirectory.boolValue
-        {
-            _ = NSWorkspace.shared.open(url)
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-    }
-
     func pinToScreen(_ item: ClipboardItem, dismissPalette: Bool = true) {
         guard item.canPinToScreen else { return }
         let sourceRect = cardScreenRect(for: item.id)

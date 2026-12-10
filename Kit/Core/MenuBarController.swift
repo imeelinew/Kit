@@ -131,7 +131,7 @@ final class MenuBarController: NSObject {
         let menu = NSMenu()
 
         func item(
-            _ title: String, action: Selector?, key: String = "", symbol: String? = nil,
+            _ title: String, action: Selector?, key: String = "",
             representedObject: Any? = nil
         ) -> NSMenuItem {
             let entry = NSMenuItem(
@@ -139,15 +139,11 @@ final class MenuBarController: NSObject {
                 action: action, keyEquivalent: key)
             entry.target = action == nil ? nil : self
             entry.representedObject = representedObject
-            if let symbol {
-                entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                if #available(macOS 27.0, *) { entry.preferredImageVisibility = .visible }
-            }
             return entry
         }
 
         menu.addItem(item("About Kit", action: #selector(showAbout)))
-        menu.addItem(item("Settings…", action: #selector(openSettings), key: ",", symbol: "gear"))
+        menu.addItem(item("Settings…", action: #selector(openSettings), key: ","))
         menu.addItem(.separator())
 
         if core.isClipboardPaused {

@@ -28,6 +28,9 @@ struct ClipboardSettingsView: View {
     @State private var retentionConfirmation: RetentionConfirmation?
     @State private var confirmingRetentionChange = false
     @State private var retentionChangeFailed = false
+    @State private var clearHistoryImpact: ClipboardStore.RetentionImpact?
+    @State private var confirmingClearHistory = false
+    @State private var confirmingClearImageIndex = false
     @State private var confirmingRebuildImageIndex = false
     @State private var imageCountForRebuild = 0
 
@@ -78,8 +81,11 @@ struct ClipboardSettingsView: View {
                 }
 
                 PreferencesRow(label: "Clear History") {
-                    Button("Clear…", action: clearHistory)
-                        .foregroundStyle(.red)
+                    Button("Clear…") {
+                        clearHistoryImpact = store.clearAllImpact()
+                        confirmingClearHistory = true
+                    }
+                    .foregroundStyle(.red)
                 }
             }
 
@@ -94,9 +100,11 @@ struct ClipboardSettingsView: View {
                     PreferencesRow(label: "Image Text Index") {
                         switch store.imageTextIndexState {
                         case .indexed:
-                            Button("Clear…", action: clearImageTextIndex)
-                                .foregroundStyle(.red)
-                                .accessibilityLabel("Clear Index")
+                            Button("Clear…") {
+                                confirmingClearImageIndex = true
+                            }
+                            .foregroundStyle(.red)
+                            .accessibilityLabel("Clear Index")
                         case .none:
                             Button("Rebuild Index…") {
                                 imageCountForRebuild = store.imageTextIndexImageCount()
@@ -183,6 +191,34 @@ struct ClipboardSettingsView: View {
             Text("History and the retention setting haven't changed, try again")
         }
         .confirmationDialog(
+            "Clear clipboard history?",
+            isPresented: $confirmingClearHistory,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                store.clearAll()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let impact = clearHistoryImpact, impact.itemCount > 0 {
+                Text(verbatim: retentionConfirmationMessage(impact))
+            } else {
+                Text("This can't be undone")
+            }
+        }
+        .confirmationDialog(
+            "Clear the image text index?",
+            isPresented: $confirmingClearImageIndex,
+            titleVisibility: .visible
+        ) {
+            Button("Clear Index", role: .destructive) {
+                if !store.clearImageTextIndex() { NSSound.beep() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Images stay in your history, but you won't be able to find them by their text")
+        }
+        .confirmationDialog(
             "Rebuild the image text index?",
             isPresented: $confirmingRebuildImageIndex,
             titleVisibility: .visible
@@ -199,36 +235,6 @@ struct ClipboardSettingsView: View {
                 locale: settings.language.locale,
                 imageCountForRebuild))
         }
-    }
-
-    private func clearHistory() {
-        guard confirmClear(
-            title: "Clear clipboard history?",
-            message: "This can't be undone",
-            buttonTitle: "Clear History"
-        ) else { return }
-        store.clearAll()
-    }
-
-    private func clearImageTextIndex() {
-        guard confirmClear(
-            title: "Clear the image text index?",
-            message: "Images stay in your history, but you won't be able to find them by their text",
-            buttonTitle: "Clear Index"
-        ) else { return }
-        if !store.clearImageTextIndex() { NSSound.beep() }
-    }
-
-    private func confirmClear(title: String, message: String, buttonTitle: String) -> Bool {
-        let locale = settings.language.locale
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = AppLocalization.string(title, locale: locale)
-        alert.informativeText = AppLocalization.string(message, locale: locale)
-        alert.addButton(withTitle: AppLocalization.string(buttonTitle, locale: locale))
-        alert.addButton(withTitle: AppLocalization.string("Cancel", locale: locale))
-        alert.buttons.first?.hasDestructiveAction = true
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func addExcludedApp() {

@@ -154,8 +154,8 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 let id = self.items[index].id
                 return (self.selectedIDs.contains(id), self.selectedIDs.count)
             }
-            collectionView.onHoldActivateIndex = { [weak self] index in
-                self?.handleHoldActivate(at: index)
+            collectionView.onHoldActivateIndex = { [weak self] index, keepingOpen in
+                self?.handleHoldActivate(at: index, keepingOpen: keepingOpen)
             }
             collectionView.onRightClickIndex = { [weak self] index, windowPoint in
                 self?.handleRightClick(at: index, windowPoint: windowPoint)
@@ -527,13 +527,13 @@ struct ClipboardCardShelf: NSViewRepresentable {
             selectCard(at: index)
         }
 
-        private func handleHoldActivate(at index: Int) {
+        private func handleHoldActivate(at index: Int, keepingOpen: Bool) {
             guard items.indices.contains(index) else { return }
             let item = items[index]
             if !selectedIDs.contains(item.id) {
                 selectCard(at: index)
             }
-            onActivate?(item, false)
+            onActivate?(item, keepingOpen)
         }
 
         private func selectCard(at index: Int) {
@@ -842,6 +842,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let index: Int
         weak var cardView: ClipboardCardView?
         let startPoint: NSPoint
+        let shiftHeld: Bool
         let graceWorkItem: DispatchWorkItem
         let completeWorkItem: DispatchWorkItem
     }
@@ -851,6 +852,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let startPoint: NSPoint
         let clickCount: Int
         let wasAlreadySingleSelected: Bool
+        let shiftHeld: Bool
         let downEvent: NSEvent
     }
 
@@ -868,7 +870,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     var onCommandClickIndex: ((Int) -> Void)?
     var onShiftClickIndex: ((Int) -> Void)?
     var selectionStateForIndex: ((Int) -> (isSelected: Bool, count: Int))?
-    var onHoldActivateIndex: ((Int) -> Void)?
+    var onHoldActivateIndex: ((Int, Bool) -> Void)?
     var onRightClickIndex: ((Int, CGPoint) -> Void)?
     var dragPayloadForIndex: ((Int) -> ClipboardCardDragPayload?)?
     var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
@@ -958,8 +960,11 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             return
         }
 
-        // `⇧ + Click`: contiguous range selection from the anchor card.
-        if modifiers.contains(.shift) {
+        let shiftHeld = modifiers.contains(.shift)
+
+        // `⇧ + Click` in click mode: immediate contiguous range selection from the anchor card.
+        // In hold-to-paste mode, defer range selection to mouseUp so `⇧ + Hold` can paste & keep open.
+        if shiftHeld && !holdToPaste {
             pendingPointer = nil
             onShiftClickIndex?(targetIndex)
             return
@@ -969,7 +974,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let wasAlreadySingleSelected = state.isSelected && state.count == 1
         // Preserve multi-selection on mouseDown when grabbing an already-selected card so users
         // can drag all selected cards out together; a non-dragged mouseUp collapses to single select.
-        if !(state.isSelected && state.count > 1) {
+        if !shiftHeld && !(state.isSelected && state.count > 1) {
             onSelectIndex?(targetIndex)
         }
         pendingPointer = PendingPointer(
@@ -977,6 +982,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             startPoint: point,
             clickCount: event.clickCount,
             wasAlreadySingleSelected: wasAlreadySingleSelected,
+            shiftHeld: shiftHeld,
             downEvent: event)
 
         guard holdToPaste else { return }
@@ -992,14 +998,16 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             guard let self, let hold = self.activeHold, hold.index == targetIndex else { return }
             self.activeHold = nil
             self.pendingPointer = nil
+            let keepingOpen = hold.shiftHeld || NSEvent.modifierFlags.contains(.shift)
             cardView?.completeHoldProgress()
-            self.onHoldActivateIndex?(targetIndex)
+            self.onHoldActivateIndex?(targetIndex, keepingOpen)
         }
 
         activeHold = ActiveHold(
             index: targetIndex,
             cardView: cardView,
             startPoint: point,
+            shiftHeld: shiftHeld,
             graceWorkItem: grace,
             completeWorkItem: complete)
 
@@ -1032,9 +1040,13 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             if let pending {
                 let point = convert(event.locationInWindow, from: nil)
                 if indexPathForItem(at: point)?.item == pending.index {
-                    let state = selectionStateForIndex?(pending.index) ?? (isSelected: false, count: 0)
-                    if state.isSelected && state.count > 1 {
-                        onSelectIndex?(pending.index)
+                    if pending.shiftHeld {
+                        onShiftClickIndex?(pending.index)
+                    } else {
+                        let state = selectionStateForIndex?(pending.index) ?? (isSelected: false, count: 0)
+                        if state.isSelected && state.count > 1 {
+                            onSelectIndex?(pending.index)
+                        }
                     }
                 }
             }

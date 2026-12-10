@@ -76,8 +76,8 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
                 "Shortcuts", "Global", "Show Kit",
                 "Navigation", "Search", "Previous Stack", "Next Stack",
                 "Previous Type", "Next Type",
-                "Card Actions", "Action Menu", "Quick Look", "Copy to Clipboard",
-                "Float on Top", "Toggle Favorites", "Show in Finder", "Delete Entry",
+                "Card Actions", "Action Menu", "Preview", "Copy",
+                "Float", "Toggle Favorites", "Delete",
             ]
         case .about:
             return [
