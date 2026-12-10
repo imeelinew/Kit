@@ -269,9 +269,10 @@ struct ClipboardCardShelf: NSViewRepresentable {
             selectedID = item.id
             updateVisibleSelection(in: collectionView)
             reportSelectedCardFrame(in: collectionView)
-            // Convert AppKit bottom-left window point to top-left flipped coordinates for PaletteMenuOverlayView.
-            let windowHeight = collectionView.window?.frame.height ?? 0
-            let flipped = CGPoint(x: windowPoint.x, y: max(0, windowHeight - windowPoint.y))
+            let surface = (collectionView.window as? PalettePanel)?.glassSurfaceView
+            let local = surface.map { $0.convert(windowPoint, from: nil) } ?? windowPoint
+            let surfaceHeight = surface?.bounds.height ?? collectionView.window?.frame.height ?? 0
+            let flipped = CGPoint(x: local.x, y: max(0, surfaceHeight - local.y))
             onActions?(item, flipped)
         }
 
@@ -366,13 +367,14 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 let window = collectionView.window,
                 let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))
             else { return }
-            let inWindow = collectionView.convert(attrs.frame, to: nil)
-            // Flip to top-left coordinate system for SwiftUI/Popover overlay positioning.
+            let surface = (window as? PalettePanel)?.glassSurfaceView
+            let inSurface = collectionView.convert(attrs.frame, to: surface)
+            let surfaceHeight = surface?.bounds.height ?? window.frame.height
             let flipped = CGRect(
-                x: inWindow.minX,
-                y: window.frame.height - inWindow.maxY,
-                width: inWindow.width,
-                height: inWindow.height)
+                x: inSurface.minX,
+                y: surfaceHeight - inSurface.maxY,
+                width: inSurface.width,
+                height: inSurface.height)
             guard abs(flipped.minX - lastReportedFrame.minX) > 1
                 || abs(flipped.minY - lastReportedFrame.minY) > 1
                 || abs(flipped.width - lastReportedFrame.width) > 1

@@ -14,7 +14,7 @@ enum PaletteNativeMenu {
     static func present(_ request: Request, core: AppCore, vm: PaletteViewModel) {
         guard let panel = core.activePalettePanel,
             panel.isVisible,
-            let contentView = panel.contentView
+            let contentView = panel.glassSurfaceView ?? panel.contentView
         else { return }
 
         var retainedTargets: [MenuActionTarget] = []

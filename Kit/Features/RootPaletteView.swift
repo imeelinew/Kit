@@ -114,8 +114,10 @@ struct RootPaletteView: View {
                 }
             }
             .padding(.horizontal, 64)
-            .animation(reduceMotion ? nil : Theme.Motion.button, value: searchActive)
-            .animation(reduceMotion ? nil : Theme.Motion.button, value: vm.kindFilter)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: searchActive)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.kindFilter)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.stackNameEdit)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: vm.stackFilter)
 
             // Right: `···` native macOS App Menu trigger
             HStack {
@@ -132,12 +134,13 @@ struct RootPaletteView: View {
     }
 
     private var centerStripContent: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 6) {
+        // Default spacing: 0 batches Liquid Glass passes without gooey-merging adjacent pills.
+        GlassEffectContainer {
+            HStack(spacing: 10) {
                 searchControl
                 if searchActive || vm.kindFilter != .all {
                     typeFilterControl
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 }
                 stackTabsContent
             }
@@ -183,6 +186,9 @@ struct RootPaletteView: View {
         .padding(.horizontal, searchActive ? 10 : 3)
         .frame(height: 30)
         .contentShape(Capsule())
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerSearchPillView(view)
+        })
 
         if searchActive {
             content.glassEffect(.regular.interactive(), in: Capsule())
@@ -197,25 +203,28 @@ struct RootPaletteView: View {
         }) {
             HStack(spacing: 5) {
                 Image(systemName: vm.kindFilter.symbolName)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(vm.kindFilter == .all ? Color.secondary : Color.accentColor)
                 Text(vm.kindFilter.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(Color.primary)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(Color.secondary)
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 12)
             .frame(height: 30)
             .contentShape(Capsule())
         }
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerTypeFilterPillView(view)
+        })
         .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
     }
 
     private var stackTabsContent: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
             // Primary "Clipboard" tab (all history)
             StackTabPill(
                 title: AppLocalization.string("Clipboard", locale: settings.language.locale),
@@ -223,7 +232,7 @@ struct RootPaletteView: View {
                 hasUnread: store.unreadStacks.contains(nil) && vm.stackFilter != nil,
                 leading: {
                     Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(vm.stackFilter == nil ? Color.primary : Color.secondary)
                 },
                 onTap: { vm.selectStackTab(nil) },
@@ -239,6 +248,7 @@ struct RootPaletteView: View {
                         text: $vm.stackNameDraft,
                         selectAllOnMount: true
                     )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 } else {
                     StackTabPill(
                         title: stack.displayName(locale: settings.language.locale),
@@ -267,10 +277,14 @@ struct RootPaletteView: View {
                     text: $vm.stackNameDraft,
                     selectAllOnMount: false
                 )
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.86, anchor: .leading)),
+                    removal: .opacity.combined(with: .scale(scale: 0.90, anchor: .leading))))
             } else {
                 AddStackButton {
                     vm.beginInlineStackCreate()
                 }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
             }
         }
     }
@@ -292,7 +306,7 @@ private struct StackTabPill<Leading: View>: View {
             HStack(spacing: 6) {
                 leading()
                 Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.75))
                     .lineLimit(1)
                     .overlay(alignment: .topTrailing) {
@@ -337,8 +351,10 @@ private struct AnchoredButton<Label: View>: View {
     var body: some View {
         Button(action: {
             if let view = anchorView, let window = view.window {
-                let bottomLeading = view.convert(NSPoint(x: 0, y: view.bounds.minY), to: nil)
-                let flipped = CGPoint(x: bottomLeading.x, y: window.frame.height - bottomLeading.y + 4)
+                let surface = (window as? PalettePanel)?.glassSurfaceView
+                let bottomLeading = view.convert(NSPoint(x: 0, y: view.bounds.minY), to: surface)
+                let height = surface?.bounds.height ?? window.frame.height
+                let flipped = CGPoint(x: bottomLeading.x, y: height - bottomLeading.y + 4)
                 onTap(flipped)
             } else {
                 onTap(.zero)
@@ -354,14 +370,24 @@ private struct AnchoredButton<Label: View>: View {
 private struct AnchorResolver: NSViewRepresentable {
     let onResolve: (NSView) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        DispatchQueue.main.async { onResolve(view) }
+    func makeNSView(context: Context) -> AnchorResolverView {
+        let view = AnchorResolverView(frame: .zero)
+        view.onResolve = onResolve
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { onResolve(nsView) }
+    func updateNSView(_ nsView: AnchorResolverView, context: Context) {
+        nsView.onResolve = onResolve
+        if nsView.window != nil { onResolve(nsView) }
+    }
+}
+
+private final class AnchorResolverView: NSView {
+    var onResolve: ((NSView) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { onResolve?(self) }
     }
 }
 
@@ -399,8 +425,10 @@ private final class RightClickCatcherView: NSView {
 
     private func emit(_ event: NSEvent) {
         guard let window else { return }
-        let bottomLeading = convert(NSPoint(x: bounds.minX, y: bounds.minY), to: nil)
-        let flipped = CGPoint(x: bottomLeading.x, y: window.frame.height - bottomLeading.y + 4)
+        let surface = (window as? PalettePanel)?.glassSurfaceView
+        let bottomLeading = convert(NSPoint(x: bounds.minX, y: bounds.minY), to: surface)
+        let height = surface?.bounds.height ?? window.frame.height
+        let flipped = CGPoint(x: bottomLeading.x, y: height - bottomLeading.y + 4)
         onRightClick?(flipped)
     }
 }
@@ -421,8 +449,11 @@ private struct InlineStackNamePill: View {
             InlineStackTextField(text: $text, selectAllOnMount: selectAllOnMount)
                 .frame(width: 112, height: 20)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: 30)
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerStackNamePillView(view)
+        })
         .glassEffect(.regular.interactive(), in: Capsule())
     }
 }
@@ -439,7 +470,7 @@ private struct InlineStackTextField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 13, weight: .medium)
+        field.font = .systemFont(ofSize: 13, weight: .regular)
         field.textColor = .labelColor
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
@@ -512,8 +543,10 @@ private struct MoreMenuButton: View {
     var body: some View {
         Button(action: {
             if let view = anchorView, let window = view.window {
-                let trailingBottom = view.convert(NSPoint(x: view.bounds.maxX, y: view.bounds.minY), to: nil)
-                let flipped = CGPoint(x: trailingBottom.x, y: window.frame.height - trailingBottom.y + 4)
+                let surface = (window as? PalettePanel)?.glassSurfaceView
+                let trailingBottom = view.convert(NSPoint(x: view.bounds.maxX, y: view.bounds.minY), to: surface)
+                let height = surface?.bounds.height ?? window.frame.height
+                let flipped = CGPoint(x: trailingBottom.x, y: height - trailingBottom.y + 4)
                 onTap(flipped)
             } else {
                 onTap(nil)
@@ -619,12 +652,13 @@ private struct CardQuickLookHost: NSViewRepresentable {
             self.popover = popover
             self.shownItemID = item.id
 
-            let targetX = cardFrame.isEmpty ? window.frame.width / 2 : cardFrame.midX
-            let anchorInWindow = NSRect(
-                x: min(max(40, targetX), window.frame.width - 40) - 1,
-                y: window.frame.height - Theme.Size.headerHeight - Theme.Size.headerPadding - 8,
+            let surface = (window as? PalettePanel)?.glassSurfaceView ?? hostView
+            let targetX = cardFrame.isEmpty ? surface.bounds.width / 2 : cardFrame.midX
+            let anchorInSurface = NSRect(
+                x: min(max(40, targetX), surface.bounds.width - 40) - 1,
+                y: surface.bounds.height - Theme.Size.headerHeight - Theme.Size.headerPadding - 8,
                 width: 2, height: 2)
-            let anchorInHost = hostView.convert(anchorInWindow, from: nil)
+            let anchorInHost = hostView.convert(anchorInSurface, from: surface)
             popover.show(relativeTo: anchorInHost, of: hostView, preferredEdge: .maxY)
         }
 

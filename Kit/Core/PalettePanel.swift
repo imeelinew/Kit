@@ -67,7 +67,18 @@ final class PalettePanel: NSPanel {
     }
 
     private weak var searchField: NSTextField?
+    private weak var searchPillView: NSView?
+    private weak var typeFilterPillView: NSView?
+    private weak var stackNamePillView: NSView?
+    private weak var glassView: NSGlassEffectView?
     private var pendingSearchFocusRequest: UUID?
+
+    /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
+    var glassSurfaceView: NSView? { glassView }
+
+    func registerSearchPillView(_ view: NSView) { searchPillView = view }
+    func registerTypeFilterPillView(_ view: NSView) { typeFilterPillView = view }
+    func registerStackNamePillView(_ view: NSView) { stackNamePillView = view }
 
     private static let relevantModifiers: NSEvent.ModifierFlags = [
         .command, .option, .control, .shift,
@@ -81,6 +92,9 @@ final class PalettePanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            handleOutsideInlineControlClick(event)
+        }
         if event.type == .keyDown { beginKeyboardSelection() }
         if event.type == .keyDown, route(event) { return }
         if event.type == .keyDown { _ = moveSearchFocusForTyping(event) }
@@ -90,6 +104,36 @@ final class PalettePanel: NSPanel {
         if event.type == .mouseMoved {
             hoverHandler?.mouseMoved(with: event)
         }
+    }
+
+    private func handleOutsideInlineControlClick(_ event: NSEvent) {
+        guard let vm = paletteViewModel else { return }
+        let point = event.locationInWindow
+        if vm.isSearchExpanded && vm.queryIsEmpty {
+            let inSearch = viewContainsWindowPoint(searchPillView, point)
+            let inFilter = viewContainsWindowPoint(typeFilterPillView, point)
+            if !inSearch && !inFilter {
+                vm.isSearchExpanded = false
+                if let editor = searchField?.currentEditor(), firstResponder === editor {
+                    makeFirstResponder(nil)
+                }
+            }
+        }
+        if vm.isNamingStack, !viewContainsWindowPoint(stackNamePillView, point) {
+            vm.cancelStackName()
+            makeFirstResponder(nil)
+        }
+    }
+
+    private func viewContainsWindowPoint(_ view: NSView?, _ windowPoint: NSPoint) -> Bool {
+        guard let view, view.window === self, !view.isHiddenOrHasHiddenAncestor else { return false }
+        let local = view.convert(windowPoint, from: nil)
+        return view.bounds.insetBy(dx: -4, dy: -4).contains(local)
+    }
+
+    /// Allow the shelf to sit over the Dock and slide smoothly from below the screen edge.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 
     override func orderOut(_ sender: Any?) {
@@ -474,7 +518,7 @@ final class PalettePanel: NSPanel {
         super.init(
             contentRect: NSRect(
                 x: 0, y: 0, width: panelSize.width, height: panelSize.height),
-            styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -489,29 +533,62 @@ final class PalettePanel: NSPanel {
         titlebarAppearsTransparent = true
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // Disable WindowServer's borderless window shadow, which creates a dark 1px rim around
+        // NSGlassEffectView; instead give NSGlassEffectView transparent outer padding and a soft
+        // GPU shadow path so the Liquid Glass perimeter stays luminous and clean.
+        hasShadow = false
         animationBehavior = .none
         isReleasedWhenClosed = false
 
         let frame = NSRect(
             x: 0, y: 0, width: panelSize.width, height: panelSize.height)
         let hosting = TransparentPaletteHostingView(rootView: rootView)
-        hosting.frame = frame
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
 
-        let glass = NSGlassEffectView(frame: frame)
-        glass.autoresizingMask = [.width, .height]
+        let glass = NSGlassEffectView(frame: .zero)
         glass.style = .regular
         glass.cornerRadius = Theme.Radius.panel
         glass.contentView = hosting
-        contentView = glass
+        glassView = glass
+
+        let shell = ShelfGlassContainerView(frame: frame, glassView: glass)
+        shell.autoresizingMask = [.width, .height]
+        contentView = shell
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+private final class ShelfGlassContainerView: NSView {
+    private let glassView: NSGlassEffectView
+
+    init(frame: NSRect, glassView: NSGlassEffectView) {
+        self.glassView = glassView
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+        addSubview(glassView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let padX = Theme.Size.panelShadowPadHorizontal
+        let padTop = Theme.Size.panelShadowPadTop
+        let padBottom = Theme.Size.panelShadowPadBottom
+        glassView.frame = NSRect(
+            x: padX,
+            y: padBottom,
+            width: max(1, bounds.width - padX * 2),
+            height: max(1, bounds.height - padTop - padBottom))
+    }
 }
 
 private final class TransparentPaletteHostingView<Content: View>: NSHostingView<Content> {

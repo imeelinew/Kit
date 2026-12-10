@@ -47,14 +47,22 @@ struct PaletteSnapGeometry {
     }
 
     /// Bottom-docked Paste-style shelf frame covering the Dock with tight screen-edge insets.
+    /// The window frame includes transparent shadow padding around `NSGlassEffectView` so the
+    /// visible glass edge sits cleanly `8pt` from the left, right, and bottom of `screenFrame`.
     var shelfFrame: CGRect {
-        let horizontalInset = Theme.Size.panelHorizontalInset
-        let bottomInset = Theme.Size.panelBottomInset
-        let width = max(320, screenFrame.width - horizontalInset * 2).rounded()
-        let height = min(Theme.Size.panelHeight, max(240, screenFrame.height - 32)).rounded()
-        let x = (screenFrame.midX - width / 2).rounded()
-        let y = (screenFrame.minY + bottomInset).rounded()
-        return CGRect(x: x, y: y, width: width, height: height)
+        let visibleWidth = max(320, screenFrame.width - Theme.Size.panelHorizontalInset * 2).rounded()
+        let visibleHeight = min(Theme.Size.panelHeight, max(240, screenFrame.height - 32)).rounded()
+        let visibleX = (screenFrame.midX - visibleWidth / 2).rounded()
+        let visibleY = (screenFrame.minY + Theme.Size.panelBottomInset).rounded()
+
+        let padX = Theme.Size.panelShadowPadHorizontal
+        let padTop = Theme.Size.panelShadowPadTop
+        let padBottom = Theme.Size.panelShadowPadBottom
+        return CGRect(
+            x: visibleX - padX,
+            y: visibleY - padBottom,
+            width: visibleWidth + padX * 2,
+            height: visibleHeight + padTop + padBottom)
     }
 
     var left: CGFloat { defaultFrame.minX }
