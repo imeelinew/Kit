@@ -664,8 +664,10 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let completeWorkItem: DispatchWorkItem
     }
 
-    private static let holdGraceDelay: TimeInterval = 0.075
-    private static let holdFillDuration: TimeInterval = 0.28
+    // 180ms grace stays cleanly above normal mouse/trackpad clicks (~80–155ms) so single clicks
+    // never flash the hold ring; 340ms fill gives a crisp ~0.52s total hold-to-paste rhythm.
+    private static let holdGraceDelay: TimeInterval = 0.18
+    private static let holdFillDuration: TimeInterval = 0.34
     private static let holdCancelDragDistance: CGFloat = 12
 
     var interactionEnabled = true

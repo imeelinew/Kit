@@ -252,9 +252,7 @@ final class ClipboardCardView: NSView {
         isSelectedCard = selected
         isHoveredCard = hovered
         isCommandHeld = commandHeld
-        if !isHoldingCard {
-            selectionRingView.isHidden = !selected
-        }
+        selectionRingView.isHidden = !selected
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
         updateShadow()
@@ -355,9 +353,7 @@ final class ClipboardCardView: NSView {
     func setSelected(_ selected: Bool) {
         guard isSelectedCard != selected else { return }
         isSelectedCard = selected
-        if !isHoldingCard {
-            selectionRingView.isHidden = !selected
-        }
+        selectionRingView.isHidden = !selected
         cardSurface.isSelectedCard = selected
         cardSurface.needsDisplay = true
         updateShadow()
@@ -369,15 +365,13 @@ final class ClipboardCardView: NSView {
 
     func beginHoldProgress(duration: TimeInterval) {
         isHoldingCard = true
-        selectionRingView.isHidden = true
         holdProgressRingView.start(duration: duration)
-        animateHoldScale(to: 0.985, duration: 0.12)
+        animateHoldScale(to: 0.985, duration: 0.14)
     }
 
     func cancelHoldProgress() {
         guard isHoldingCard else { return }
         isHoldingCard = false
-        selectionRingView.isHidden = !isSelectedCard
         holdProgressRingView.cancel()
         animateHoldScale(to: 1.0, duration: 0.14)
     }
@@ -385,7 +379,6 @@ final class ClipboardCardView: NSView {
     func completeHoldProgress() {
         guard isHoldingCard else { return }
         isHoldingCard = false
-        selectionRingView.isHidden = !isSelectedCard
         holdProgressRingView.finish()
         animateHoldScale(to: 1.0, duration: 0.10)
     }
@@ -395,30 +388,36 @@ final class ClipboardCardView: NSView {
         holdProgressRingView.resetImmediately()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shadowContainer.layer?.removeAnimation(forKey: "kitHoldScale")
-        shadowContainer.layer?.transform = CATransform3DIdentity
+        for view in [shadowContainer, selectionRingView, holdProgressRingView] {
+            view.layer?.removeAnimation(forKey: "kitHoldScale")
+            view.layer?.transform = CATransform3DIdentity
+        }
         CATransaction.commit()
     }
 
     private func animateHoldScale(to scale: CGFloat, duration: TimeInterval) {
-        guard let layer = shadowContainer.layer else { return }
-        let target = scale == 1 ? CATransform3DIdentity : Theme.Motion.scaled(layer, by: scale)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.removeAnimation(forKey: "kitHoldScale")
+        let targets: [NSView] = [shadowContainer, selectionRingView, holdProgressRingView]
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        for view in targets {
+            guard let layer = view.layer else { continue }
+            let target = scale == 1 ? CATransform3DIdentity : Theme.Motion.scaled(layer, by: scale)
+            if reduceMotion {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "kitHoldScale")
+                layer.transform = target
+                CATransaction.commit()
+                continue
+            }
+            let from = layer.presentation()?.transform ?? layer.transform
+            let anim = CABasicAnimation(keyPath: "transform")
+            anim.fromValue = NSValue(caTransform3D: from)
+            anim.toValue = NSValue(caTransform3D: target)
+            anim.duration = duration
+            anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0)
             layer.transform = target
-            CATransaction.commit()
-            return
+            layer.add(anim, forKey: "kitHoldScale")
         }
-        let from = layer.presentation()?.transform ?? layer.transform
-        let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = NSValue(caTransform3D: from)
-        anim.toValue = NSValue(caTransform3D: target)
-        anim.duration = duration
-        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0)
-        layer.transform = target
-        layer.add(anim, forKey: "kitHoldScale")
     }
 
     func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore?) {
@@ -548,9 +547,10 @@ private final class SelectionRingView: NSView {
     }
 }
 
-/// Clockwise rounded-rectangle perimeter progress ring shown while holding a card to paste.
+/// Clockwise rounded-rectangle confirmation ring drawn cleanly over the steady blue selection
+/// border while holding a card to paste (never hides the selection ring, eliminating blink).
 private final class HoldProgressRingView: NSView {
-    private let trackLayer = CAShapeLayer()
+    private static let confirmColor = NSColor(srgbRed: 0.16, green: 0.80, blue: 0.38, alpha: 1)
     private let progressLayer = CAShapeLayer()
 
     override var isFlipped: Bool { true }
@@ -560,19 +560,18 @@ private final class HoldProgressRingView: NSView {
         wantsLayer = true
         guard let layer else { return }
 
-        let strokeWidth: CGFloat = Theme.Size.cardSelectionStroke
-        trackLayer.fillColor = nil
-        trackLayer.strokeColor = Theme.Colors.cardSelectionRing.withAlphaComponent(0.22).cgColor
-        trackLayer.lineWidth = strokeWidth
-
+        let strokeWidth: CGFloat = Theme.Size.cardSelectionStroke + 0.5
         progressLayer.fillColor = nil
-        progressLayer.strokeColor = Theme.Colors.cardSelectionRing.cgColor
+        progressLayer.strokeColor = Self.confirmColor.cgColor
         progressLayer.lineWidth = strokeWidth
         progressLayer.lineCap = .round
         progressLayer.strokeStart = 0
         progressLayer.strokeEnd = 0
+        progressLayer.shadowColor = Self.confirmColor.cgColor
+        progressLayer.shadowOpacity = 0.38
+        progressLayer.shadowRadius = 4
+        progressLayer.shadowOffset = .zero
 
-        layer.addSublayer(trackLayer)
         layer.addSublayer(progressLayer)
     }
 
@@ -587,8 +586,6 @@ private final class HoldProgressRingView: NSView {
             lineWidth: Theme.Size.cardSelectionStroke)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        trackLayer.frame = bounds
-        trackLayer.path = path
         progressLayer.frame = bounds
         progressLayer.path = path
         CATransaction.commit()
@@ -597,6 +594,7 @@ private final class HoldProgressRingView: NSView {
     func start(duration: TimeInterval) {
         layoutSubtreeIfNeeded()
         isHidden = false
+        alphaValue = 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.removeAllAnimations()
@@ -623,7 +621,7 @@ private final class HoldProgressRingView: NSView {
         CATransaction.commit()
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = 0.14
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             self.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
