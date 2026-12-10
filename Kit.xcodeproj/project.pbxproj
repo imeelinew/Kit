@@ -35,6 +35,7 @@
 		5F74A5E6F4687BA1EDA15D8F /* NerdSymbolsFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 908045C0E8EF72DB68603149 /* NerdSymbolsFont.swift */; };
 		62F5E9E05B1CB111BC22F982 /* RootPaletteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0977782F9197A6D1FEF7AF /* RootPaletteView.swift */; };
 		683657868E94884E86EAD188 /* IconCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AAAC613C9193B707F079A76 /* IconCache.swift */; };
+		9C4E8A2F7B1D6053E2A94F18 /* LinkMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */; };
 		69136128B6F06843A9962FAF /* AttributedTextPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BA1300B2872471FA6010D4 /* AttributedTextPreview.swift */; };
 		6B1C7B8816B750407EFCB52C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E803D4959D800FE82F1EC0EA /* Theme.swift */; };
 		739ADE5F09C7B1A660B5BE9F /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B42062A9B167BB7DCD3E7129 /* ClipboardSettingsView.swift */; };
@@ -102,6 +103,7 @@
 		1F3166EA8852EDBCC9A0D3DF /* ScrollIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollIntent.swift; sourceTree = "<group>"; };
 		27D1C525A6F1C83A87346D62 /* ThinScrollbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThinScrollbar.swift; sourceTree = "<group>"; };
 		2AAAC613C9193B707F079A76 /* IconCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconCache.swift; sourceTree = "<group>"; };
+		9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkMetadataCache.swift; sourceTree = "<group>"; };
 		2B0977782F9197A6D1FEF7AF /* RootPaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootPaletteView.swift; sourceTree = "<group>"; };
 		3187686D939660FFB703D911 /* SettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTab.swift; sourceTree = "<group>"; };
 		420946D50A22D4D3CDA26B77 /* CodeSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeSyntaxHighlighter.swift; sourceTree = "<group>"; };
@@ -264,6 +266,7 @@
 				420946D50A22D4D3CDA26B77 /* CodeSyntaxHighlighter.swift */,
 				66BA1300B2872471FA6010D4 /* AttributedTextPreview.swift */,
 				2AAAC613C9193B707F079A76 /* IconCache.swift */,
+				9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */,
 				81D51FA4C7914F68805A9D72 /* MarkdownAttributedRenderer.swift */,
 				CC3000000000000000000002 /* MarkdownDetection.swift */,
 				F94E5C69B11642BE89C7B40A /* MarkdownPreview.swift */,
@@ -485,6 +488,7 @@
 				02CB1E90666F628DBF9C7C78 /* EdgeDissolve.swift in Sources */,
 				B9424F6046260D72728A48DD /* GeneralSettingsView.swift in Sources */,
 				683657868E94884E86EAD188 /* IconCache.swift in Sources */,
+				9C4E8A2F7B1D6053E2A94F18 /* LinkMetadataCache.swift in Sources */,
 				2E9B78A0D95CFE4179A41718 /* ImageQuickLook.swift in Sources */,
 				B1C2D3E4F5061728394A5B6C /* PinnedImageWindow.swift in Sources */,
 				CA7000000000000000000001 /* PinnedImageViews.swift in Sources */,

@@ -98,7 +98,7 @@ final class ClipboardCardView: NSView {
         textBodyLabel.drawsBackground = false
         textBodyLabel.isBezeled = false
         textBodyLabel.lineBreakMode = .byTruncatingTail
-        textBodyLabel.maximumNumberOfLines = 7
+        textBodyLabel.maximumNumberOfLines = 8
         textBodyLabel.cell?.truncatesLastVisibleLine = true
         textBodyLabel.translatesAutoresizingMaskIntoConstraints = false
         textBodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -167,10 +167,10 @@ final class ClipboardCardView: NSView {
             bodyContainer.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             bodyContainer.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
 
-            textBodyLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor, constant: 14),
-            textBodyLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor, constant: -14),
-            textBodyLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor, constant: 12),
-            textBodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor, constant: -38),
+            textBodyLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor, constant: 10),
+            textBodyLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor, constant: -10),
+            textBodyLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor, constant: 8),
+            textBodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor, constant: -32),
 
             imageBodyView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
             imageBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
@@ -290,7 +290,6 @@ final class ClipboardCardView: NSView {
             linkBodyView.configure(
                 rawURL: raw,
                 accentColor: headerColor,
-                sourceAppIcon: item.sourceBundleID.flatMap { IconCache.appIcon(forBundleIdentifier: $0, size: 48) },
                 query: query
             )
             metaPillView.configure(text: Self.compactDomain(from: raw), showCapsule: false)
@@ -372,15 +371,15 @@ final class ClipboardCardView: NSView {
     private static func formattedTextPreview(
         _ raw: String, kind: ClipboardItem.Kind, query: String
     ) -> NSAttributedString {
-        let trimmed = raw.trimmingCharacters(in: .newlines)
-        let preview = String(trimmed.prefix(480))
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preview = String(trimmed.prefix(560))
         let isMono = kind == .path
         let font: NSFont = isMono
             ? .monospacedSystemFont(ofSize: 12, weight: .regular)
             : .systemFont(ofSize: 12.5, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.28
-        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.lineHeightMultiple = 1.22
+        paragraph.lineBreakMode = .byWordWrapping
         let attributed = NSMutableAttributedString(
             string: preview,
             attributes: [
@@ -824,14 +823,20 @@ private final class CardImageBodyView: NSView {
     }
 }
 
-// MARK: - Link Body (Paste-inspired tinted hero + frosted tile + title/host)
+// MARK: - Link Body (Async OpenGraph banner / website favicon + real page title)
 
 private final class CardLinkBodyView: NSView {
     private let heroView = LinkHeroBackdropView()
+    private let heroImageView = NSImageView()
+    private let heroDivider = NSView()
     private let tileView = LinkHeroTileView()
     private let tileIconView = NSImageView()
+    private let monogramLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let urlLabel = NSTextField(labelWithString: "")
+
+    private var representedURL: String?
+    private var fetchTask: Task<Void, Never>?
 
     override var isFlipped: Bool { true }
 
@@ -840,26 +845,54 @@ private final class CardLinkBodyView: NSView {
         wantsLayer = true
 
         heroView.translatesAutoresizingMaskIntoConstraints = false
+        heroView.wantsLayer = true
+        heroView.layer?.masksToBounds = true
+
+        heroImageView.imageScaling = .scaleAxesIndependently
+        heroImageView.wantsLayer = true
+        heroImageView.layer?.contentsGravity = .resizeAspectFill
+        heroImageView.layer?.masksToBounds = true
+        heroImageView.isHidden = true
+        heroImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        heroDivider.wantsLayer = true
+        heroDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        heroDivider.translatesAutoresizingMaskIntoConstraints = false
+
         tileView.translatesAutoresizingMaskIntoConstraints = false
 
         tileIconView.imageScaling = .scaleProportionallyUpOrDown
+        tileIconView.wantsLayer = true
+        tileIconView.layer?.cornerRadius = 6
+        tileIconView.layer?.cornerCurve = .continuous
+        tileIconView.layer?.masksToBounds = true
         tileIconView.translatesAutoresizingMaskIntoConstraints = false
-        tileView.addSubview(tileIconView)
-        heroView.addSubview(tileView)
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        monogramLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+        monogramLabel.textColor = NSColor.white.withAlphaComponent(0.95)
+        monogramLabel.alignment = .center
+        monogramLabel.isHidden = true
+        monogramLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        tileView.addSubview(tileIconView)
+        tileView.addSubview(monogramLabel)
+        heroView.addSubview(tileView)
+        heroView.addSubview(heroImageView)
+
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        urlLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        urlLabel.font = .systemFont(ofSize: 11, weight: .regular)
         urlLabel.textColor = .secondaryLabelColor
         urlLabel.lineBreakMode = .byTruncatingTail
         urlLabel.maximumNumberOfLines = 1
         urlLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(heroView)
+        addSubview(heroDivider)
         addSubview(titleLabel)
         addSubview(urlLabel)
 
@@ -869,19 +902,32 @@ private final class CardLinkBodyView: NSView {
             heroView.topAnchor.constraint(equalTo: topAnchor),
             heroView.heightAnchor.constraint(equalToConstant: 96),
 
+            heroImageView.leadingAnchor.constraint(equalTo: heroView.leadingAnchor),
+            heroImageView.trailingAnchor.constraint(equalTo: heroView.trailingAnchor),
+            heroImageView.topAnchor.constraint(equalTo: heroView.topAnchor),
+            heroImageView.bottomAnchor.constraint(equalTo: heroView.bottomAnchor),
+
+            heroDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            heroDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heroDivider.topAnchor.constraint(equalTo: heroView.bottomAnchor),
+            heroDivider.heightAnchor.constraint(equalToConstant: 0.5),
+
             tileView.centerXAnchor.constraint(equalTo: heroView.centerXAnchor),
             tileView.centerYAnchor.constraint(equalTo: heroView.centerYAnchor),
-            tileView.widthAnchor.constraint(equalToConstant: 48),
-            tileView.heightAnchor.constraint(equalToConstant: 48),
+            tileView.widthAnchor.constraint(equalToConstant: 46),
+            tileView.heightAnchor.constraint(equalToConstant: 46),
 
             tileIconView.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
             tileIconView.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
-            tileIconView.widthAnchor.constraint(equalToConstant: 30),
-            tileIconView.heightAnchor.constraint(equalToConstant: 30),
+            tileIconView.widthAnchor.constraint(equalToConstant: 28),
+            tileIconView.heightAnchor.constraint(equalToConstant: 28),
 
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            titleLabel.topAnchor.constraint(equalTo: heroView.bottomAnchor, constant: 10),
+            monogramLabel.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
+            monogramLabel.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            titleLabel.topAnchor.constraint(equalTo: heroDivider.bottomAnchor, constant: 9),
 
             urlLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             urlLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
@@ -894,18 +940,21 @@ private final class CardLinkBodyView: NSView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        fetchTask?.cancel()
+        fetchTask = nil
+        representedURL = nil
         tileIconView.image = nil
+        heroImageView.layer?.contents = nil
+        heroImageView.isHidden = true
+        tileView.isHidden = false
+        monogramLabel.isHidden = true
     }
 
-    func configure(rawURL: String, accentColor: NSColor, sourceAppIcon: NSImage?, query: String) {
+    func configure(rawURL: String, accentColor: NSColor, query: String) {
+        fetchTask?.cancel()
+        fetchTask = nil
+        representedURL = rawURL
         heroView.accentColor = accentColor
-        if let sourceAppIcon {
-            tileIconView.image = sourceAppIcon
-        } else {
-            tileIconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 22, weight: .medium)
-                    .applying(.init(hierarchicalColor: .white)))
-        }
 
         let parsed = URL(string: rawURL)
         let host = (parsed?.host ?? "").replacingOccurrences(of: "www.", with: "")
@@ -913,21 +962,70 @@ private final class CardLinkBodyView: NSView {
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
         let pathComponent = parsed?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
-        let headline: String
+        let fallbackHeadline: String
         if !pathComponent.isEmpty, let last = parsed?.lastPathComponent, !last.isEmpty, last != "/" {
-            headline = last.removingPercentEncoding ?? last
+            fallbackHeadline = last.removingPercentEncoding ?? last
         } else if !host.isEmpty {
-            headline = host
+            fallbackHeadline = host
         } else {
-            headline = cleanDisplay
+            fallbackHeadline = cleanDisplay
         }
 
-        let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
-            headline, query: query, font: titleFont, foreground: .labelColor)
-        let urlFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        let urlFont = NSFont.systemFont(ofSize: 11, weight: .regular)
         urlLabel.attributedStringValue = SearchHighlight.nsAttributed(
             cleanDisplay, query: query, font: urlFont, foreground: .secondaryLabelColor)
+
+        if let cached = LinkMetadataCache.cached(for: rawURL) {
+            apply(metadata: cached, fallbackHeadline: fallbackHeadline, host: host, query: query)
+            return
+        }
+
+        apply(metadata: nil, fallbackHeadline: fallbackHeadline, host: host, query: query)
+
+        fetchTask = Task { [weak self] in
+            let loaded = await LinkMetadataCache.load(for: rawURL)
+            guard !Task.isCancelled, let self, self.representedURL == rawURL else { return }
+            self.apply(metadata: loaded, fallbackHeadline: fallbackHeadline, host: host, query: query)
+        }
+    }
+
+    private func apply(
+        metadata: LinkPreviewMetadata?, fallbackHeadline: String, host: String, query: String
+    ) {
+        let headline = (metadata?.title?.isEmpty == false) ? metadata!.title! : fallbackHeadline
+        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+            headline, query: query, font: titleFont, foreground: .labelColor)
+
+        if let hero = metadata?.heroImage,
+            let cg = hero.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        {
+            heroImageView.layer?.contents = cg
+            heroImageView.isHidden = false
+            tileView.isHidden = true
+            return
+        }
+
+        heroImageView.layer?.contents = nil
+        heroImageView.isHidden = true
+        tileView.isHidden = false
+
+        if let favicon = metadata?.favicon {
+            tileIconView.image = favicon
+            tileIconView.isHidden = false
+            monogramLabel.isHidden = true
+        } else if let initial = host.first(where: { $0.isLetter }) {
+            tileIconView.image = nil
+            tileIconView.isHidden = true
+            monogramLabel.stringValue = String(initial).uppercased()
+            monogramLabel.isHidden = false
+        } else {
+            tileIconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 20, weight: .medium)
+                    .applying(.init(hierarchicalColor: .white)))
+            tileIconView.isHidden = false
+            monogramLabel.isHidden = true
+        }
     }
 }
 

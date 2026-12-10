@@ -336,7 +336,7 @@ private struct TypeFilterPillButton: View {
         HStack(spacing: 5) {
             Image(systemName: symbolName)
                 .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                .foregroundStyle(Color.primary)
             Text(title)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(Color.primary)
