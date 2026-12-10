@@ -11,70 +11,93 @@ struct GeneralSettingsView: View {
     var body: some View {
         PreferencesForm {
             Section {
-                // Row 1: App icon with green check badge + Up to date status + Check Now button
-                HStack(spacing: 12) {
-                    ZStack(alignment: .bottomTrailing) {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 38, height: 38)
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white, Color(red: 0.18, green: 0.78, blue: 0.35))
-                            .background(Circle().fill(Color.white).padding(1))
-                            .offset(x: 2, y: 2)
-                    }
+                VStack(spacing: 0) {
+                    // Row 1: App icon with Rex-style gradient green badge + status + capsule Check Now button
+                    HStack(spacing: 10) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(nsImage: NSApp.applicationIconImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 40, height: 40)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Kit is up to date")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(lastCheckedSubtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer(minLength: 12)
-
-                    Button("Check Now") {
-                        updateService.checkForUpdates()
-                    }
-                    .controlSize(.regular)
-                    .disabled(!updateService.canCheckForUpdates)
-                }
-                .padding(.vertical, 2)
-
-                // Row 2: Update Channel (Stable) + (i) preferences sheet trigger
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Update Channel")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                        Text(LocalizedStringKey(updateService.channel.summary))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer(minLength: 12)
-
-                    Picker("Update Channel", selection: $updateService.channel) {
-                        ForEach(UpdateChannel.allCases) { channel in
-                            Text(LocalizedStringKey(channel.title)).tag(channel)
+                            ZStack {
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                Color(red: 0.56, green: 0.89, blue: 0.30),
+                                                Color(red: 0.09, green: 0.65, blue: 0.05),
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 17.5, height: 17.5)
+                            .shadow(color: .black.opacity(0.26), radius: 2, y: 1)
+                            .offset(x: -1.5, y: -3.0)
                         }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
 
-                    Button(action: { showUpdateOptionsSheet = true }) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("Kit is up to date")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(lastCheckedSubtitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 10)
+
+                        Button("Check Now") {
+                            updateService.checkForUpdates()
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.regular)
+                        .disabled(!updateService.canCheckForUpdates)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("Update Options"))
+                    .padding(.top, -2)
+                    .padding(.bottom, 8)
+
+                    Divider()
+
+                    // Row 2: Update Channel (Stable) + (i) preferences sheet trigger
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("Update Channel")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.primary)
+                            Text(LocalizedStringKey(updateService.channel.summary))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 10)
+
+                        Picker("Update Channel", selection: $updateService.channel) {
+                            ForEach(UpdateChannel.allCases) { channel in
+                                Text(LocalizedStringKey(channel.title)).tag(channel)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+
+                        Button(action: { showUpdateOptionsSheet = true }) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 15, weight: .regular))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Update Options"))
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, -2)
                 }
-                .padding(.vertical, 2)
             }
 
             Section("Startup") {

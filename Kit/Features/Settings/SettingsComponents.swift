@@ -12,8 +12,7 @@ struct PreferencesForm<Content: View>: View {
         }
         .formStyle(.grouped)
         .background(DisableScrollBounce().allowsHitTesting(false))
-        .contentMargins(.horizontal, 20, for: .scrollContent)
-        .contentMargins(.top, 4, for: .scrollContent)
+        .contentMargins(.top, 0, for: .scrollContent)
     }
 }
 
