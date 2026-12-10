@@ -23,6 +23,9 @@ final class PalettePanel: NSPanel {
             paletteViewModel?.onLaunchStackFlight = { [weak self] request in
                 self?.flightOverlay?.launch(request)
             }
+            paletteViewModel?.onLaunchDeletePoof = { [weak self] request in
+                self?.flightOverlay?.launchDeletePoof(request)
+            }
         }
     }
 
@@ -709,6 +712,51 @@ private final class StackFlightOverlayView: NSView {
             cardLayer.removeFromSuperlayer()
         }
         cardLayer.add(group, forKey: "stackGlideFlight")
+        CATransaction.commit()
+    }
+
+    /// Subtle in-place shrink-and-dissolve when deleting a card so it never blinks out abruptly.
+    func launchDeletePoof(_ request: PaletteViewModel.CardDeletePoofRequest) {
+        guard let hostLayer = layer else { return }
+
+        let rect = request.startFrameInSurface
+        let cardLayer = CALayer()
+        cardLayer.bounds = CGRect(origin: .zero, size: rect.size)
+        cardLayer.position = CGPoint(x: rect.midX, y: rect.midY)
+        cardLayer.cornerRadius = Theme.Radius.card
+        cardLayer.cornerCurve = .continuous
+        cardLayer.masksToBounds = true
+        cardLayer.contents = request.snapshot
+        cardLayer.contentsGravity = .resizeAspectFill
+        hostLayer.addSublayer(cardLayer)
+
+        let duration: CFTimeInterval = 0.21
+        let timing = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+
+        let transformAnim = CABasicAnimation(keyPath: "transform")
+        transformAnim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+        transformAnim.toValue = NSValue(
+            caTransform3D: CATransform3DConcat(
+                CATransform3DMakeScale(0.82, 0.82, 1),
+                CATransform3DMakeTranslation(0, -8, 0)))
+        transformAnim.timingFunction = timing
+
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = Float(1.0)
+        opacityAnim.toValue = Float(0.0)
+        opacityAnim.timingFunction = timing
+
+        let group = CAAnimationGroup()
+        group.animations = [transformAnim, opacityAnim]
+        group.duration = duration
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            cardLayer.removeFromSuperlayer()
+        }
+        cardLayer.add(group, forKey: "cardDeletePoof")
         CATransaction.commit()
     }
 }

@@ -96,13 +96,22 @@ final class PaletteViewModel {
         let stackID: ClipboardStack.ID?
     }
 
+    enum StackTabTarget: Equatable, Hashable {
+        case clipboard
+        case stack(ClipboardStack.ID)
+    }
+
     struct StackFlightRequest {
         let itemID: ClipboardItem.ID
-        let targetStackID: ClipboardStack.ID
         let startFrameInSurface: CGRect
         let targetFrameInSurface: CGRect
         let snapshot: NSImage
         let accentColor: NSColor
+    }
+
+    struct CardDeletePoofRequest {
+        let startFrameInSurface: CGRect
+        let snapshot: NSImage
     }
 
     struct PasteFlashEvent: Equatable {
@@ -132,8 +141,8 @@ final class PaletteViewModel {
     var quickLookOpen = false
     /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
     var isCommandHeld = false
-    /// Stack pill currently performing a spring receive-bounce after an item glides in.
-    private(set) var bouncingStackID: ClipboardStack.ID?
+    /// Top-bar tab pill currently performing a spring receive-bounce after a card glides in.
+    private(set) var bouncingTab: StackTabTarget?
     private(set) var bouncingNonce: UInt64 = 0
     /// Per-card green confirmation pulse triggered on Shift keep-open paste.
     private(set) var pasteFlashEvent: PasteFlashEvent?
@@ -158,9 +167,10 @@ final class PaletteViewModel {
 
     @ObservationIgnored var onSearchFocusRequested: (() -> Void)?
     @ObservationIgnored var onSearchQueryChanged: (() -> Void)?
-    @ObservationIgnored private var stackTabViewAnchors: [ClipboardStack.ID: WeakViewBox] = [:]
+    @ObservationIgnored private var stackTabViewAnchors: [StackTabTarget: WeakViewBox] = [:]
     @ObservationIgnored var cardSnapshotProvider: ((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?
     @ObservationIgnored var onLaunchStackFlight: ((StackFlightRequest) -> Void)?
+    @ObservationIgnored var onLaunchDeletePoof: ((CardDeletePoofRequest) -> Void)?
 
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
@@ -221,12 +231,12 @@ final class PaletteViewModel {
 
     // MARK: - Stack Tab Anchors & Flights
 
-    func registerStackTabView(_ view: NSView, for stackID: ClipboardStack.ID) {
-        stackTabViewAnchors[stackID] = WeakViewBox(view)
+    func registerStackTabView(_ view: NSView, for target: StackTabTarget) {
+        stackTabViewAnchors[target] = WeakViewBox(view)
     }
 
-    func stackTabFrameInSurface(for stackID: ClipboardStack.ID) -> CGRect? {
-        guard let view = stackTabViewAnchors[stackID]?.view,
+    func stackTabFrameInSurface(for target: StackTabTarget) -> CGRect? {
+        guard let view = stackTabViewAnchors[target]?.view,
             let panel = view.window as? PalettePanel,
             let surface = panel.glassSurfaceView,
             !view.isHiddenOrHasHiddenAncestor,
@@ -244,44 +254,71 @@ final class PaletteViewModel {
     func assignItem(_ item: ClipboardItem, to stackID: ClipboardStack.ID) {
         guard core.clipboardStore.stackID(for: item.id) != stackID else { return }
         let captured = cardSnapshotProvider?(item.id)
-        let targetRect = stackTabFrameInSurface(for: stackID)
+        let target: StackTabTarget = .stack(stackID)
+        let targetRect = stackTabFrameInSurface(for: target)
         let accentColor = core.clipboardStore.stacks.first(where: { $0.id == stackID })?.color.nsColor
             ?? .systemBlue
 
         guard core.clipboardStore.assign(item.id, to: stackID) else { return }
+        launchFlightIfPossible(
+            itemID: item.id, captured: captured, to: target, targetRect: targetRect,
+            accentColor: accentColor)
+    }
 
+    /// Removes an item from its current Stack and glides it smoothly back into the Clipboard tab.
+    func removeItemFromStack(_ item: ClipboardItem) {
+        guard core.clipboardStore.stackID(for: item.id) != nil else { return }
+        let captured = cardSnapshotProvider?(item.id)
+        let target: StackTabTarget = .clipboard
+        let targetRect = stackTabFrameInSurface(for: target)
+
+        guard core.clipboardStore.removeFromStack(item.id) else {
+            NSSound.beep()
+            return
+        }
+        launchFlightIfPossible(
+            itemID: item.id, captured: captured, to: target, targetRect: targetRect,
+            accentColor: .systemBlue)
+    }
+
+    private func launchFlightIfPossible(
+        itemID: ClipboardItem.ID,
+        captured: (image: NSImage, frameInSurface: CGRect)?,
+        to target: StackTabTarget,
+        targetRect: CGRect?,
+        accentColor: NSColor
+    ) {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !reduceMotion, let captured, !captured.frameInSurface.isEmpty,
             let targetRect, !targetRect.isEmpty
         {
             onLaunchStackFlight?(
                 StackFlightRequest(
-                    itemID: item.id,
-                    targetStackID: stackID,
+                    itemID: itemID,
                     startFrameInSurface: captured.frameInSurface,
                     targetFrameInSurface: targetRect,
                     snapshot: captured.image,
                     accentColor: accentColor
                 )
             )
-            scheduleStackBounce(stackID, delay: .milliseconds(310))
+            scheduleTabBounce(target, delay: .milliseconds(310))
         } else {
-            scheduleStackBounce(stackID, delay: .zero)
+            scheduleTabBounce(target, delay: .zero)
         }
     }
 
-    private func scheduleStackBounce(_ stackID: ClipboardStack.ID, delay: Duration) {
+    private func scheduleTabBounce(_ target: StackTabTarget, delay: Duration) {
         bounceClearTask?.cancel()
         bounceClearTask = Task { [weak self] in
             if delay > .zero {
                 do { try await Task.sleep(for: delay) } catch { return }
             }
             guard let self else { return }
-            self.bouncingStackID = stackID
+            self.bouncingTab = target
             self.bouncingNonce &+= 1
             do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
-            if self.bouncingStackID == stackID {
-                self.bouncingStackID = nil
+            if self.bouncingTab == target {
+                self.bouncingTab = nil
             }
         }
     }
@@ -335,7 +372,7 @@ final class PaletteViewModel {
         quickLookOpen = false
         isSearchExpanded = false
         isCommandHeld = false
-        bouncingStackID = nil
+        bouncingTab = nil
         pasteFlashEvent = nil
         bounceClearTask?.cancel()
         bounceClearTask = nil
@@ -473,9 +510,20 @@ final class PaletteViewModel {
 
     func deleteEntry(_ item: ClipboardItem) {
         let removedIndex = selectionIndex
+        let captured = cardSnapshotProvider?(item.id)
         guard core.clipboardStore.remove(item) else {
             NSSound.beep()
             return
+        }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            let captured, !captured.frameInSurface.isEmpty
+        {
+            onLaunchDeletePoof?(
+                CardDeletePoofRequest(
+                    startFrameInSurface: captured.frameInSurface,
+                    snapshot: captured.image
+                )
+            )
         }
         results.removeAll { $0.id == item.id }
         resultsGeneration &+= 1
@@ -575,7 +623,7 @@ final class PaletteViewModel {
             guard searchReady, let item = selectedItem else { return true }
             let currentStack = core.clipboardStore.stackID(for: item.id)
             if currentStack == ClipboardStack.favoritesID {
-                if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
+                removeItemFromStack(item)
             } else {
                 assignItem(item, to: ClipboardStack.favoritesID)
             }

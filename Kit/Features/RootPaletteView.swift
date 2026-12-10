@@ -129,6 +129,7 @@ struct RootPaletteView: View {
             .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.kindFilter)
             .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.stackNameEdit)
             .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: vm.stackFilter)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: store.stacks.map(\.id))
 
             // Right: `···` native macOS App Menu trigger
             HStack {
@@ -225,18 +226,20 @@ struct RootPaletteView: View {
 
     private var stackTabsContent: some View {
         HStack(spacing: 8) {
-            // Primary "Clipboard" tab (all history)
+            // Primary "Clipboard" tab (unstacked history)
             StackTabPill(
                 title: AppLocalization.string("Clipboard", locale: settings.language.locale),
                 isSelected: vm.stackFilter == nil,
                 unreadCount: vm.stackFilter != nil ? store.unreadCount(for: nil) : 0,
-                isBouncing: false,
+                isBouncing: vm.bouncingTab == .clipboard,
                 leading: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(Color.primary)
                 },
-                onResolveAnchor: nil,
+                onResolveAnchor: { view in
+                    vm.registerStackTabView(view, for: .clipboard)
+                },
                 onTap: { vm.selectStackTab(nil) },
                 onRightClick: nil
             )
@@ -256,7 +259,7 @@ struct RootPaletteView: View {
                         title: stack.displayName(locale: settings.language.locale),
                         isSelected: vm.stackFilter == stack.id,
                         unreadCount: vm.stackFilter != stack.id ? store.unreadCount(for: stack.id) : 0,
-                        isBouncing: vm.bouncingStackID == stack.id,
+                        isBouncing: vm.bouncingTab == .stack(stack.id),
                         leading: {
                             if stack.isFavorites {
                                 Image(systemName: "star.fill")
@@ -269,13 +272,14 @@ struct RootPaletteView: View {
                             }
                         },
                         onResolveAnchor: { view in
-                            vm.registerStackTabView(view, for: stack.id)
+                            vm.registerStackTabView(view, for: .stack(stack.id))
                         },
                         onTap: { vm.selectStackTab(stack.id) },
                         onRightClick: stack.isFavorites ? nil : { point in
                             vm.openStackActions(stack, anchor: point)
                         }
                     )
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.84).combined(with: .opacity))
                 }
             }
 

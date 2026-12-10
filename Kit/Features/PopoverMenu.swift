@@ -281,7 +281,7 @@ enum PaletteNativeMenu {
                     modifiers: favoriteShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("star.slash")
                 ) {
-                    if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
+                    vm.removeItemFromStack(item)
                 })
             } else {
                 menu.addItem(makeItem(
@@ -323,7 +323,7 @@ enum PaletteNativeMenu {
                     title: "Remove from Stack",
                     image: Self.menuSymbol("rectangle.stack.badge.minus")
                 ) {
-                    if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
+                    vm.removeItemFromStack(item)
                 })
             }
 
