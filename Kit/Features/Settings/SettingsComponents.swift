@@ -23,16 +23,11 @@ struct PreferencesRow<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        if alignment == .top {
-            HStack(alignment: .top, spacing: 12) {
-                Text(label)
-                Spacer(minLength: 12)
-                content
-            }
-        } else {
-            LabeledContent(label) {
-                content
-            }
+        HStack(alignment: alignment, spacing: 12) {
+            Text(label)
+            Spacer(minLength: 12)
+            content
+                .textSelection(.disabled)
         }
     }
 }
@@ -61,6 +56,7 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
         )
         .fixedSize()
+        .textSelection(.disabled)
         .pointerStyle(.default)
         .overlay(ArrowCursorOverlay().allowsHitTesting(false))
         .coordinateSpace(name: "lgSegmentTrack")
