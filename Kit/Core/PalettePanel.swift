@@ -3,10 +3,6 @@ import Carbon.HIToolbox
 import QuartzCore
 import SwiftUI
 
-extension NSPasteboard.PasteboardType {
-    static let kitClipboardItemID = NSPasteboard.PasteboardType("com.eli.kit.clipboard-item-id")
-}
-
 @MainActor
 protocol PaletteHoverHandling: AnyObject {
     func clearHover()
@@ -41,7 +37,6 @@ final class PalettePanel: NSPanel {
     private var hoverActivationMouseLocation: NSPoint
     private var pointerHasMoved = false
     private weak var hoverHandler: (any PaletteHoverHandling)?
-    var onPlacementChanged: ((PalettePlacement?) -> Void)?
 
     var hoverMouseLocation: NSPoint { mouseLocation() }
 
@@ -624,7 +619,6 @@ private final class ShelfGlassContainerView: NSView {
         layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(glassView)
         addSubview(flightOverlay)
-        registerForDraggedTypes([.kitClipboardItemID])
     }
 
     @available(*, unavailable)
@@ -642,71 +636,6 @@ private final class ShelfGlassContainerView: NSView {
             height: max(1, bounds.height - padTop - padBottom))
         glassView.frame = glassFrame
         flightOverlay.frame = glassFrame
-    }
-
-    // MARK: - NSDraggingDestination (Drop cards onto top-bar Stack tabs)
-
-    private var viewModel: PaletteViewModel? {
-        (window as? PalettePanel)?.paletteViewModel
-    }
-
-    private func flippedSurfacePoint(from draggingInfo: NSDraggingInfo) -> CGPoint {
-        let local = glassView.convert(draggingInfo.draggingLocation, from: nil)
-        return CGPoint(x: local.x, y: glassView.bounds.height - local.y)
-    }
-
-    private func hitStackID(at surfacePoint: CGPoint) -> ClipboardStack.ID? {
-        viewModel?.stackID(atSurfacePoint: surfacePoint, inset: -8)
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard sender.draggingPasteboard.string(forType: .kitClipboardItemID) != nil else {
-            viewModel?.hoveredDropStackID = nil
-            return []
-        }
-        let point = flippedSurfacePoint(from: sender)
-        let hit = hitStackID(at: point)
-        if viewModel?.hoveredDropStackID != hit {
-            viewModel?.hoveredDropStackID = hit
-        }
-        return hit != nil ? .copy : []
-    }
-
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        viewModel?.hoveredDropStackID = nil
-    }
-
-    override func draggingEnded(_ sender: NSDraggingInfo) {
-        viewModel?.hoveredDropStackID = nil
-    }
-
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let point = flippedSurfacePoint(from: sender)
-        return hitStackID(at: point) != nil
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let vm = viewModel else { return false }
-        let point = flippedSurfacePoint(from: sender)
-        defer { vm.hoveredDropStackID = nil }
-        guard let targetStackID = hitStackID(at: point),
-            let rawID = sender.draggingPasteboard.string(forType: .kitClipboardItemID),
-            let itemID = UUID(uuidString: rawID)
-        else { return false }
-
-        // Anchor the final swoop from the drop point itself so the dropped card snaps into the pill.
-        let dropSize: CGFloat = 96
-        let dropRect = CGRect(
-            x: point.x - dropSize / 2,
-            y: point.y - dropSize / 2,
-            width: dropSize,
-            height: dropSize)
-        vm.assignItem(id: itemID, to: targetStackID, fromSurfaceRect: dropRect)
-        return true
     }
 }
 

@@ -2,15 +2,6 @@
   "originHash" : "7a27fcdecf838b675cfa59a978e85d5e4bfd7f5049a96f9d13bf2b9aa9cd6768",
   "pins" : [
     {
-      "identity" : "macappsettingsui",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/usagimaru/MacAppSettingsUI",
-      "state" : {
-        "revision" : "cd6d53688a49903616ac518db1d67c151da50dc4",
-        "version" : "2.1.0"
-      }
-    },
-    {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",

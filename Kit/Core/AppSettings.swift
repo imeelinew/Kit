@@ -179,7 +179,6 @@ final class AppSettings {
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let copySoundEffect = "copySoundEffect"
-        static let palettePlacement = "palettePlacement"
     }
 
     private(set) var clipboardRetention: ClipboardRetention {
@@ -271,17 +270,6 @@ final class AppSettings {
         didSet { defaults.set(copySoundEffect.rawValue, forKey: Key.copySoundEffect) }
     }
 
-    var palettePlacement: PalettePlacement? {
-        didSet {
-            guard palettePlacement != oldValue else { return }
-            if let palettePlacement, let data = try? JSONEncoder().encode(palettePlacement) {
-                defaults.set(data, forKey: Key.palettePlacement)
-            } else {
-                defaults.removeObject(forKey: Key.palettePlacement)
-            }
-        }
-    }
-
     func observeImageTextSearchEnabled(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
@@ -357,8 +345,5 @@ final class AppSettings {
             defaults.object(forKey: Key.copySoundEffect) == nil
             ? .woodTap
             : CopySoundEffect(rawValue: defaults.integer(forKey: Key.copySoundEffect)) ?? .woodTap
-        palettePlacement =
-            defaults.data(forKey: Key.palettePlacement)
-            .flatMap { try? JSONDecoder().decode(PalettePlacement.self, from: $0) }
     }
 }

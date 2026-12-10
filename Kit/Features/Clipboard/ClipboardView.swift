@@ -435,7 +435,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             else { return nil }
             let item = items[index]
             let pasteboardItem = NSPasteboardItem()
-            pasteboardItem.setString(item.id.uuidString, forType: .kitClipboardItemID)
+            var hasPayload = false
 
             if item.hasImagePreview, let imageURL = store?.imageURL(for: item),
                 FileManager.default.fileExists(atPath: imageURL.path)
@@ -444,6 +444,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 if let data = try? Data(contentsOf: imageURL, options: [.mappedIfSafe]) {
                     pasteboardItem.setData(data, forType: .png)
                 }
+                hasPayload = true
             } else if let text = item.text, !text.isEmpty {
                 pasteboardItem.setString(text, forType: .string)
                 if item.kind == .link,
@@ -457,7 +458,9 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 {
                     pasteboardItem.setString(fileURL.absoluteString, forType: .fileURL)
                 }
+                hasPayload = true
             }
+            guard hasPayload else { return nil }
 
             let preview = cardItem.cardView.snapshotImage()
             let cardFrameInCollection = cardItem.cardView.convert(
@@ -1017,7 +1020,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
         switch context {
-        case .withinApplication: .copy
+        case .withinApplication: []
         case .outsideApplication: .copy
         @unknown default: .copy
         }
@@ -1026,9 +1029,8 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     override func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
         guard let panel = window as? PalettePanel else { return }
         let upperBoundary = panel.frame.maxY
-        if !didRetreatForExternalDrag && screenPoint.y > upperBoundary + 18 {
+        if !didRetreatForExternalDrag && screenPoint.y > upperBoundary + 12 {
             didRetreatForExternalDrag = true
-            panel.paletteViewModel?.hoveredDropStackID = nil
             panel.setExternalDragRetreat(true)
         } else if didRetreatForExternalDrag && screenPoint.y <= upperBoundary - 8 {
             didRetreatForExternalDrag = false
@@ -1045,7 +1047,6 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         activeDragItemID = nil
         didRetreatForExternalDrag = false
         panel?.isDraggingCard = false
-        panel?.paletteViewModel?.hoveredDropStackID = nil
 
         let droppedInsideShelf = panel.map { $0.frame.contains(screenPoint) } ?? false
         if operation != [], let itemID, retreated || !droppedInsideShelf {

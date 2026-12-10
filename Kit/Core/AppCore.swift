@@ -196,9 +196,8 @@ final class AppCore {
             startTransfer { [weak self, clipboardStore] in
                 let succeeded = await Paster.paste(
                     item, store: clipboardStore, into: target, keepingPaletteOpen: true)
-                if succeeded, let self {
-                    self.palette.recordKeepOpenPasteSuccess(
-                        itemID: item.id, targetName: self.palette.pasteTarget?.name)
+                if succeeded {
+                    self?.palette.recordKeepOpenPasteSuccess(itemID: item.id)
                 }
             }
             return
@@ -207,9 +206,8 @@ final class AppCore {
         startTransfer { [weak self, clipboardStore] in
             let succeeded = await Paster.paste(
                 item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
-            if succeeded, let self {
-                self.palette.recordKeepOpenPasteSuccess(
-                    itemID: item.id, targetName: self.palette.pasteTarget?.name)
+            if succeeded {
+                self?.palette.recordKeepOpenPasteSuccess(itemID: item.id)
             }
         }
     }

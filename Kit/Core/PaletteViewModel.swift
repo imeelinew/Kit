@@ -157,13 +157,9 @@ final class PaletteViewModel {
     var quickLookOpen = false
     /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
     var isCommandHeld = false
-    /// Stack pill currently highlighted as an active card drag-drop target.
-    var hoveredDropStackID: ClipboardStack.ID?
     /// Stack pill currently performing a spring receive-bounce after an item glides in.
     private(set) var bouncingStackID: ClipboardStack.ID?
     private(set) var bouncingNonce: UInt64 = 0
-    /// Restrained confirmation toast for Shift keep-open paste (e.g. when shelf covers Terminal).
-    private(set) var keepOpenPasteFeedback: KeepOpenPasteFeedback?
     /// Per-card green confirmation pulse triggered on Shift keep-open paste.
     private(set) var pasteFlashEvent: PasteFlashEvent?
 
@@ -174,13 +170,6 @@ final class PaletteViewModel {
         let targetFrameInSurface: CGRect
         let snapshot: NSImage
         let accentColor: NSColor
-    }
-
-    struct KeepOpenPasteFeedback: Equatable {
-        let id: UUID
-        let itemID: ClipboardItem.ID
-        let targetName: String?
-        let count: Int
     }
 
     struct PasteFlashEvent: Equatable {
@@ -283,16 +272,6 @@ final class PaletteViewModel {
             height: rect.height)
     }
 
-    func stackID(atSurfacePoint point: CGPoint, inset: CGFloat = -8) -> ClipboardStack.ID? {
-        for stack in core.clipboardStore.stacks {
-            guard let frame = stackTabFrameInSurface(for: stack.id) else { continue }
-            if frame.insetBy(dx: inset, dy: inset).contains(point) {
-                return stack.id
-            }
-        }
-        return nil
-    }
-
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
     private static let peekDuration: Duration = .milliseconds(450)
@@ -300,7 +279,6 @@ final class PaletteViewModel {
     @ObservationIgnored private var lastNotifiedMenuOpen = false
     @ObservationIgnored private var peekDismissTask: Task<Void, Never>?
     @ObservationIgnored private var bounceClearTask: Task<Void, Never>?
-    @ObservationIgnored private var keepOpenToastTask: Task<Void, Never>?
     @ObservationIgnored private var isPeekHovered = false
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var normalizedQuery = ""
@@ -467,16 +445,9 @@ final class PaletteViewModel {
     }
 
     /// Assigns an item to a Stack and plays the card-to-Stack glide flight + target pill bounce.
-    func assignItem(
-        _ item: ClipboardItem,
-        to stackID: ClipboardStack.ID,
-        fromSurfaceRect: CGRect? = nil,
-        snapshot: NSImage? = nil
-    ) {
+    func assignItem(_ item: ClipboardItem, to stackID: ClipboardStack.ID) {
         guard core.clipboardStore.stackID(for: item.id) != stackID else { return }
         let captured = cardSnapshotProvider?(item.id)
-        let startRect = fromSurfaceRect ?? captured?.frameInSurface
-        let flightImage = snapshot ?? captured?.image
         let targetRect = stackTabFrameInSurface(for: stackID)
         let accentColor = core.clipboardStore.stacks.first(where: { $0.id == stackID })?.color.nsColor
             ?? .systemBlue
@@ -484,16 +455,16 @@ final class PaletteViewModel {
         guard core.clipboardStore.assign(item.id, to: stackID) else { return }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if !reduceMotion, let startRect, !startRect.isEmpty, let targetRect, !targetRect.isEmpty,
-            let flightImage
+        if !reduceMotion, let captured, !captured.frameInSurface.isEmpty,
+            let targetRect, !targetRect.isEmpty
         {
             onLaunchStackFlight?(
                 StackFlightRequest(
                     itemID: item.id,
                     targetStackID: stackID,
-                    startFrameInSurface: startRect,
+                    startFrameInSurface: captured.frameInSurface,
                     targetFrameInSurface: targetRect,
-                    snapshot: flightImage,
+                    snapshot: captured.image,
                     accentColor: accentColor
                 )
             )
@@ -503,31 +474,10 @@ final class PaletteViewModel {
         }
     }
 
-    func assignItem(
-        id itemID: ClipboardItem.ID,
-        to stackID: ClipboardStack.ID,
-        fromSurfaceRect: CGRect? = nil,
-        snapshot: NSImage? = nil
-    ) {
-        guard let item = item(withID: itemID) else { return }
-        assignItem(item, to: stackID, fromSurfaceRect: fromSurfaceRect, snapshot: snapshot)
-    }
-
-    func recordKeepOpenPasteSuccess(itemID: ClipboardItem.ID, targetName: String?) {
-        keepOpenToastTask?.cancel()
-        let nextCount = (keepOpenPasteFeedback?.count ?? 0) + 1
-        keepOpenPasteFeedback = KeepOpenPasteFeedback(
-            id: UUID(),
-            itemID: itemID,
-            targetName: targetName,
-            count: nextCount)
+    func recordKeepOpenPasteSuccess(itemID: ClipboardItem.ID) {
         pasteFlashEvent = PasteFlashEvent(
             itemID: itemID,
             nonce: (pasteFlashEvent?.nonce ?? 0) &+ 1)
-        keepOpenToastTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1050)) } catch { return }
-            self?.keepOpenPasteFeedback = nil
-        }
     }
 
     func recordExternalDragSuccess(for itemID: ClipboardItem.ID) {
@@ -624,14 +574,10 @@ final class PaletteViewModel {
         quickLookOpen = false
         isSearchExpanded = false
         isCommandHeld = false
-        hoveredDropStackID = nil
         bouncingStackID = nil
-        keepOpenPasteFeedback = nil
         pasteFlashEvent = nil
         bounceClearTask?.cancel()
         bounceClearTask = nil
-        keepOpenToastTask?.cancel()
-        keepOpenToastTask = nil
         if !query.isEmpty { query = "" }
     }
 
