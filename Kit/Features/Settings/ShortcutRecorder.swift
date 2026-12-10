@@ -425,9 +425,9 @@ private struct LocalShortcutRecorder: NSViewRepresentable {
 
 struct ShortcutsSettingsView: View {
     var body: some View {
-        PreferencesForm {
-            Section("Activation") {
-                PreferencesRow(label: "Show Kit") {
+        SettingsPageScroll {
+            SettingsCardSection("Activation") {
+                SettingsRow(label: "Show Kit") {
                     KeyboardShortcuts.Recorder(for: .toggleClipboard) { newShortcut in
                         if let newShortcut {
                             PaletteShortcut.clearConflicts(with: newShortcut)
@@ -436,15 +436,19 @@ struct ShortcutsSettingsView: View {
                 }
             }
 
-            Section("Palette") {
+            SettingsCardSection("Palette") {
                 shortcutRow("Show Next Type", shortcut: .showNextType)
+                SettingsCardDivider()
                 shortcutRow("Show Previous Type", shortcut: .showPreviousType)
             }
 
-            Section("Actions") {
+            SettingsCardSection("Actions") {
                 shortcutRow("Actions", shortcut: .actions)
+                SettingsCardDivider()
                 shortcutRow("Copy to Clipboard", shortcut: .copyToClipboard)
+                SettingsCardDivider()
                 shortcutRow("Pin to Screen", shortcut: .pinToScreen)
+                SettingsCardDivider()
                 shortcutRow("Show in Finder", shortcut: .showInFinder)
             }
         }
@@ -454,7 +458,7 @@ struct ShortcutsSettingsView: View {
         _ label: LocalizedStringKey,
         shortcut: PaletteShortcut
     ) -> some View {
-        PreferencesRow(label: label) {
+        SettingsRow(label: label) {
             LocalShortcutRecorder(shortcut: shortcut)
         }
     }

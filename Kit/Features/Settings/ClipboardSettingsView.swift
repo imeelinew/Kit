@@ -18,10 +18,10 @@ struct ClipboardSettingsView: View {
     @State private var imageCountForRebuild = 0
 
     var body: some View {
-        PreferencesForm {
-            Section("System Clipboard") {
-                Toggle(
-                    "Disable System Clipboard",
+        SettingsPageScroll {
+            SettingsCardSection("System Clipboard") {
+                SettingsToggleRow(
+                    label: "Disable System Clipboard",
                     isOn: Binding(
                         get: { systemClipboardHistory.isDisabled },
                         set: { systemClipboardHistory.setDisabled($0) }
@@ -29,23 +29,42 @@ struct ClipboardSettingsView: View {
                 )
             }
 
-            Section("Disabled Applications") {
-                ForEach(settings.clipboardDisabledApps, id: \.self) { bundleID in
+            SettingsCardSection("Disabled Applications") {
+                ForEach(Array(settings.clipboardDisabledApps.enumerated()), id: \.element) { index, bundleID in
+                    if index > 0 { SettingsCardDivider() }
                     DisabledAppRow(bundleID: bundleID) {
                         settings.clipboardDisabledApps.removeAll { $0 == bundleID }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 40)
                 }
 
-                Button(action: addExcludedApp) {
-                    Image(systemName: "plus")
+                if !settings.clipboardDisabledApps.isEmpty {
+                    SettingsCardDivider()
                 }
-                .accessibilityLabel("Add Application…")
+
+                HStack {
+                    Button(action: addExcludedApp) {
+                        Label("Add Application…", systemImage: "plus")
+                            .font(.system(size: 13))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(minHeight: 38)
             }
 
-            Section("Clipboard History") {
-                Toggle("Update history after action", isOn: $settings.updateHistoryAfterAction)
-
-                PreferencesRow(label: "Keep history for") {
+            SettingsCardSection("Clipboard History") {
+                SettingsToggleRow(
+                    label: "Update history after action",
+                    isOn: $settings.updateHistoryAfterAction
+                )
+                SettingsCardDivider()
+                SettingsRow(label: "Keep history for") {
                     Picker("Keep history for", selection: Binding(
                         get: { settings.clipboardRetention },
                         set: { changeRetention(to: $0) }
@@ -54,6 +73,7 @@ struct ClipboardSettingsView: View {
                             Text(LocalizedStringKey(retention.title)).tag(retention)
                         }
                     }
+                    .pickerStyle(.menu)
                     .labelsHidden()
                     .fixedSize()
                     .confirmationDialog(
@@ -77,18 +97,21 @@ struct ClipboardSettingsView: View {
                         confirmingRetentionChange = true
                     }
                 }
-
-                PreferencesRow(label: "Clear history") {
+                SettingsCardDivider()
+                SettingsRow(label: "Clear history") {
                     Button("Clear…", action: clearHistory)
                         .foregroundStyle(.red)
                         .controlSize(.regular)
                 }
             }
 
-            Section("Image Text Recognition") {
-                Toggle("Search Text in Images", isOn: $settings.imageTextSearchEnabled)
-
-                PreferencesRow(label: "Image Text Index") {
+            SettingsCardSection("Image Text Recognition") {
+                SettingsToggleRow(
+                    label: "Search Text in Images",
+                    isOn: $settings.imageTextSearchEnabled
+                )
+                SettingsCardDivider()
+                SettingsRow(label: "Image Text Index") {
                     switch store.imageTextIndexState {
                     case .indexed:
                         Button("Clear…", action: clearImageTextIndex)
