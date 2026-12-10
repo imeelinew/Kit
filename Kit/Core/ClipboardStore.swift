@@ -56,8 +56,9 @@ final class ClipboardStore {
 
     var imageTextIndexState: ImageTextIndexState = .none
 
-    /// Item id to the single stack that owns it.
+    /// Item id to the single stack that owns it, plus the timestamp it was assigned there.
     @ObservationIgnored var stackMembership: [ClipboardItem.ID: ClipboardStack.ID] = [:]
+    @ObservationIgnored var stackAddedAt: [ClipboardItem.ID: Date] = [:]
     @ObservationIgnored private(set) var captureGeneration: UInt64 = 0
     @ObservationIgnored var updateHistoryAfterAction = true
     @ObservationIgnored private(set) var hasDeferredHistoryUpdates = false
@@ -78,6 +79,7 @@ final class ClipboardStore {
     struct DeletedEntry {
         let item: ClipboardItem
         let stackID: ClipboardStack.ID?
+        let stackAddedAt: Date?
         let imageBackup: URL?
     }
     // A successful deletion replaces this slot; a successful restore consumes it.
@@ -302,7 +304,8 @@ final class ClipboardStore {
             }
         }
         let entry = DeletedEntry(
-            item: item, stackID: stackMembership[item.id], imageBackup: backup)
+            item: item, stackID: stackMembership[item.id],
+            stackAddedAt: stackAddedAt[item.id], imageBackup: backup)
         let deleted = transaction {
             ClipboardSQLite.bindText(item.id.uuidString, to: stmt, at: 1)
             return stepAndReset(stmt) && sqlite3_changes(db) == 1 && deleteMembership(item.id)
@@ -314,6 +317,7 @@ final class ClipboardStore {
         discardDeletion()
         deletedEntry = entry
         stackMembership.removeValue(forKey: item.id)
+        stackAddedAt.removeValue(forKey: item.id)
         deleteBlob(item)
         items.removeAll { $0.id == item.id }
         refreshImageTextIndexState()
@@ -350,9 +354,12 @@ final class ClipboardStore {
                 }
             }
         }
+        let restoredAddedAt = stackAddedAt[restored.id] ?? entry.stackAddedAt ?? restored.lastCopiedAt
         guard transaction({
             if existing == nil, !bindAndInsert(stmt, restored) { return false }
-            if let stackID, !writeMembership(restored.id, stackID: stackID) { return false }
+            if let stackID, !writeMembership(restored.id, stackID: stackID, addedAt: restoredAddedAt) {
+                return false
+            }
             return true
         }) else {
             if let copiedImage { try? FileManager.default.removeItem(at: copiedImage) }
@@ -362,7 +369,10 @@ final class ClipboardStore {
             residentRowIDs[restored.id] = sqlite3_last_insert_rowid(db)
         }
         discardDeletion()
-        if let stackID { stackMembership[restored.id] = stackID }
+        if let stackID {
+            stackMembership[restored.id] = stackID
+            stackAddedAt[restored.id] = restoredAddedAt
+        }
         items = Array(ClipboardSearch.displayOrder(
             [restored] + items.filter { $0.id != restored.id }).prefix(Self.memoryWindow))
         if existing == nil {
@@ -405,6 +415,7 @@ final class ClipboardStore {
         hasDeferredHistoryUpdates = false
         unreadStackCounts.removeAll()
         stackMembership.removeAll()
+        stackAddedAt.removeAll()
         stackMembershipVersion &+= 1
         items = []
         try? FileManager.default.removeItem(at: imagesDir)
@@ -430,13 +441,37 @@ final class ClipboardStore {
 
         // Serve empty-query page 1 directly from the in-memory window when synchronized with SQLite
         if trimmed.isEmpty, cursor == nil, !hasDeferredHistoryUpdates,
-            hasLoadedResidentItems, currentDataVersion() == loadedDataVersion
+            hasLoadedResidentItems, currentDataVersion() == loadedDataVersion,
+            stackID == nil || items.count < Self.memoryWindow
         {
             var matched: [ClipboardItem] = []
             matched.reserveCapacity(min(limit + 1, items.count))
+            if stackID != nil {
+                for item in items {
+                    if let kind, item.kind != kind { continue }
+                    if membership[item.id] != stackID { continue }
+                    matched.append(item)
+                }
+                let addedMap = stackAddedAt
+                let rowIDMap = residentRowIDs
+                matched.sort { lhs, rhs in
+                    let lTime = max(addedMap[lhs.id] ?? lhs.lastCopiedAt, lhs.lastCopiedAt)
+                    let rTime = max(addedMap[rhs.id] ?? rhs.lastCopiedAt, rhs.lastCopiedAt)
+                    if lTime != rTime { return lTime > rTime }
+                    return (rowIDMap[lhs.id] ?? 0) > (rowIDMap[rhs.id] ?? 0)
+                }
+                if matched.count > limit, let last = matched.prefix(limit).last,
+                    let rowID = rowIDMap[last.id]
+                {
+                    let sortTime = max(addedMap[last.id] ?? last.lastCopiedAt, last.lastCopiedAt)
+                    return ClipboardSearchPage(
+                        items: Array(matched.prefix(limit)),
+                        nextCursor: ClipboardSearchCursor(lastCopiedAt: sortTime, rowID: rowID))
+                }
+                return ClipboardSearchPage(items: matched, nextCursor: nil)
+            }
             for item in items {
                 if let kind, item.kind != kind { continue }
-                if let stackID, membership[item.id] != stackID { continue }
                 matched.append(item)
                 if matched.count > limit { break }
             }
@@ -454,11 +489,12 @@ final class ClipboardStore {
         let includesImageText = imageTextSearchEnabled
         let imageGeneration = imageTextSearchGeneration
         let resident = residentOverlay(for: trimmed, kind: kind, stackID: stackID, cursor: cursor)
+        let addedTimestamps = stackID == nil ? [:] : stackAddedAt
         let searchTask = Task.detached(priority: .userInitiated) {
             ClipboardSearch.query(
                 path: path, query: trimmed, kind: kind, stackID: stackID,
                 after: cursor, limit: limit, includesImageText: includesImageText,
-                residentItems: resident)
+                residentItems: resident, stackAddedAt: addedTimestamps)
         }
         let page = await withTaskCancellationHandler {
             await searchTask.value
@@ -658,8 +694,8 @@ final class ClipboardStore {
             "INSERT INTO stacks(id, name, position, color) VALUES(?,?,?,?)")
         upsertMembershipStmt = prepare(
             """
-            INSERT INTO stack_items(item_id, stack_id) VALUES(?,?)
-            ON CONFLICT(item_id) DO UPDATE SET stack_id = excluded.stack_id
+            INSERT INTO stack_items(item_id, stack_id, added_at) VALUES(?,?,?)
+            ON CONFLICT(item_id) DO UPDATE SET stack_id = excluded.stack_id, added_at = excluded.added_at
             """)
         deleteMembershipStmt = prepare("DELETE FROM stack_items WHERE item_id = ?")
     }

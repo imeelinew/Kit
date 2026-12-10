@@ -80,8 +80,8 @@ struct ClipboardSearchTests {
         store.assign(kzItems[0].id, to: stack.id)
         store.assign(kzItems[1].id, to: stack.id)
         expect(collectDB(database, query: "kz", kind: .markdown, stackID: stack.id, limit: 10)
-                == [kzItems[0].text, kzItems[1].text],
-               "Query, kind, and stack filters compose")
+                == [kzItems[1].text, kzItems[0].text],
+               "Query, kind, and stack filters compose (newest-added item first)")
     }
 
     private final class ComputationGate: @unchecked Sendable {
@@ -155,12 +155,78 @@ struct ClipboardSearchTests {
         print("PASS: captures during pinyin computation, per-row commits, cancellation and replay")
     }
 
+    @MainActor
+    static func stackOrderingTests(in directory: URL) async {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = ClipboardStore(directory: directory)
+        store.load()
+        guard let stack = store.createStack(name: "Work") else {
+            expect(false, "Stack creation succeeds")
+            return
+        }
+        let oldest = store.addText("oldest-item", kind: .text, sourceBundleID: nil)!
+        let middle = store.addText("middle-item", kind: .text, sourceBundleID: nil)!
+        let newest = store.addText("newest-item", kind: .text, sourceBundleID: nil)!
+
+        let t1 = newest.lastCopiedAt.addingTimeInterval(10)
+        let t2 = newest.lastCopiedAt.addingTimeInterval(20)
+        let t3 = newest.lastCopiedAt.addingTimeInterval(30)
+
+        // Add middle first, then oldest later -> oldest must surface at #1 in the Stack,
+        // while Clipboard stays strictly ordered by copy time (newest, middle, oldest).
+        store.assign(middle.id, to: stack.id, at: t1)
+        store.assign(oldest.id, to: stack.id, at: t2)
+
+        let clipboardOrder = await store.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
+        expect(clipboardOrder == ["newest-item", "middle-item", "oldest-item"],
+               "Assigning an older item to a Stack never disturbs chronological Clipboard order")
+
+        let stackOrderAfterAdd = await store.searchAsync("", stackID: stack.id, after: nil, limit: 10)
+            .items.compactMap(\.text)
+        expect(stackOrderAfterAdd == ["oldest-item", "middle-item"],
+               "Newly added item surfaces at #1 in the Stack regardless of original copy age")
+
+        // Verify SQLite query path matches in-memory order (including pagination and restart).
+        let dbPath = directory.appendingPathComponent("clipboard.sqlite3").path
+        let dbStackPage1 = ClipboardSearch.queryDatabase(
+            path: dbPath, query: "", kind: nil, stackID: stack.id, after: nil, limit: 1)
+        expect(dbStackPage1?.items.compactMap(\.text) == ["oldest-item"],
+               "SQLite stack page 1 puts newest-added item first")
+        let dbStackPage2 = ClipboardSearch.queryDatabase(
+            path: dbPath, query: "", kind: nil, stackID: stack.id, after: dbStackPage1?.nextCursor, limit: 1)
+        expect(dbStackPage2?.items.compactMap(\.text) == ["middle-item"],
+               "SQLite stack cursor paginates by MAX(added_at, created_at)")
+
+        // Pasting/updating middle inside the Stack promotes it to #1 in BOTH Clipboard and Stack.
+        store.updateHistoryAfterAction = true
+        expect(store.recordHistoryAction(id: middle.id, at: t3), "Recording paste updates timestamp")
+
+        let stackOrderAfterPaste = await store.searchAsync("", stackID: stack.id, after: nil, limit: 10)
+            .items.compactMap(\.text)
+        expect(stackOrderAfterPaste == ["middle-item", "oldest-item"],
+               "Pasting an item promotes it to #1 in the Stack consistently with Clipboard")
+
+        let clipboardAfterPaste = await store.searchAsync("", after: nil, limit: 10).items.compactMap(\.text)
+        expect(clipboardAfterPaste.first == "middle-item",
+               "Pasting promotes the item to #1 in Clipboard as well")
+
+        // Reloading a fresh store instance preserves exact Stack ordering.
+        let reloaded = ClipboardStore(directory: directory)
+        reloaded.load()
+        let reloadedStackOrder = await reloaded.searchAsync("", stackID: stack.id, after: nil, limit: 10)
+            .items.compactMap(\.text)
+        expect(reloadedStackOrder == ["middle-item", "oldest-item"],
+               "Reloading preserves MAX(added_at, created_at) Stack ordering")
+        print("PASS: stack added_at + MAX(added_at, lastCopiedAt) ordering across memory, SQLite pagination, paste, and reload")
+    }
+
     static func main() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kit-search-tests-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         await paginationTests(in: root.appendingPathComponent("pagination"))
         await filterTests(in: root.appendingPathComponent("filters"))
+        await stackOrderingTests(in: root.appendingPathComponent("stack-ordering"))
         try await metadataWriteContention(in: root.appendingPathComponent("metadata-contention"))
         print("PASS: FTS/LIKE routing, query escaping, cursor pagination, kind and stack filters")
     }

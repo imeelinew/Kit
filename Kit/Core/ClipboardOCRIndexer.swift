@@ -56,7 +56,8 @@ extension ClipboardStore {
         // Update the resident overlay and undo snapshot before publishing a search revision.
         if let entry = deletedEntry {
             deletedEntry = DeletedEntry(
-                item: cleared(entry.item), stackID: entry.stackID, imageBackup: entry.imageBackup)
+                item: cleared(entry.item), stackID: entry.stackID,
+                stackAddedAt: entry.stackAddedAt, imageBackup: entry.imageBackup)
         }
         items = items.map(cleared)
         refreshImageTextIndexState()

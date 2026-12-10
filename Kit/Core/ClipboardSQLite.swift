@@ -131,7 +131,7 @@ extension ClipboardSQLite {
         let database: OpaquePointer
 
         private static var currentUserVersion: Int32 {
-            Int32(320 + ClipboardImageTextRecognition.version)
+            Int32(330 + ClipboardImageTextRecognition.version)
         }
 
         func prepare() -> Bool {
@@ -140,11 +140,15 @@ extension ClipboardSQLite {
             if userVersion() == Self.currentUserVersion { return true }
             guard execute(Self.coreSchema), let tableInfo = itemsTableInfo() else { return false }
             let stackColumns = tableColumns("stacks")
+            let stackItemColumns = tableColumns("stack_items")
             let hadItemsFTS = tableExists("items_fts")
             let hadImageOCRFTS = tableExists("image_ocr_fts")
             return ClipboardSQLite.transaction(in: database) {
                 if !stackColumns.contains("color") {
                     guard execute("ALTER TABLE stacks ADD COLUMN color TEXT") else { return false }
+                }
+                if !stackItemColumns.contains("added_at") {
+                    guard execute("ALTER TABLE stack_items ADD COLUMN added_at REAL") else { return false }
                 }
                 let definitions = [
                     ("first_copied_at", "REAL"), ("copy_count", "INTEGER NOT NULL DEFAULT 1"),
@@ -156,6 +160,9 @@ extension ClipboardSQLite {
                 }
                 guard execute("""
                     UPDATE items SET first_copied_at = created_at WHERE first_copied_at IS NULL;
+                    UPDATE stack_items
+                    SET added_at = (SELECT created_at FROM items WHERE items.id = stack_items.item_id)
+                    WHERE added_at IS NULL;
                     UPDATE items SET ocr_status = NULL, ocr_version = NULL, ocr_attempts = 0
                     WHERE \(ClipboardSQLite.imageBackedPredicate)
                       AND ocr_version IS NOT NULL
@@ -333,7 +340,8 @@ extension ClipboardSQLite {
               ON CONFLICT(id) DO NOTHING;
             CREATE TABLE IF NOT EXISTS stack_items(
               item_id TEXT NOT NULL UNIQUE,
-              stack_id TEXT NOT NULL
+              stack_id TEXT NOT NULL,
+              added_at REAL
             );
             CREATE INDEX IF NOT EXISTS stack_items_stack_id
               ON stack_items(stack_id, item_id);

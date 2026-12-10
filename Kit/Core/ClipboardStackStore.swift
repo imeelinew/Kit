@@ -11,13 +11,18 @@ extension ClipboardStore {
         return stacks.first { $0.id == stackID }
     }
 
-    /// Moves an item into `stackID`, leaving any stack it was in before.
+    /// Moves an item into `stackID`, leaving any stack it was in before, and records `added_at`
+    /// so freshly added items immediately surface first inside that stack without disturbing
+    /// chronological Clipboard history.
     @discardableResult
-    func assign(_ itemID: ClipboardItem.ID, to stackID: ClipboardStack.ID) -> Bool {
+    func assign(
+        _ itemID: ClipboardItem.ID, to stackID: ClipboardStack.ID, at date: Date = Date()
+    ) -> Bool {
         guard stacks.contains(where: { $0.id == stackID }) else { return false }
         guard stackMembership[itemID] != stackID else { return false }
-        guard writeMembership(itemID, stackID: stackID) else { return false }
+        guard writeMembership(itemID, stackID: stackID, addedAt: date) else { return false }
         stackMembership[itemID] = stackID
+        stackAddedAt[itemID] = date
         recordStackAddition(to: stackID)
         bumpStackMembershipVersion()
         revision &+= 1
@@ -28,6 +33,7 @@ extension ClipboardStore {
         guard stackMembership[itemID] != nil else { return true }
         guard deleteMembership(itemID) else { return false }
         stackMembership.removeValue(forKey: itemID)
+        stackAddedAt.removeValue(forKey: itemID)
         bumpStackMembershipVersion()
         revision &+= 1
         return true
@@ -102,7 +108,9 @@ extension ClipboardStore {
         if deletedEntry?.stackID == id { discardDeletion() }
         clearStackIndicator(id)
         stacks.removeAll { $0.id == id }
+        let removedIDs = Set(stackMembership.compactMap { $0.value == id ? $0.key : nil })
         stackMembership = stackMembership.filter { $0.value != id }
+        for itemID in removedIDs { stackAddedAt.removeValue(forKey: itemID) }
         bumpStackMembershipVersion()
         let remaining = items.filter { !contents.itemIDs.contains($0.id) }
         if remaining.count != items.count {
@@ -155,6 +163,7 @@ extension ClipboardStore {
     func loadStackState() {
         var loadedStacks: [ClipboardStack] = []
         stackMembership = [:]
+        stackAddedAt = [:]
         if let stmt = prepare("SELECT id, name, color FROM stacks ORDER BY position, rowid") {
             var customIndex = 0
             while sqlite3_step(stmt) == SQLITE_ROW {
@@ -182,7 +191,7 @@ extension ClipboardStore {
         ClipboardSQLite.execute(
             "DELETE FROM stack_items WHERE NOT EXISTS (SELECT 1 FROM items WHERE items.id = stack_items.item_id)",
             in: db)
-        if let stmt = prepare("SELECT item_id, stack_id FROM stack_items") {
+        if let stmt = prepare("SELECT item_id, stack_id, added_at FROM stack_items") {
             let known = Set(stacks.map(\.id))
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let itemString = ClipboardSQLite.columnString(stmt, 0),
@@ -192,15 +201,19 @@ extension ClipboardStore {
                     known.contains(stackID)
                 else { continue }
                 stackMembership[itemID] = stackID
+                if sqlite3_column_type(stmt, 2) != SQLITE_NULL {
+                    stackAddedAt[itemID] = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
+                }
             }
             sqlite3_finalize(stmt)
         }
     }
 
-    func writeMembership(_ itemID: ClipboardItem.ID, stackID: ClipboardStack.ID) -> Bool {
+    func writeMembership(_ itemID: ClipboardItem.ID, stackID: ClipboardStack.ID, addedAt: Date) -> Bool {
         guard let stmt = upsertMembershipStmt else { return false }
         ClipboardSQLite.bindText(itemID.uuidString, to: stmt, at: 1)
         ClipboardSQLite.bindText(stackID.uuidString, to: stmt, at: 2)
+        ClipboardSQLite.bindDouble(addedAt.timeIntervalSince1970, to: stmt, at: 3)
         return stepAndReset(stmt)
     }
 
