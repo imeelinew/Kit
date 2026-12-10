@@ -262,7 +262,7 @@ struct RootPaletteView: View {
                 unreadCount: vm.stackFilter != nil ? store.unreadCount(for: nil) : 0,
                 isBouncing: vm.bouncingTab == .clipboard,
                 leading: {
-                    Image(systemName: "clock.arrow.circlepath")
+                    Image(systemName: "tray")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(Color.primary)
                 },
