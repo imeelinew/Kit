@@ -18,10 +18,10 @@ struct ClipboardSettingsView: View {
     @State private var imageCountForRebuild = 0
 
     var body: some View {
-        SettingsPageScroll {
-            SettingsCardSection("System Clipboard") {
-                SettingsToggleRow(
-                    label: "Disable System Clipboard",
+        PreferencesForm {
+            Section("System Clipboard") {
+                Toggle(
+                    "Disable System Clipboard",
                     isOn: Binding(
                         get: { systemClipboardHistory.isDisabled },
                         set: { systemClipboardHistory.setDisabled($0) }
@@ -29,89 +29,62 @@ struct ClipboardSettingsView: View {
                 )
             }
 
-            SettingsCardSection("Disabled Applications") {
-                ForEach(Array(settings.clipboardDisabledApps.enumerated()), id: \.element) { index, bundleID in
-                    if index > 0 { SettingsCardDivider() }
+            Section("Disabled Applications") {
+                ForEach(settings.clipboardDisabledApps, id: \.self) { bundleID in
                     DisabledAppRow(bundleID: bundleID) {
                         settings.clipboardDisabledApps.removeAll { $0 == bundleID }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .frame(minHeight: 40)
                 }
 
-                if !settings.clipboardDisabledApps.isEmpty {
-                    SettingsCardDivider()
+                Button(action: addExcludedApp) {
+                    Label("Add Application…", systemImage: "plus")
                 }
-
-                HStack {
-                    Button(action: addExcludedApp) {
-                        Label("Add Application…", systemImage: "plus")
-                            .font(.system(size: 13))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.accentColor)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 38)
+                .buttonStyle(.borderless)
             }
 
-            SettingsCardSection("Clipboard History") {
-                SettingsToggleRow(
-                    label: "Update history after action",
-                    isOn: $settings.updateHistoryAfterAction
-                )
-                SettingsCardDivider()
-                SettingsRow(label: "Keep history for") {
-                    Picker("Keep history for", selection: Binding(
-                        get: { settings.clipboardRetention },
-                        set: { changeRetention(to: $0) }
-                    )) {
-                        ForEach(ClipboardRetention.allCases) { retention in
-                            Text(LocalizedStringKey(retention.title)).tag(retention)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                    .confirmationDialog(
-                        Text(verbatim: retentionConfirmationTitle),
-                        isPresented: $confirmingRetentionChange,
-                        titleVisibility: .visible,
-                        presenting: retentionConfirmation
-                    ) { confirmation in
-                        Button("Delete and Change", role: .destructive) {
-                            changeRetention(to: confirmation.retention, confirming: confirmation.impact)
-                        }
-                        Button("Cancel", role: .cancel) { retentionConfirmation = nil }
-                    } message: { confirmation in
-                        Text(verbatim: retentionConfirmationMessage(confirmation.impact))
-                    }
-                    .task(id: retentionConfirmation?.id) {
-                        guard retentionConfirmation != nil else { return }
-                        // Let the previous native sheet dismiss before presenting revised counts.
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        confirmingRetentionChange = true
+            Section("Clipboard History") {
+                Toggle("Update history after action", isOn: $settings.updateHistoryAfterAction)
+
+                Picker("Keep history for", selection: Binding(
+                    get: { settings.clipboardRetention },
+                    set: { changeRetention(to: $0) }
+                )) {
+                    ForEach(ClipboardRetention.allCases) { retention in
+                        Text(LocalizedStringKey(retention.title)).tag(retention)
                     }
                 }
-                SettingsCardDivider()
-                SettingsRow(label: "Clear history") {
+                .pickerStyle(.menu)
+                .confirmationDialog(
+                    Text(verbatim: retentionConfirmationTitle),
+                    isPresented: $confirmingRetentionChange,
+                    titleVisibility: .visible,
+                    presenting: retentionConfirmation
+                ) { confirmation in
+                    Button("Delete and Change", role: .destructive) {
+                        changeRetention(to: confirmation.retention, confirming: confirmation.impact)
+                    }
+                    Button("Cancel", role: .cancel) { retentionConfirmation = nil }
+                } message: { confirmation in
+                    Text(verbatim: retentionConfirmationMessage(confirmation.impact))
+                }
+                .task(id: retentionConfirmation?.id) {
+                    guard retentionConfirmation != nil else { return }
+                    // Let the previous native sheet dismiss before presenting revised counts.
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    confirmingRetentionChange = true
+                }
+
+                PreferencesRow(label: "Clear history") {
                     Button("Clear…", action: clearHistory)
                         .foregroundStyle(.red)
-                        .controlSize(.regular)
                 }
             }
 
-            SettingsCardSection("Image Text Recognition") {
-                SettingsToggleRow(
-                    label: "Search Text in Images",
-                    isOn: $settings.imageTextSearchEnabled
-                )
-                SettingsCardDivider()
-                SettingsRow(label: "Image Text Index") {
+            Section("Image Text Recognition") {
+                Toggle("Search Text in Images", isOn: $settings.imageTextSearchEnabled)
+
+                PreferencesRow(label: "Image Text Index") {
                     switch store.imageTextIndexState {
                     case .indexed:
                         Button("Clear…", action: clearImageTextIndex)

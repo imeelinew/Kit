@@ -1,139 +1,40 @@
 import AppKit
 import SwiftUI
 
-/// Modern macOS System Settings scrollable page container with grouped cards.
-struct SettingsPageScroll<Content: View>: View {
+/// Native macOS 27 Tahoe grouped settings form: inherits automatic Liquid Glass segmented controls,
+/// borderless circular-chevron menu pickers, switches, and grouped card chrome.
+struct PreferencesForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 22) {
-                content
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DisableScrollBounce().allowsHitTesting(false))
+        Form {
+            content
         }
+        .formStyle(.grouped)
+        .background(DisableScrollBounce().allowsHitTesting(false))
+        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .contentMargins(.top, 4, for: .scrollContent)
     }
 }
 
-/// Grouped rounded card matching macOS 26/27 System Settings.
-struct SettingsCardSection<Content: View>: View {
-    let title: LocalizedStringKey?
-    let footer: LocalizedStringKey?
-    @ViewBuilder var content: Content
-    @Environment(\.colorScheme) private var colorScheme
-
-    init(
-        _ title: LocalizedStringKey? = nil,
-        footer: LocalizedStringKey? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.footer = footer
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.leading, 4)
-            }
-
-            VStack(spacing: 0) {
-                content
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.03))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055),
-                        lineWidth: 0.5)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            if let footer {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 11))
-                    Text(footer)
-                        .font(.system(size: 11.5))
-                }
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-                .padding(.top, 1)
-            }
-        }
-    }
-}
-
-/// Hairline inset divider between rows inside a `SettingsCardSection`.
-struct SettingsCardDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.075))
-            .frame(height: 0.5)
-            .padding(.horizontal, 14)
-    }
-}
-
-/// Standard key-value row inside a `SettingsCardSection`.
-struct SettingsRow<Content: View>: View {
+struct PreferencesRow<Content: View>: View {
     let label: LocalizedStringKey
     var alignment: VerticalAlignment = .center
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(alignment: alignment, spacing: 14) {
-            Text(label)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
-            Spacer(minLength: 12)
-            content
+        if alignment == .top {
+            HStack(alignment: .top, spacing: 12) {
+                Text(label)
+                Spacer(minLength: 12)
+                content
+            }
+        } else {
+            LabeledContent(label) {
+                content
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 40)
     }
-}
-
-/// Standard toggle row inside a `SettingsCardSection`.
-struct SettingsToggleRow: View {
-    let label: LocalizedStringKey
-    @Binding var isOn: Bool
-    var disabled: Bool = false
-
-    var body: some View {
-        SettingsRow(label: label) {
-            Toggle(label, isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-        .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
-    }
-}
-
-/// Translucent macOS sidebar backdrop via native `NSVisualEffectView`.
-struct SettingsSidebarBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 /// Visual thumbnail preview card for `AppAppearance` (Follow System / Light / Dark).
@@ -150,7 +51,7 @@ struct AppearanceSchemeCard: View {
                     miniWindowPreview
                         .padding(8)
                 }
-                .frame(width: 78, height: 54)
+                .frame(width: 80, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -204,9 +105,7 @@ struct AppearanceSchemeCard: View {
             ZStack {
                 miniWindow(isDark: false)
                 miniWindow(isDark: true)
-                    .mask(
-                        DiagonalBottomRightTriangle()
-                    )
+                    .mask(DiagonalBottomRightTriangle())
             }
         }
     }
@@ -218,7 +117,6 @@ struct AppearanceSchemeCard: View {
         let border = isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
 
         return VStack(spacing: 0) {
-            // Mini title bar with traffic lights
             HStack(spacing: 3) {
                 Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 4.5, height: 4.5)
                 Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 4.5, height: 4.5)
@@ -229,7 +127,6 @@ struct AppearanceSchemeCard: View {
             .frame(height: 11)
             .background(chromeBg)
 
-            // Mini window body with two content cards
             VStack(spacing: 3) {
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(paneFill)

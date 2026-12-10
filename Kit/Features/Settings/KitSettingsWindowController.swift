@@ -44,7 +44,6 @@ final class KitSettingsWindowController {
     private let navigation = SettingsNavigationModel()
     private var window: NSWindow?
     private var closeObserver: NSObjectProtocol?
-    private var commandWCloseView: CommandWCloseView?
 
     init(core: AppCore, activationPolicy: ActivationPolicyCoordinator) {
         self.core = core
@@ -71,35 +70,30 @@ final class KitSettingsWindowController {
     }
 
     private func makeWindow() {
-        let initialSize = NSSize(width: 740, height: 540)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 660, height: 440)
-        window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
-        window.isReleasedWhenClosed = false
-        window.backgroundColor = .windowBackgroundColor
-
         let root = KitSettingsRootView(
             navigation: navigation,
             core: core,
             settings: core.settings
         )
-        let hosting = NSHostingView(rootView: root)
-        hosting.frame = NSRect(origin: .zero, size: initialSize)
-        hosting.autoresizingMask = [.width, .height]
-        window.contentView = hosting
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = []
 
-        if !window.setFrameUsingName("KitSettingsWindow") {
+        // Hosting SwiftUI NavigationSplitView + .toolbar inside NSHostingController as
+        // contentViewController enables authentic macOS 27 Tahoe window chrome: taller inset
+        // traffic lights, floating Liquid Glass sidebar, and native Liquid Glass toolbar pills.
+        let window = KitSettingsWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.titleVisibility = .visible
+        window.setContentSize(NSSize(width: 740, height: 540))
+        window.minSize = NSSize(width: 660, height: 460)
+        window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
+        window.isReleasedWhenClosed = false
+
+        if !window.setFrameUsingName("KitSettingsWindowV2") {
             window.center()
         }
-        window.setFrameAutosaveName("KitSettingsWindow")
+        window.setFrameAutosaveName("KitSettingsWindowV2")
 
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
@@ -110,20 +104,11 @@ final class KitSettingsWindowController {
                 self?.activationPolicy.release("settings")
             }
         }
-        installCommandWCloseView(on: window)
         self.window = window
-    }
-
-    private func installCommandWCloseView(on window: NSWindow) {
-        guard let content = window.contentView else { return }
-        let view = CommandWCloseView(frame: content.bounds)
-        view.autoresizingMask = [.width, .height]
-        content.addSubview(view)
-        commandWCloseView = view
     }
 }
 
-// MARK: - Two-Column macOS System Settings Shell
+// MARK: - Native macOS 27 NavigationSplitView Settings Shell
 
 private struct KitSettingsRootView: View {
     @Bindable var navigation: SettingsNavigationModel
@@ -133,20 +118,36 @@ private struct KitSettingsRootView: View {
     var body: some View {
         let locale = settings.language.locale
 
-        return HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebar(locale: locale)
-                .frame(width: 216)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 0.5)
-                .ignoresSafeArea()
-
-            detailPane(locale: locale)
+                .navigationSplitViewColumnWidth(min: 204, ideal: 216, max: 244)
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .navigationTitle(
+                    AppLocalization.string(navigation.selectedTab.localizationKey, locale: locale)
+                )
+                .toolbar {
+                    ToolbarItemGroup(placement: .navigation) {
+                        Button {
+                            navigation.goBack()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(!navigation.canGoBack)
+                        .accessibilityLabel(Text("Back"))
+
+                        Button {
+                            navigation.goForward()
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(!navigation.canGoForward)
+                    }
+                }
         }
-        .ignoresSafeArea(.all, edges: .top)
+        .navigationSplitViewStyle(.balanced)
         .environment(\.locale, locale)
     }
 
@@ -163,10 +164,7 @@ private struct KitSettingsRootView: View {
         let secondaryTabs = matchedTabs.filter { $0.tab.isSecondaryGroup }
 
         return VStack(spacing: 0) {
-            // Clearance for native window traffic lights
-            Spacer().frame(height: 46)
-
-            // Search Settings input
+            // Search Settings field directly under the native sidebar toolbar inset
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12.5, weight: .medium))
@@ -186,17 +184,18 @@ private struct KitSettingsRootView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .frame(height: 28)
             .background(
                 Capsule(style: .continuous)
                     .fill(Color.primary.opacity(0.065))
             )
             .padding(.horizontal, 12)
+            .padding(.top, 4)
             .padding(.bottom, 12)
 
             if matchedTabs.isEmpty {
-                VStack(spacing: 6) {
+                VStack {
                     Text("No matching settings")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -236,77 +235,31 @@ private struct KitSettingsRootView: View {
                 }
             }
         }
-        .background(SettingsSidebarBackdrop())
     }
 
-    // MARK: - Detail Pane
+    // MARK: - Active Detail Page
 
-    private func detailPane(locale: Locale) -> some View {
-        VStack(spacing: 0) {
-            // Top bar: Back/Forward glass pill + Bold page title
-            HStack(spacing: 12) {
-                HStack(spacing: 0) {
-                    Button(action: { navigation.goBack() }) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(navigation.canGoBack ? Color.primary : Color.primary.opacity(0.28))
-                            .frame(width: 30, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!navigation.canGoBack)
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.12))
-                        .frame(width: 0.5, height: 15)
-
-                    Button(action: { navigation.goForward() }) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(navigation.canGoForward ? Color.primary : Color.primary.opacity(0.28))
-                            .frame(width: 30, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!navigation.canGoForward)
-                }
-                .padding(.horizontal, 2)
-                .frame(height: 30)
-                .glassEffect(.regular, in: Capsule())
-
-                Text(AppLocalization.string(navigation.selectedTab.localizationKey, locale: locale))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Spacer()
+    @ViewBuilder
+    private var detailContent: some View {
+        switch navigation.selectedTab {
+        case .general:
+            GeneralSettingsView(settings: settings, updateService: core.updateService)
+        case .appearance:
+            AppearanceSettingsView(settings: settings)
+        case .clipboard:
+            ClipboardSettingsView(
+                settings: settings,
+                store: core.clipboardStore,
+                systemClipboardHistory: core.systemClipboardHistory
+            )
+        case .sound:
+            SoundSettingsView(settings: settings) {
+                core.previewCopySound()
             }
-            .padding(.horizontal, 24)
-            .frame(height: 56)
-
-            // Active page content
-            Group {
-                switch navigation.selectedTab {
-                case .general:
-                    GeneralSettingsView(settings: settings, updateService: core.updateService)
-                case .appearance:
-                    AppearanceSettingsView(settings: settings)
-                case .clipboard:
-                    ClipboardSettingsView(
-                        settings: settings,
-                        store: core.clipboardStore,
-                        systemClipboardHistory: core.systemClipboardHistory
-                    )
-                case .sound:
-                    SoundSettingsView(settings: settings) {
-                        core.previewCopySound()
-                    }
-                case .shortcuts:
-                    ShortcutsSettingsView()
-                case .about:
-                    AboutSettingsView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .shortcuts:
+            ShortcutsSettingsView()
+        case .about:
+            AboutSettingsView()
         }
     }
 }
@@ -317,7 +270,6 @@ private struct SidebarTabRow: View {
     let subtitle: String?
     let isSelected: Bool
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
@@ -358,35 +310,30 @@ private struct SidebarTabRow: View {
             .frame(minHeight: 32)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Color.primary.opacity(0.085)
-                            : (hovered ? Color.primary.opacity(0.04) : Color.clear)
-                    )
+                    .fill(isSelected ? Color.primary.opacity(0.085) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
     }
 }
 
-private final class CommandWCloseView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
+private final class KitSettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard modifiers == .command, event.keyCode == UInt16(kVK_ANSI_W) else {
-            return super.performKeyEquivalent(with: event)
+        if modifiers == .command, event.keyCode == UInt16(kVK_ANSI_W) {
+            var responder: NSResponder? = firstResponder
+            while let current = responder {
+                if current is KeyboardShortcuts.RecorderCocoa
+                    || current is LocalShortcutRecorderCocoa
+                {
+                    return false
+                }
+                responder = current.nextResponder
+            }
+            performClose(nil)
+            return true
         }
-        var responder: NSResponder? = window?.firstResponder
-        while let current = responder {
-            if current is KeyboardShortcuts.RecorderCocoa
-                || current is LocalShortcutRecorderCocoa
-            { return false }
-            responder = current.nextResponder
-        }
-        window?.performClose(nil)
-        return true
+        return super.performKeyEquivalent(with: event)
     }
 }
