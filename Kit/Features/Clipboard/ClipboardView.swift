@@ -2,765 +2,740 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-struct ClipboardList: NSViewRepresentable {
+/// Horizontal Paste-style clipboard card shelf backed by native `NSCollectionView` for instant
+/// cold opens, cell reuse, horizontal thumbnail prefetching, and smooth wheel/trackpad scrolling.
+struct ClipboardCardShelf: NSViewRepresentable {
     let results: [ClipboardItem]
     let resultsGeneration: UInt64
     var resultsKindFilter: ClipboardKindFilter = .all
     var resultsStackFilter: ClipboardStack.ID? = nil
+    var activeStackColor: ClipboardStackColor? = nil
     var resultsStackAdvances: Bool = true
     let hasMoreResults: Bool
     let selectedID: ClipboardItem.ID?
+    let selectedIDs: Set<ClipboardItem.ID>
+    let commandHeld: Bool
+    let holdToPaste: Bool
+    let pasteFlashEvent: PaletteViewModel.PasteFlashEvent?
     let query: String
-    /// Changes only when the list should scroll (keyboard nav / reset), so mouse selection never yanks the scroll position.
     let scroll: ScrollIntent
     let interactionEnabled: Bool
     let store: ClipboardStore
     let onSelect: (ClipboardItem) -> Void
-    let onActivate: (ClipboardItem) -> Void
-    let onActions: (ClipboardItem) -> Void
+    let onToggleSelect: (ClipboardItem) -> Void
+    let onExtendSelect: (ClipboardItem) -> Void
+    let onActivate: (ClipboardItem, Bool) -> Void
+    let onActions: (ClipboardItem, CGPoint) -> Void
+    let onSelectedFrameChange: (CGRect) -> Void
+    let onRegisterSnapshotProvider: (((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void
+    let onExternalDragCompleted: ([ClipboardItem.ID]) -> Void
     let onLoadMore: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> ClipboardTableScrollView {
+    func makeNSView(context: Context) -> ClipboardShelfScrollView {
         context.coordinator.makeScrollView()
     }
 
-    static func dismantleNSView(_ nsView: ClipboardTableScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: ClipboardShelfScrollView, coordinator: Coordinator) {
         coordinator.stop()
     }
 
-    func updateNSView(_ scrollView: ClipboardTableScrollView, context: Context) {
+    func updateNSView(_ scrollView: ClipboardShelfScrollView, context: Context) {
         context.coordinator.update(
             results: results,
             resultsGeneration: resultsGeneration,
             resultsKindFilter: resultsKindFilter,
             resultsStackFilter: resultsStackFilter,
+            activeStackColor: activeStackColor,
             resultsStackAdvances: resultsStackAdvances,
             hasMoreResults: hasMoreResults,
             selectedID: selectedID,
+            selectedIDs: selectedIDs,
+            commandHeld: commandHeld,
+            holdToPaste: holdToPaste,
+            pasteFlashEvent: pasteFlashEvent,
             query: query,
             scroll: scroll,
             interactionEnabled: interactionEnabled,
             locale: context.environment.locale,
             store: store,
             onSelect: onSelect,
+            onToggleSelect: onToggleSelect,
+            onExtendSelect: onExtendSelect,
             onActivate: onActivate,
             onActions: onActions,
+            onSelectedFrameChange: onSelectedFrameChange,
+            onRegisterSnapshotProvider: onRegisterSnapshotProvider,
+            onExternalDragCompleted: onExternalDragCompleted,
             onLoadMore: onLoadMore
         )
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        private var rows: [ClipboardTableRow] = []
-        private var itemRowIndex: [ClipboardItem.ID: Int] = [:]
-        private var rowHeights: [CGFloat] = []
-        private var missingFileIDs: Set<ClipboardItem.ID> = []
+    final class Coordinator: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
+        private var items: [ClipboardItem] = []
+        private var itemIndexByID: [ClipboardItem.ID: Int] = [:]
         private var selectedID: ClipboardItem.ID?
+        private var selectedIDs: Set<ClipboardItem.ID> = []
+        private var commandHeld = false
         private var query = ""
         private var locale = Locale.current
+        private var activeStackColor: ClipboardStackColor?
         private weak var store: ClipboardStore?
         private var onSelect: ((ClipboardItem) -> Void)?
-        private var lastResultsKindFilter: ClipboardKindFilter?
-        private var lastResultsStackFilter: ClipboardStack.ID?
-        private var onActivate: ((ClipboardItem) -> Void)?
-        private var onActions: ((ClipboardItem) -> Void)?
+        private var onToggleSelect: ((ClipboardItem) -> Void)?
+        private var onExtendSelect: ((ClipboardItem) -> Void)?
+        private var onActivate: ((ClipboardItem, Bool) -> Void)?
+        private var onActions: ((ClipboardItem, CGPoint) -> Void)?
+        private var onSelectedFrameChange: ((CGRect) -> Void)?
+        private var onRegisterSnapshotProvider: ((((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void)?
+        private var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
         private var onLoadMore: (() -> Void)?
+
+        private weak var hostedScrollView: ClipboardShelfScrollView?
         private var boundsToken: NotificationToken?
         private var fileDidChangeToken: NotificationToken?
-        private var fileStatusRefreshTask: Task<Void, Never>?
-        private weak var hostedScrollView: ClipboardTableScrollView?
+        private var lastResultsGeneration: UInt64?
+        private var lastKindFilter: ClipboardKindFilter?
+        private var lastStackFilter: ClipboardStack.ID?
+        private var lastStackColor: ClipboardStackColor?
+        private var lastPasteFlashNonce: UInt64?
         private var lastScroll: ScrollIntent?
-        private var pendingScrollApply: DispatchWorkItem?
-        private var applyingSelection = false
-        private var lastGeometry = ClipboardTableGeometry()
-        private var lastBoundsOrigin: NSPoint?
+        private var lastReportedFrame: CGRect = .zero
+        private var lastBoundsOriginX: CGFloat = 0
+        private var scrollingRight = true
         private let thumbnailPrefetcher = ImageThumbnail.RowPrefetcher()
         private var thumbnailPrefetchQueued = false
         private var thumbnailPrefetchStopped = false
-        private var scrollingDown = true
-        private var lastResultsGeneration: UInt64?
-        private var queryChangedSinceResults = false
-        private var lastHasMoreResults = false
-        private var hasLaidOut = false
-        private var pendingCascade: Bool?
-        private var hapticRow = -1
-        private var suppressScrollHaptics = false
-        private var dateGrouping = ClipboardDateGrouping.current
-        private var dateRefresh: ClipboardDateRefresh?
 
-        private let itemIdentifier = NSUserInterfaceItemIdentifier("ClipboardItemCell")
-        private let headerIdentifier = NSUserInterfaceItemIdentifier("ClipboardHeaderCell")
+        private var collectionView: ClipboardShelfCollectionView? {
+            hostedScrollView?.documentView as? ClipboardShelfCollectionView
+        }
 
-        func makeScrollView() -> ClipboardTableScrollView {
-            let tableView = ClipboardTableView()
-            tableView.headerView = nil
-            tableView.backgroundColor = .clear
-            tableView.usesAlternatingRowBackgroundColors = false
-            tableView.style = .plain
-            tableView.rowSizeStyle = .custom
-            tableView.gridStyleMask = []
-            tableView.intercellSpacing = .zero
-            tableView.selectionHighlightStyle = .none
-            tableView.allowsMultipleSelection = false
-            tableView.allowsEmptySelection = false
-            tableView.focusRingType = .none
-            tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-            tableView.dataSource = self
-            tableView.delegate = self
-            tableView.onClick = { [weak self] id, wasSelected in
-                self?.clicked(id, wasSelected: wasSelected)
+        func makeScrollView() -> ClipboardShelfScrollView {
+            let layout = NSCollectionViewFlowLayout()
+            layout.scrollDirection = .horizontal
+            let pad = Theme.Size.cardOuterPadding
+            layout.itemSize = NSSize(
+                width: Theme.Size.cardWidth + pad * 2,
+                height: Theme.Size.cardHeight + pad * 2)
+            layout.minimumLineSpacing = Theme.Size.cardSpacing
+            layout.minimumInteritemSpacing = 0
+            layout.sectionInset = NSEdgeInsets(top: 7, left: 15, bottom: 15, right: 15)
+
+            let collectionView = ClipboardShelfCollectionView()
+            collectionView.collectionViewLayout = layout
+            collectionView.backgroundColors = [.clear]
+            collectionView.isSelectable = false
+            collectionView.allowsMultipleSelection = false
+            collectionView.register(
+                ClipboardCardItem.self,
+                forItemWithIdentifier: ClipboardCardItem.reuseIdentifier)
+            collectionView.dataSource = self
+            collectionView.delegate = self
+
+            collectionView.onClickIndex = { [weak self] index, clickCount, wasAlreadySingleSelected in
+                self?.handleClick(
+                    at: index, clickCount: clickCount,
+                    wasAlreadySingleSelected: wasAlreadySingleSelected)
             }
-            tableView.onRightClick = { [weak self] row in self?.rightClicked(row) }
-            tableView.itemIDAtRow = { [weak self] row in
-                guard let self, self.rows.indices.contains(row),
-                    case .item(let item) = self.rows[row] else { return nil }
-                return item.id
+            collectionView.onSelectIndex = { [weak self] index in
+                self?.handleSelectOnly(at: index)
+            }
+            collectionView.onCommandClickIndex = { [weak self] index in
+                self?.handleCommandClick(at: index)
+            }
+            collectionView.onShiftClickIndex = { [weak self] index in
+                self?.handleShiftClick(at: index)
+            }
+            collectionView.selectionStateForIndex = { [weak self] index in
+                guard let self, self.items.indices.contains(index) else { return (false, 0) }
+                let id = self.items[index].id
+                return (self.selectedIDs.contains(id), self.selectedIDs.count)
+            }
+            collectionView.onHoldActivateIndex = { [weak self] index in
+                self?.handleHoldActivate(at: index)
+            }
+            collectionView.onRightClickIndex = { [weak self] index, windowPoint in
+                self?.handleRightClick(at: index, windowPoint: windowPoint)
+            }
+            collectionView.dragPayloadForIndex = { [weak self] index in
+                self?.makeDragPayload(at: index)
+            }
+            collectionView.onExternalDragCompleted = { [weak self] itemIDs in
+                self?.onExternalDragCompleted?(itemIDs)
             }
 
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Clipboard"))
-            column.resizingMask = .autoresizingMask
-            tableView.addTableColumn(column)
+            let scrollView = ClipboardShelfScrollView()
+            scrollView.drawsBackground = false
+            scrollView.verticalScrollElasticity = .none
+            scrollView.horizontalScrollElasticity = .allowed
+            // Attach documentView BEFORE disabling scrollers: NSCollectionViewFlowLayout(.horizontal)
+            // re-enables hasHorizontalScroller when attached to an NSScrollView.
+            scrollView.documentView = collectionView
+            scrollView.scrollerStyle = .overlay
+            scrollView.autohidesScrollers = true
+            scrollView.hasVerticalScroller = false
+            scrollView.hasHorizontalScroller = false
+            scrollView.verticalScroller = nil
+            scrollView.horizontalScroller = nil
+            scrollView.contentView.postsBoundsChangedNotifications = true
 
-            let scrollView = ClipboardTableScrollView()
-            scrollView.edgeDissolve = .topAndBottom(12)
-            scrollView.horizontalScrollElasticity = .none
-            scrollView.contentInsets = NSEdgeInsets(
-                top: Theme.Spacing.xs, left: 0, bottom: Theme.Spacing.md, right: 0)
-            scrollView.installDocumentView(tableView)
-            scrollView.onGeometryChange = { [weak self] scrolling in
-                self?.reportGeometry(scrolling: scrolling)
-            }
-            let token = NotificationCenter.default.addObserver(
+            let boundsObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
                 object: scrollView.contentView, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.boundsChanged(scrollView.contentView.bounds.origin) }
+                MainActor.assumeIsolated { self?.boundsChanged() }
             }
-            boundsToken = NotificationToken(token, center: .default)
-            installFileChangeObserver()
+            boundsToken = NotificationToken(boundsObserver, center: .default)
+
+            let fileObserver = NotificationCenter.default.addObserver(
+                forName: ImageThumbnail.fileDidChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshVisibleThumbnails() }
+            }
+            fileDidChangeToken = NotificationToken(fileObserver, center: .default)
 
             hostedScrollView = scrollView
-            let dateRefresh = ClipboardDateRefresh { [weak self] grouping in
-                self?.refreshDateGrouping(grouping)
-            }
-            self.dateRefresh = dateRefresh
-            dateRefresh.start()
             return scrollView
         }
 
         func update(
             results: [ClipboardItem], resultsGeneration: UInt64,
             resultsKindFilter: ClipboardKindFilter, resultsStackFilter: ClipboardStack.ID?,
-            resultsStackAdvances: Bool,
-            hasMoreResults: Bool,
-            selectedID: ClipboardItem.ID?, query: String,
+            activeStackColor: ClipboardStackColor?,
+            resultsStackAdvances: Bool, hasMoreResults: Bool,
+            selectedID: ClipboardItem.ID?, selectedIDs: Set<ClipboardItem.ID>,
+            commandHeld: Bool, holdToPaste: Bool,
+            pasteFlashEvent: PaletteViewModel.PasteFlashEvent?,
+            query: String,
             scroll: ScrollIntent, interactionEnabled: Bool, locale: Locale, store: ClipboardStore,
             onSelect: @escaping (ClipboardItem) -> Void,
-            onActivate: @escaping (ClipboardItem) -> Void,
-            onActions: @escaping (ClipboardItem) -> Void,
+            onToggleSelect: @escaping (ClipboardItem) -> Void,
+            onExtendSelect: @escaping (ClipboardItem) -> Void,
+            onActivate: @escaping (ClipboardItem, Bool) -> Void,
+            onActions: @escaping (ClipboardItem, CGPoint) -> Void,
+            onSelectedFrameChange: @escaping (CGRect) -> Void,
+            onRegisterSnapshotProvider: @escaping (((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?) -> Void,
+            onExternalDragCompleted: @escaping ([ClipboardItem.ID]) -> Void,
             onLoadMore: @escaping () -> Void
         ) {
-            guard let tableView = tableView else { return }
-            if !interactionEnabled { tableView.interactionEnabled = false }
+            guard let collectionView else { return }
             self.store = store
             self.onSelect = onSelect
+            self.onToggleSelect = onToggleSelect
+            self.onExtendSelect = onExtendSelect
             self.onActivate = onActivate
             self.onActions = onActions
+            self.onSelectedFrameChange = onSelectedFrameChange
+            self.onRegisterSnapshotProvider = onRegisterSnapshotProvider
+            self.onExternalDragCompleted = onExternalDragCompleted
             self.onLoadMore = onLoadMore
+            onRegisterSnapshotProvider { [weak self] itemID in
+                self?.snapshotAndFrame(for: itemID)
+            }
+            collectionView.interactionEnabled = interactionEnabled
+            collectionView.holdToPaste = holdToPaste
+            if !interactionEnabled || !holdToPaste {
+                collectionView.cancelActiveHold()
+            }
 
             let resultsChanged = lastResultsGeneration != resultsGeneration
-            let grouping = ClipboardDateGrouping.current
-            let dateChanged = self.dateGrouping != grouping
-            let viewport = dateChanged && lastScroll == scroll ? captureViewport(in: tableView) : nil
-            self.dateGrouping = grouping
-            let contentChanged = resultsChanged
-                || lastHasMoreResults != hasMoreResults || dateChanged
-            let appearanceChanged = self.query != query || self.locale != locale || dateChanged
-            if self.query != query { queryChangedSinceResults = true }
-            let filterChanged = lastResultsKindFilter != nil
-                && (lastResultsKindFilter != resultsKindFilter
-                    || lastResultsStackFilter != resultsStackFilter)
-            let filterAdvances: Bool = {
-                if let previous = lastResultsKindFilter, previous != resultsKindFilter,
-                    let from = ClipboardKindFilter.allCases.firstIndex(of: previous),
-                    let to = ClipboardKindFilter.allCases.firstIndex(of: resultsKindFilter)
-                {
-                    return to > from
-                }
-                if lastResultsStackFilter != resultsStackFilter {
-                    return resultsStackAdvances
-                }
-                return true
-            }()
-            let previousRows = rows
-            if contentChanged {
-                lastResultsKindFilter = resultsKindFilter
-                lastResultsStackFilter = resultsStackFilter
-                rebuildRows(results, hasMoreResults: hasMoreResults)
-                lastResultsGeneration = resultsGeneration
-                lastHasMoreResults = hasMoreResults
-            }
+            let stackColorChanged = lastStackColor != activeStackColor
+            let queryChanged = self.query != query
+            let appearanceChanged = queryChanged || self.locale != locale || stackColorChanged
+            let filterChanged = lastKindFilter != nil
+                && (lastKindFilter != resultsKindFilter || lastStackFilter != resultsStackFilter)
+            let selectionChanged = self.selectedID != selectedID || self.selectedIDs != selectedIDs
+            let commandChanged = self.commandHeld != commandHeld
+
             self.query = query
             self.locale = locale
-            let selectionChanged = self.selectedID != selectedID
+            self.activeStackColor = activeStackColor
             self.selectedID = selectedID
+            self.selectedIDs = selectedIDs
+            self.commandHeld = commandHeld
 
-            let wasApplyingSelection = applyingSelection
-            var animatedRows = false
-            var cascadeAdvancing: Bool?
-            if contentChanged {
-                tableView.clearHover()
-                applyingSelection = true
-                if filterChanged {
-                    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                        cascadeAdvancing = filterAdvances
-                    }
-                    tableView.reloadData()
-                } else if dateChanged {
-                    if !Self.rowsMatch(previousRows, rows) { tableView.reloadData() }
-                } else {
-                    animatedRows = updateRows(
-                        from: previousRows, in: tableView,
-                        animate: !appearanceChanged && !queryChangedSinceResults
-                            && (lastScroll == scroll || scroll.kind == .follow)
-                            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            if resultsChanged {
+                let previousItems = items
+                items = results
+                itemIndexByID.removeAll(keepingCapacity: true)
+                for (index, item) in results.enumerated() {
+                    itemIndexByID[item.id] = index
                 }
-                if appearanceChanged { updateVisibleText(in: tableView) }
+                lastResultsGeneration = resultsGeneration
+                lastKindFilter = resultsKindFilter
+                lastStackFilter = resultsStackFilter
+                lastStackColor = activeStackColor
+                collectionView.clearHover()
+
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let canAnimateIncremental = !filterChanged && !queryChanged
+                    && !previousItems.isEmpty && !results.isEmpty
+                    && collectionView.window?.isVisible == true && !reduceMotion
+                if canAnimateIncremental && applyIncrementalUpdate(
+                    from: previousItems, to: results, in: collectionView)
+                {
+                    // Animated batch insert/remove pushed existing cards cleanly sideways.
+                } else {
+                    collectionView.reloadData()
+                    if filterChanged && !reduceMotion {
+                        cascadeVisibleCards(in: collectionView, advancing: resultsStackAdvances)
+                    }
+                }
+                queueThumbnailPrefetch()
             } else if appearanceChanged {
-                updateVisibleText(in: tableView)
+                lastStackColor = activeStackColor
+                reconfigureVisibleCards(in: collectionView)
+            } else {
+                if selectionChanged {
+                    updateVisibleSelection(in: collectionView)
+                }
+                if commandChanged {
+                    updateVisibleCommandBadges(in: collectionView, animated: true)
+                }
             }
-            // Input/highlights arrive before asynchronous search results. Pagination-only
-            // updates must not consume this flag and let the later results slide the rows.
-            if resultsChanged { queryChangedSinceResults = false }
-            if selectionChanged || contentChanged { applySelection(selectedID, to: tableView) }
-            applyingSelection = wasApplyingSelection
-            if let viewport { restoreViewport(viewport, in: tableView) }
+
+            if let pasteFlashEvent, lastPasteFlashNonce != pasteFlashEvent.nonce {
+                lastPasteFlashNonce = pasteFlashEvent.nonce
+                for itemID in pasteFlashEvent.itemIDs {
+                    if let index = itemIndexByID[itemID],
+                        let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
+                    {
+                        cardItem.cardView.flashPasteConfirmation()
+                    }
+                }
+            } else if pasteFlashEvent == nil {
+                lastPasteFlashNonce = nil
+            }
 
             if lastScroll != scroll {
                 lastScroll = scroll
-                // Scrolling while row frames still animate leaves the animating rows offset
-                // from their logical positions, so a scroll paired with an animated edit
-                // waits for the animation; rapid undos replace the pending scroll.
-                pendingScrollApply?.cancel()
-                if animatedRows {
-                    let work = DispatchWorkItem { [weak self] in
-                        guard let self, let tableView = self.tableView else { return }
-                        self.apply(scroll, selectedID: self.selectedID, to: tableView)
-                    }
-                    pendingScrollApply = work
-                    DispatchQueue.main.asyncAfter(
-                        deadline: .now() + Theme.Motion.contentDuration + 0.05, execute: work)
-                } else {
-                    apply(scroll, selectedID: selectedID, to: tableView)
-                }
+                applyScroll(scroll, selectedID: selectedID, in: collectionView)
             }
-            tableView.interactionEnabled = interactionEnabled
-            if contentChanged { queueThumbnailPrefetch() }
-            reportGeometry(scrolling: false)
-            if let cascadeAdvancing { cascadeVisibleRows(in: tableView, advancing: cascadeAdvancing) }
+
+            reportSelectedCardFrame(in: collectionView)
         }
 
-        /// Staggers the visible rows into place top to bottom on one shared spring.
-        private func cascadeVisibleRows(in tableView: ClipboardTableView, advancing: Bool) {
-            tableView.layoutSubtreeIfNeeded()
-            guard tableView.visibleRect.height > 0 else {
-                pendingCascade = advancing
-                return
-            }
-            pendingCascade = nil
-            let visible = tableView.rows(in: tableView.visibleRect)
-            guard visible.location != NSNotFound else { return }
-            let lift = Theme.Motion.cascadeOffset * (advancing ? 1 : -1)
-            var order = 0
-            for row in visible.location..<NSMaxRange(visible) {
-                guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: true) else {
-                    continue
-                }
-                rowView.wantsLayer = true
-                rowView.layoutSubtreeIfNeeded()
-                guard let layer = rowView.layer else { continue }
-                let step = min(order, Theme.Motion.cascadeMaxRows)
-                order += 1
-                // Rows deeper in the cascade travel slightly further for a natural wave.
-                Theme.Motion.rise(
-                    layer, lift: lift * (1 + CGFloat(step) * 0.05),
-                    scale: Theme.Motion.cascadeScale,
-                    delay: Double(step) * Theme.Motion.cascadeStagger)
-            }
-        }
-
-        private var tableView: ClipboardTableView? {
-            hostedScrollView?.documentView as? ClipboardTableView
-        }
-
-        private func rebuildRows(_ results: [ClipboardItem], hasMoreResults: Bool) {
-            rows = Self.makeRows(results, hasMoreResults: hasMoreResults, grouping: dateGrouping)
-            itemRowIndex.removeAll(keepingCapacity: true)
-            rowHeights = rows.enumerated().map { index, row in
-                switch row {
-                case .item(let item):
-                    itemRowIndex[item.id] = index
-                    return ClipboardItemCellView.rowHeight(
-                        for: item, fileMissing: missingFileIDs.contains(item.id))
-                case .header: return index == 0 ? 24 : 32
-                case .more: return 32
-                }
-            }
-        }
-
-        private struct ViewportAnchor {
-            let itemID: ClipboardItem.ID
-            let offset: CGFloat
-        }
-
-        private func captureViewport(in tableView: NSTableView) -> ViewportAnchor? {
-            let visible = tableView.rows(in: tableView.visibleRect)
-            guard visible.location != NSNotFound else { return nil }
-            for row in visible.location..<NSMaxRange(visible) {
-                guard rows.indices.contains(row), case .item(let item) = rows[row] else { continue }
-                return ViewportAnchor(itemID: item.id,
-                    offset: tableView.rect(ofRow: row).minY - tableView.visibleRect.minY)
-            }
-            return nil
-        }
-
-        private func restoreViewport(_ anchor: ViewportAnchor, in tableView: NSTableView) {
-            guard let row = itemRowIndex[anchor.itemID], let scrollView = tableView.enclosingScrollView else { return }
-            let wasSuppressing = suppressScrollHaptics
-            suppressScrollHaptics = true
-            defer { suppressScrollHaptics = wasSuppressing }
-            let clip = scrollView.contentView
-            // AppKit may expose intermediate row rects while it retiles after edits. Derive
-            // the final offset from the same heights supplied to its delegate instead.
-            let itemTop = (0..<row).reduce(CGFloat.zero) { $0 + rowHeight(at: $1) }
-            let contentHeight = (0..<rows.count).reduce(CGFloat.zero) { $0 + rowHeight(at: $1) }
-            let top = -scrollView.contentInsets.top
-            let bottom = max(top, contentHeight + scrollView.contentInsets.bottom - clip.bounds.height)
-            let offset = min(bottom, max(top, itemTop - anchor.offset))
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
-            scrollView.reflectScrolledClipView(clip)
-        }
-
-        private func refreshDateGrouping(_ grouping: ClipboardDateGrouping) {
-            guard grouping != dateGrouping, let tableView else { return }
-            let viewport = captureViewport(in: tableView)
-            let results = rows.compactMap { row -> ClipboardItem? in
-                guard case .item(let item) = row else { return nil }
-                return item
-            }
-            let previousRows = rows
-            let wasApplying = applyingSelection
-            applyingSelection = true
-            defer { applyingSelection = wasApplying }
-            tableView.clearHover()
-            dateGrouping = grouping
-            rebuildRows(results, hasMoreResults: lastHasMoreResults)
-            if !Self.rowsMatch(previousRows, rows) { tableView.reloadData() }
-            updateVisibleText(in: tableView)
-            applySelection(selectedID, to: tableView)
-            if let viewport { restoreViewport(viewport, in: tableView) }
-            reportGeometry(scrolling: false)
-        }
-
-        private static func rowDisplayMatches(_ lhs: ClipboardTableRow, _ rhs: ClipboardTableRow) -> Bool {
-            switch (lhs, rhs) {
-            case (.header(let a), .header(let b)): return a == b
-            case (.more, .more): return true
-            case (.item(let a), .item(let b)):
-                return a.id == b.id && a.kind == b.kind && a.customTitle == b.customTitle
-                    && a.lastCopiedAt == b.lastCopiedAt && a.copyCount == b.copyCount
-                    && a.fileIsImage == b.fileIsImage && a.imagePath == b.imagePath
-                    && a.fileURLs == b.fileURLs && a.text?.count == b.text?.count
-            default:
-                return false
-            }
-        }
-
-        private static func rowsMatch(_ lhs: [ClipboardTableRow], _ rhs: [ClipboardTableRow]) -> Bool {
-            lhs.count == rhs.count && zip(lhs, rhs).allSatisfy(rowDisplayMatches)
-        }
-
-        /// Returns whether the update ran as an animated row edit (callers must not scroll
-        /// the table until that animation has settled).
-        @discardableResult
-        private func updateRows(
-            from previousRows: [ClipboardTableRow], in tableView: ClipboardTableView,
-            animate: Bool
+        /// Animates small insertions/removals so newly copied items physically push existing cards
+        /// to the right ("挤出去") instead of snapping in place.
+        private func applyIncrementalUpdate(
+            from previous: [ClipboardItem], to current: [ClipboardItem],
+            in collectionView: ClipboardShelfCollectionView
         ) -> Bool {
-            guard !Self.rowsMatch(previousRows, rows) else { return false }
-            let difference = rows.map(\.id).difference(from: previousRows.map(\.id))
-            let oldRowsByID = Dictionary(uniqueKeysWithValues: previousRows.map { ($0.id, $0) })
-            let retainedContentUnchanged = rows.allSatisfy { row in
-                guard let oldRow = oldRowsByID[row.id] else { return true }
-                return Self.rowDisplayMatches(oldRow, row)
-            }
-            // Preserve retained cells for small edits even when row animation is disabled.
-            // Large replacements and page loads still reload immediately.
-            guard !previousRows.isEmpty, !rows.isEmpty,
-                !difference.isEmpty, difference.count <= 32, retainedContentUnchanged
-            else {
-                tableView.reloadData()
-                if animate {
-                    for (index, row) in rows.enumerated() {
-                        guard case .item(let item) = row,
-                            case .item(let old) = oldRowsByID[row.id],
-                            old.kind != item.kind,
-                            let cell = tableView.view(
-                                atColumn: 0, row: index, makeIfNecessary: false
-                            ) as? ClipboardItemCellView
-                        else { continue }
-                        cell.animateKindChange()
-                    }
-                }
-                return false
-            }
-            var removals = IndexSet()
-            var insertions = IndexSet()
-            for change in difference {
+            let diff = current.map(\.id).difference(from: previous.map(\.id))
+            guard !diff.isEmpty, diff.count <= 16 else { return false }
+
+            var removals = Set<IndexPath>()
+            var insertions = Set<IndexPath>()
+            for change in diff {
                 switch change {
-                case .remove(let index, _, _): removals.insert(index)
-                case .insert(let index, _, _): insertions.insert(index)
+                case .remove(let offset, _, _):
+                    removals.insert(IndexPath(item: offset, section: 0))
+                case .insert(let offset, _, _):
+                    insertions.insert(IndexPath(item: offset, section: 0))
                 }
             }
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = animate ? Theme.Motion.contentDuration : 0
-                context.timingFunction = Theme.Motion.springTiming
-                tableView.beginUpdates()
-                tableView.removeRows(
-                    at: removals, withAnimation: animate ? [.effectFade, .slideUp] : [])
-                tableView.insertRows(
-                    at: insertions, withAnimation: animate ? [.effectFade, .slideDown] : [])
-                tableView.endUpdates()
-                // Removing an entire date group promotes the next header to the shorter
-                // first-header layout; update both its height and its text inset.
-                if previousRows.first?.id != rows.first?.id {
-                    tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: 0))
-                }
-                updateVisibleText(in: tableView)
-            }
-            if animate {
-                tableView.layoutSubtreeIfNeeded()
-                for index in insertions {
-                    guard let rowView = tableView.rowView(atRow: index, makeIfNecessary: true) else {
-                        continue
-                    }
-                    rowView.wantsLayer = true
-                    rowView.layoutSubtreeIfNeeded()
-                    guard let layer = rowView.layer else { continue }
-                    Theme.Motion.rise(layer, lift: 8, scale: 0.97)
-                }
-            }
-            return animate
-        }
 
-        private func updateVisibleText(in tableView: ClipboardTableView) {
-            let visibleRows = tableView.rows(in: tableView.visibleRect)
-            guard visibleRows.location != NSNotFound else { return }
-            for row in visibleRows.location..<NSMaxRange(visibleRows) {
-                guard rows.indices.contains(row),
-                    let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false)
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.28
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                collectionView.animator().performBatchUpdates({
+                    if !removals.isEmpty { collectionView.deleteItems(at: removals) }
+                    if !insertions.isEmpty { collectionView.insertItems(at: insertions) }
+                }, completionHandler: nil)
+            }, completionHandler: { [weak self, weak collectionView] in
+                MainActor.assumeIsolated {
+                    guard let self, let collectionView else { return }
+                    self.updateVisibleSelection(in: collectionView)
+                    self.updateVisibleCommandBadges(in: collectionView, animated: false)
+                    self.reportSelectedCardFrame(in: collectionView)
+                }
+            })
+
+            collectionView.layoutSubtreeIfNeeded()
+            for indexPath in insertions {
+                guard let cardItem = collectionView.item(at: indexPath),
+                    let layer = cardItem.view.layer
                 else { continue }
-                switch rows[row] {
-                case .header(let section):
-                    (view as? ClipboardSectionCellView)?.configure(
-                        title: dateGrouping.title(for: section, locale: locale), isFirst: row == 0,
-                        centered: true)
-                case .item(let item):
-                    (view as? ClipboardItemCellView)?.updateTitle(
-                        item: item, query: query, locale: locale)
-                case .more:
-                    (view as? ClipboardSectionCellView)?.configure(
-                        title: AppLocalization.string("Scroll for more", locale: locale),
-                        isFirst: false)
-                }
+                let opacity = CASpringAnimation(keyPath: "opacity")
+                opacity.mass = 1
+                opacity.stiffness = 480
+                opacity.damping = 34
+                opacity.fromValue = Float(0)
+                opacity.toValue = Float(1)
+                opacity.duration = opacity.settlingDuration
+                let slide = CASpringAnimation(keyPath: "transform")
+                slide.mass = 1
+                slide.stiffness = 400
+                slide.damping = 32
+                slide.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(-26, 0, 0))
+                slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                slide.duration = slide.settlingDuration
+                layer.add(opacity, forKey: "cardInsert.opacity")
+                layer.add(slide, forKey: "cardInsert.slide")
             }
-        }
-
-        private func installFileChangeObserver() {
-            guard fileDidChangeToken == nil else { return }
-            let token = NotificationCenter.default.addObserver(
-                forName: ImageThumbnail.fileDidChange, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshVisibleThumbnails() }
-            }
-            fileDidChangeToken = NotificationToken(token, center: .default)
-            fileStatusRefreshTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    self?.refreshVisibleThumbnails()
-                }
-            }
-        }
-
-        isolated deinit { fileStatusRefreshTask?.cancel() }
-
-        private func refreshVisibleThumbnails() {
-            guard let tableView, tableView.window?.isVisible == true,
-                hostedScrollView?.isSmoothScrolling != true
-            else { return }
-            let visibleRows = tableView.rows(in: tableView.visibleRect)
-            guard visibleRows.location != NSNotFound else { return }
-            for row in visibleRows.location..<NSMaxRange(visibleRows) {
-                guard rows.indices.contains(row), case .item(let item) = rows[row],
-                    item.isFileBacked,
-                    let view = tableView.view(
-                        atColumn: 0, row: row, makeIfNecessary: false) as? ClipboardItemCellView
-                else { continue }
-                view.refreshThumbnail(item: item, imageURL: store?.imageURL(for: item), store: store)
-            }
-        }
-
-        private static func makeRows(
-            _ results: [ClipboardItem], hasMoreResults: Bool, grouping: ClipboardDateGrouping
-        ) -> [ClipboardTableRow] {
-            var grouped: [ClipboardDateSection: [ClipboardItem]] = [:]
-            for item in results {
-                let section = grouping.section(for: item.lastCopiedAt)
-                grouped[section, default: []].append(item)
-            }
-
-            var rows: [ClipboardTableRow] = []
-            for (section, items) in grouped.sorted(by: { $0.key.start > $1.key.start }) {
-                rows.append(.header(section))
-                rows.append(contentsOf: items.map(ClipboardTableRow.item))
-            }
-            if hasMoreResults { rows.append(.more) }
-            return rows
-        }
-
-        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-            guard rows.indices.contains(row), case .item = rows[row] else { return false }
             return true
         }
 
-        func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !applyingSelection, let tableView = notification.object as? NSTableView else {
-                return
-            }
-            let row = tableView.selectedRow
-            guard rows.indices.contains(row), case .item(let item) = rows[row] else { return }
-            selectedID = item.id
-            updateVisibleSelection(in: tableView)
-            if (tableView as? ClipboardTableView)?.hoveredRow != row { PaletteHaptics.tick() }
-            onSelect?(item)
+        // MARK: - NSCollectionViewDataSource
+
+        func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+            items.count
         }
 
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            rowHeight(at: row)
+        func collectionView(
+            _ collectionView: NSCollectionView,
+            itemForRepresentedObjectAt indexPath: IndexPath
+        ) -> NSCollectionViewItem {
+            let itemView = collectionView.makeItem(
+                withIdentifier: ClipboardCardItem.reuseIdentifier, for: indexPath)
+            guard let cardItem = itemView as? ClipboardCardItem,
+                items.indices.contains(indexPath.item)
+            else { return itemView }
+
+            let entry = items[indexPath.item]
+            let isHovered = (collectionView as? ClipboardShelfCollectionView)?.hoveredIndex == indexPath.item
+            cardItem.cardView.configure(
+                item: entry,
+                index: indexPath.item,
+                stackColor: activeStackColor,
+                selected: selectedIDs.contains(entry.id),
+                hovered: isHovered,
+                commandHeld: commandHeld,
+                query: query,
+                imageURL: store?.imageURL(for: entry),
+                locale: locale,
+                store: store
+            )
+            return cardItem
         }
 
-        private func updateFileStatus(_ missing: Bool, for id: ClipboardItem.ID) {
-            guard missingFileIDs.contains(id) != missing else { return }
-            if missing { missingFileIDs.insert(id) } else { missingFileIDs.remove(id) }
-            guard let row = itemRowIndex[id], rows.indices.contains(row),
-                case .item(let item) = rows[row],
-                item.hasImagePreview, let tableView else { return }
-            rowHeights[row] = ClipboardItemCellView.rowHeight(for: item, fileMissing: missing)
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
-            }
-        }
+        // MARK: - Interaction
 
-        private func rowHeight(at row: Int) -> CGFloat {
-            guard rows.indices.contains(row) else { return 0 }
-            return rowHeights[row]
-        }
-
-        func tableView(
-            _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
-        ) -> NSView? {
-            guard rows.indices.contains(row) else { return nil }
-            switch rows[row] {
-            case .header(let section):
-                let view =
-                    tableView.makeView(withIdentifier: headerIdentifier, owner: self)
-                        as? ClipboardSectionCellView ?? ClipboardSectionCellView()
-                view.identifier = headerIdentifier
-                view.configure(
-                    title: dateGrouping.title(for: section, locale: locale), isFirst: row == 0,
-                    centered: true)
-                return view
-            case .item(let item):
-                let view =
-                    tableView.makeView(withIdentifier: itemIdentifier, owner: self)
-                        as? ClipboardItemCellView ?? ClipboardItemCellView()
-                view.identifier = itemIdentifier
-                view.configure(
-                    item: item,
-                    selected: item.id == selectedID,
-                    query: query,
-                    imageURL: store?.imageURL(for: item),
-                    locale: locale, store: store,
-                    fileMissing: missingFileIDs.contains(item.id),
-                    onFileStatusChange: { [weak self] missing in
-                        self?.updateFileStatus(missing, for: item.id)
-                    }
-                )
-                view.setHovered((tableView as? ClipboardTableView)?.hoveredRow == row, animated: false)
-                return view
-            case .more:
-                let view =
-                    tableView.makeView(withIdentifier: headerIdentifier, owner: self)
-                        as? ClipboardSectionCellView ?? ClipboardSectionCellView()
-                view.identifier = headerIdentifier
-                view.configure(
-                    title: AppLocalization.string("Scroll for more", locale: locale),
-                    isFirst: false)
-                return view
-            }
-        }
-
-        private func clicked(_ id: ClipboardItem.ID, wasSelected: Bool) {
-            guard let tableView, let row = itemRowIndex[id],
-                case .item(let item) = rows[row] else { return }
-            // Decide from the selection at mouse-down, before this click can change it
-            if wasSelected, selectedID == id {
-                onActivate?(item)
-            } else {
-                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            }
-        }
-
-        private func rightClicked(_ row: Int) {
-            guard let tableView, rows.indices.contains(row),
-                case .item(let item) = rows[row]
-            else {
-                return
-            }
-            applyingSelection = true
-            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            applyingSelection = false
-            selectedID = item.id
-            updateVisibleSelection(in: tableView)
-            onActions?(item)
-        }
-
-        private func applySelection(_ id: ClipboardItem.ID?, to tableView: NSTableView) {
-            selectedID = id
-            let row = id.flatMap { itemRowIndex[$0] }
-            let wasApplyingSelection = applyingSelection
-            applyingSelection = true
-            if let row {
-                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            } else {
-                // Empty results can have no selection; clicks remain single-selected.
-                tableView.allowsEmptySelection = true
-                tableView.deselectAll(nil)
-                tableView.allowsEmptySelection = false
-            }
-            applyingSelection = wasApplyingSelection
-            updateVisibleSelection(in: tableView)
-        }
-
-        private func updateVisibleSelection(in tableView: NSTableView) {
-            tableView.enumerateAvailableRowViews { _, row in
-                guard self.rows.indices.contains(row), case .item(let item) = self.rows[row]
-                else { return }
-                (tableView.view(atColumn: 0, row: row, makeIfNecessary: false)
-                    as? ClipboardItemCellView)?.setSelected(item.id == self.selectedID)
-            }
-        }
-
-        private func apply(
-            _ scroll: ScrollIntent, selectedID: ClipboardItem.ID?, to tableView: NSTableView
+        private func handleClick(
+            at index: Int, clickCount: Int, wasAlreadySingleSelected: Bool
         ) {
-            hostedScrollView?.cancelSmoothScroll()
-            // Programmatic scrolls must not play the scrolling ratchet.
-            suppressScrollHaptics = true
-            defer { suppressScrollHaptics = false }
-            switch scroll.kind {
-            case .top:
-                scrollToTop(tableView)
-            case .follow:
-                if selectedID == resultsFirstItemID {
-                    scrollToTop(tableView)
-                } else if let selectedID, let row = itemRowIndex[selectedID] {
-                    tableView.scrollRowToVisible(row)
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            if clickCount >= 2 || wasAlreadySingleSelected {
+                onActivate?(item, false)
+            } else {
+                selectCard(at: index)
+            }
+        }
+
+        private func handleCommandClick(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            onToggleSelect?(items[index])
+        }
+
+        private func handleShiftClick(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            onExtendSelect?(items[index])
+        }
+
+        private func snapshotAndFrame(
+            for itemID: ClipboardItem.ID
+        ) -> (image: NSImage, frameInSurface: CGRect)? {
+            guard let collectionView, let index = itemIndexByID[itemID],
+                let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem,
+                let image = cardItem.cardView.snapshotImage()
+            else { return nil }
+            let surface = (collectionView.window as? PalettePanel)?.glassSurfaceView
+            let frame = cardItem.cardView.cardSurfaceFrame(in: surface)
+            guard !frame.isEmpty else { return nil }
+            return (image, frame)
+        }
+
+        private func makeDragPayload(at index: Int) -> ClipboardCardDragPayload? {
+            guard items.indices.contains(index), let collectionView,
+                let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
+            else { return nil }
+            let primaryItem = items[index]
+            let dragItems: [ClipboardItem] = if selectedIDs.contains(primaryItem.id), selectedIDs.count > 1 {
+                items.filter { selectedIDs.contains($0.id) }
+            } else {
+                [primaryItem]
+            }
+
+            var writers: [NSPasteboardItem] = []
+            if dragItems.count == 1, let single = dragItems.first {
+                if let pb = makeSinglePasteboardItem(for: single) {
+                    writers.append(pb)
+                }
+            } else {
+                let texts = dragItems.compactMap { entry -> String? in
+                    guard !entry.hasImagePreview, let text = entry.text, !text.isEmpty else { return nil }
+                    return text
+                }
+                if !texts.isEmpty {
+                    let pb = NSPasteboardItem()
+                    pb.setString(texts.joined(separator: "\n"), forType: .string)
+                    writers.append(pb)
+                } else {
+                    for entry in dragItems {
+                        if let pb = makeSinglePasteboardItem(for: entry) {
+                            writers.append(pb)
+                        }
+                    }
                 }
             }
+            guard !writers.isEmpty else { return nil }
+
+            let preview = cardItem.cardView.snapshotImage()
+            let cardFrameInCollection = cardItem.cardView.convert(
+                cardItem.cardView.bounds, to: collectionView)
+            return ClipboardCardDragPayload(
+                itemIDs: dragItems.map(\.id),
+                pasteboardItems: writers,
+                badgeCount: dragItems.count,
+                previewImage: preview,
+                cardFrameInCollection: cardFrameInCollection)
         }
 
-        private var resultsFirstItemID: ClipboardItem.ID? {
-            for row in rows {
-                if case .item(let item) = row { return item.id }
+        private func makeSinglePasteboardItem(for item: ClipboardItem) -> NSPasteboardItem? {
+            let pasteboardItem = NSPasteboardItem()
+            if item.hasImagePreview, let imageURL = store?.imageURL(for: item),
+                FileManager.default.fileExists(atPath: imageURL.path)
+            {
+                pasteboardItem.setString(imageURL.absoluteString, forType: .fileURL)
+                if let data = try? Data(contentsOf: imageURL, options: [.mappedIfSafe]) {
+                    pasteboardItem.setData(data, forType: .png)
+                }
+                return pasteboardItem
+            } else if let text = item.text, !text.isEmpty {
+                pasteboardItem.setString(text, forType: .string)
+                if item.kind == .link,
+                    let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                    url.scheme != nil
+                {
+                    pasteboardItem.setString(url.absoluteString, forType: .URL)
+                } else if item.kind == .path,
+                    let fileURL = ClipboardTextClassifier.fileURL(for: text),
+                    FileManager.default.fileExists(atPath: fileURL.path)
+                {
+                    pasteboardItem.setString(fileURL.absoluteString, forType: .fileURL)
+                }
+                return pasteboardItem
             }
             return nil
         }
 
-        private func scrollToTop(_ tableView: NSTableView) {
-            guard let scrollView = tableView.enclosingScrollView else { return }
-            let clip = scrollView.contentView
-            clip.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
-            scrollView.reflectScrolledClipView(clip)
+        private func handleSelectOnly(at index: Int) {
+            selectCard(at: index)
         }
 
-        private func reportGeometry(scrolling: Bool) {
-            guard let tableView, let scrollView = tableView.enclosingScrollView else { return }
-            let viewport = scrollView.contentView.bounds.height
-            if viewport > 0 {
-                if !hasLaidOut {
-                    hasLaidOut = true
-                    if pendingCascade == nil,
-                        tableView.window?.isVisible == true,
-                        (tableView.window?.alphaValue ?? 0) > 0,
-                        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    {
-                        pendingCascade = true
-                    }
+        private func handleHoldActivate(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            if !selectedIDs.contains(item.id) {
+                selectCard(at: index)
+            }
+            onActivate?(item, false)
+        }
+
+        private func selectCard(at index: Int) {
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            guard selectedID != item.id || selectedIDs != [item.id] else { return }
+            selectedID = item.id
+            selectedIDs = [item.id]
+            if let collectionView {
+                updateVisibleSelection(in: collectionView)
+                reportSelectedCardFrame(in: collectionView)
+            }
+            onSelect?(item)
+        }
+
+        private func handleRightClick(at index: Int, windowPoint: CGPoint) {
+            guard items.indices.contains(index), let collectionView else { return }
+            let item = items[index]
+            if !selectedIDs.contains(item.id) {
+                selectedID = item.id
+                selectedIDs = [item.id]
+                updateVisibleSelection(in: collectionView)
+                reportSelectedCardFrame(in: collectionView)
+            }
+            let surface = (collectionView.window as? PalettePanel)?.glassSurfaceView
+            let local = surface.map { $0.convert(windowPoint, from: nil) } ?? windowPoint
+            let surfaceHeight = surface?.bounds.height ?? collectionView.window?.frame.height ?? 0
+            let flipped = CGPoint(x: local.x, y: max(0, surfaceHeight - local.y))
+            onActions?(item, flipped)
+        }
+
+        // MARK: - Updates & Scrolling
+
+        private func reconfigureVisibleCards(in collectionView: ClipboardShelfCollectionView) {
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard items.indices.contains(indexPath.item),
+                    let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
+                else { continue }
+                let entry = items[indexPath.item]
+                cardItem.cardView.configure(
+                    item: entry,
+                    index: indexPath.item,
+                    stackColor: activeStackColor,
+                    selected: selectedIDs.contains(entry.id),
+                    hovered: collectionView.hoveredIndex == indexPath.item,
+                    commandHeld: commandHeld,
+                    query: query,
+                    imageURL: store?.imageURL(for: entry),
+                    locale: locale,
+                    store: store
+                )
+            }
+        }
+
+        private func updateVisibleCommandBadges(
+            in collectionView: ClipboardShelfCollectionView, animated: Bool
+        ) {
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem else { continue }
+                cardItem.cardView.updateIndexBadge(
+                    index: indexPath.item, commandHeld: commandHeld, animated: animated)
+            }
+        }
+
+        private func updateVisibleSelection(in collectionView: ClipboardShelfCollectionView) {
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard items.indices.contains(indexPath.item),
+                    let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
+                else { continue }
+                cardItem.cardView.setSelected(selectedIDs.contains(items[indexPath.item].id))
+            }
+        }
+
+        private func applyScroll(
+            _ scroll: ScrollIntent, selectedID: ClipboardItem.ID?,
+            in collectionView: ClipboardShelfCollectionView
+        ) {
+            guard let scrollView = hostedScrollView else { return }
+            let clip = scrollView.contentView
+            switch scroll.kind {
+            case .top:
+                clip.scroll(to: .zero)
+                scrollView.reflectScrolledClipView(clip)
+            case .follow:
+                guard let selectedID, let index = itemIndexByID[selectedID],
+                    let attrs = collectionView.layoutAttributesForItem(
+                        at: IndexPath(item: index, section: 0))
+                else { return }
+                let cardFrame = attrs.frame
+                let visible = clip.bounds
+                let margin: CGFloat = 15
+                let contentWidth = collectionView.frame.width
+                let maxX = max(0, contentWidth - visible.width)
+                var targetX = visible.minX
+                if index == 0 {
+                    targetX = 0
+                } else if cardFrame.minX - margin < visible.minX {
+                    targetX = max(0, cardFrame.minX - margin)
+                } else if cardFrame.maxX + margin > visible.maxX {
+                    targetX = min(maxX, cardFrame.maxX + margin - visible.width)
                 }
-                if let advancing = pendingCascade {
-                    pendingCascade = nil
-                    cascadeVisibleRows(in: tableView, advancing: advancing)
+                if abs(targetX - visible.minX) > 0.5 {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+                        ctx.timingFunction = Theme.Motion.springTiming
+                        clip.animator().setBoundsOrigin(NSPoint(x: targetX, y: 0))
+                    }
+                    scrollView.reflectScrolledClipView(clip)
                 }
             }
-            let content =
-                tableView.bounds.height + scrollView.contentInsets.top
-                + scrollView.contentInsets.bottom
-            let maxOffset = max(0, content - viewport)
-            let offset = min(
-                maxOffset,
-                max(0, scrollView.contentView.bounds.minY + scrollView.contentInsets.top)
-            )
-            let geometry = ClipboardTableGeometry(offset: offset, content: content, viewport: viewport)
-            guard geometry != lastGeometry || scrolling else { return }
-            lastGeometry = geometry
-            queueThumbnailPrefetch()
-            if !rows.isEmpty, maxOffset - offset < viewport {
+        }
+
+        private func boundsChanged() {
+            guard let scrollView = hostedScrollView, let collectionView else { return }
+            let originX = scrollView.contentView.bounds.minX
+            if abs(originX - lastBoundsOriginX) > 0.5 {
+                scrollingRight = originX > lastBoundsOriginX
+                lastBoundsOriginX = originX
+            }
+            let visibleWidth = scrollView.contentView.bounds.width
+            let contentWidth = collectionView.frame.width
+            if !items.isEmpty, contentWidth - (originX + visibleWidth) < visibleWidth {
                 onLoadMore?()
             }
+            queueThumbnailPrefetch()
+            reportSelectedCardFrame(in: collectionView)
         }
 
-        private func boundsChanged(_ origin: NSPoint) {
-            let scrolling = lastBoundsOrigin.map { $0 != origin } ?? false
-            if let previous = lastBoundsOrigin, previous.y != origin.y {
-                scrollingDown = origin.y > previous.y
-            }
-            lastBoundsOrigin = origin
-            if scrolling {
-                (tableView?.window as? PalettePanel)?.beginKeyboardSelection()
-            }
-            scrollHaptic()
-            reportGeometry(scrolling: scrolling)
+        private func reportSelectedCardFrame(in collectionView: ClipboardShelfCollectionView) {
+            guard let selectedID, let index = itemIndexByID[selectedID],
+                let window = collectionView.window,
+                let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))
+            else { return }
+            let surface = (window as? PalettePanel)?.glassSurfaceView
+            let inSurface = collectionView.convert(attrs.frame, to: surface)
+            let surfaceHeight = surface?.bounds.height ?? window.frame.height
+            let flipped = CGRect(
+                x: inSurface.minX,
+                y: surfaceHeight - inSurface.maxY,
+                width: inSurface.width,
+                height: inSurface.height)
+            guard abs(flipped.minX - lastReportedFrame.minX) > 1
+                || abs(flipped.minY - lastReportedFrame.minY) > 1
+                || abs(flipped.width - lastReportedFrame.width) > 1
+            else { return }
+            lastReportedFrame = flipped
+            onSelectedFrameChange?(flipped)
         }
 
-        func stop() {
-            hostedScrollView?.cancelSmoothScroll()
-            pendingScrollApply?.cancel()
-            fileStatusRefreshTask?.cancel()
-            dateRefresh = nil
-            boundsToken = nil
-            fileDidChangeToken = nil
-            onSelect = nil
-            onActivate = nil
-            onActions = nil
-            onLoadMore = nil
-            thumbnailPrefetchStopped = true
-            thumbnailPrefetcher.cancel()
+        private func cascadeVisibleCards(in collectionView: ClipboardShelfCollectionView, advancing: Bool) {
+            collectionView.layoutSubtreeIfNeeded()
+            let visible = collectionView.indexPathsForVisibleItems().sorted { $0.item < $1.item }
+            let shiftX: CGFloat = advancing ? 16 : -16
+            for (step, indexPath) in visible.prefix(8).enumerated() {
+                guard let cardItem = collectionView.item(at: indexPath) else { continue }
+                cardItem.view.layoutSubtreeIfNeeded()
+                guard let layer = cardItem.view.layer else { continue }
+                layer.removeAllAnimations()
+                let delay = Double(step) * 0.012
+                let start = CATransform3DMakeTranslation(shiftX, 0, 0)
+                let opacity = CASpringAnimation(keyPath: "opacity")
+                opacity.mass = 1
+                opacity.stiffness = 620
+                opacity.damping = 40
+                opacity.fromValue = Float(0)
+                opacity.toValue = Float(1)
+                opacity.duration = opacity.settlingDuration
+                let transform = CASpringAnimation(keyPath: "transform")
+                transform.mass = 1
+                transform.stiffness = 460
+                transform.damping = 34
+                transform.fromValue = NSValue(caTransform3D: start)
+                transform.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                transform.duration = transform.settlingDuration
+                if delay > 0 {
+                    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+                    opacity.beginTime = begin
+                    opacity.fillMode = .backwards
+                    transform.beginTime = begin
+                    transform.fillMode = .backwards
+                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                layer.add(opacity, forKey: "cardCascade.opacity")
+                layer.add(transform, forKey: "cardCascade.transform")
+                CATransaction.commit()
+            }
+        }
+
+        private func refreshVisibleThumbnails() {
+            guard let collectionView, collectionView.window?.isVisible == true else { return }
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard items.indices.contains(indexPath.item),
+                    let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
+                else { continue }
+                let item = items[indexPath.item]
+                guard item.hasImagePreview else { continue }
+                cardItem.cardView.refreshThumbnail(
+                    item: item, imageURL: store?.imageURL(for: item), store: store)
+            }
         }
 
         private func queueThumbnailPrefetch() {
@@ -769,302 +744,455 @@ struct ClipboardList: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.thumbnailPrefetchQueued = false
-                guard !self.thumbnailPrefetchStopped, let tableView = self.tableView,
-                    tableView.window?.isVisible == true, tableView.visibleRect.height > 0
+                guard !self.thumbnailPrefetchStopped, let collectionView = self.collectionView,
+                    collectionView.window?.isVisible == true
                 else { self.thumbnailPrefetcher.cancel(); return }
-                let visible = tableView.rows(in: tableView.visibleRect)
-                guard visible.location != NSNotFound else { self.thumbnailPrefetcher.cancel(); return }
-                let last = min(self.rows.count, NSMaxRange(visible))
-                let first = min(last, visible.location)
-                guard last > first else { self.thumbnailPrefetcher.cancel(); return }
-                // One viewport in the scrolling direction, with a small reverse buffer.
-                // Cap the number of images even for unusually tall windows.
-                let count = min(12, last - first)
-                let start = max(0, first - (self.scrollingDown ? 2 : count))
-                let end = min(self.rows.count, last + (self.scrollingDown ? count : 2))
-                let ahead = self.scrollingDown
-                    ? Array(last..<end) : Array((start..<first).reversed())
-                let behind = self.scrollingDown
-                    ? Array((start..<first).reversed()) : Array(last..<end)
-                let indexes = ahead + behind
-                let urls = indexes.compactMap { index -> URL? in
-                    guard !NSLocationInRange(index, visible), case .item(let item) = self.rows[index],
-                        item.hasImagePreview else { return nil }
-                    return self.store?.imageURL(for: item)
+                let visibleIndices = collectionView.indexPathsForVisibleItems().map(\.item)
+                guard let first = visibleIndices.min(), let last = visibleIndices.max() else {
+                    self.thumbnailPrefetcher.cancel()
+                    return
+                }
+                let start = max(0, first - (self.scrollingRight ? 2 : 8))
+                let end = min(self.items.count, last + (self.scrollingRight ? 9 : 3))
+                let visibleSet = Set(visibleIndices)
+                let urls = (start..<end).compactMap { idx -> URL? in
+                    guard !visibleSet.contains(idx), self.items[idx].hasImagePreview else { return nil }
+                    return self.store?.imageURL(for: self.items[idx])
                 }
                 self.thumbnailPrefetcher.update(Array(urls.prefix(12)))
             }
         }
 
-        /// One tick per row boundary crossing the viewport edge, except during programmatic scrolls
-        private func scrollHaptic() {
-            guard let tableView else { return }
-            let visible = tableView.rows(in: tableView.visibleRect)
-            guard visible.location != NSNotFound else { return }
-            defer { hapticRow = visible.location }
-            guard !suppressScrollHaptics, !applyingSelection, hapticRow >= 0, hapticRow != visible.location
-            else { return }
-            PaletteHaptics.tick()
+        func stop() {
+            boundsToken = nil
+            fileDidChangeToken = nil
+            onRegisterSnapshotProvider?(nil)
+            onRegisterSnapshotProvider = nil
+            onSelect = nil
+            onToggleSelect = nil
+            onExtendSelect = nil
+            onActivate = nil
+            onActions = nil
+            onSelectedFrameChange = nil
+            onExternalDragCompleted = nil
+            onLoadMore = nil
+            thumbnailPrefetchStopped = true
+            thumbnailPrefetcher.cancel()
         }
     }
 }
 
-private struct ClipboardTableGeometry: Equatable {
-    var offset: CGFloat = 0
-    var content: CGFloat = 0
-    var viewport: CGFloat = 0
-}
+// MARK: - Horizontal Shelf Scroll View (maps vertical mouse wheel seamlessly to horizontal scroll)
 
-private enum ClipboardTableRow: Equatable {
-    case header(ClipboardDateSection)
-    case item(ClipboardItem)
-    case more
-
-    enum ID: Hashable {
-        case header(ClipboardDateSection)
-        case item(ClipboardItem.ID)
-        case more
+final class ClipboardShelfScrollView: NSScrollView {
+    override var hasHorizontalScroller: Bool {
+        get { false }
+        set { super.hasHorizontalScroller = false }
     }
 
-    var id: ID {
-        switch self {
-        case .header(let section): .header(section)
-        case .item(let item): .item(item.id)
-        case .more: .more
+    override var hasVerticalScroller: Bool {
+        get { false }
+        set { super.hasVerticalScroller = false }
+    }
+
+    override func tile() {
+        super.tile()
+        if let h = horizontalScroller {
+            h.isHidden = true
+            h.alphaValue = 0
         }
-    }
-}
-
-/// ProMotion-synced smooth scrolling for discrete mouse wheels while preserving
-/// zero-latency 1:1 native tracking and momentum for trackpads.
-final class ClipboardTableScrollView: KitScrollView {
-    var onGeometryChange: ((Bool) -> Void)?
-    private(set) var isSmoothScrolling = false
-
-    private var smoothDisplayLink: CADisplayLink?
-    private var smoothTargetY: CGFloat = 0
-    private var lastFrameTimestamp: CFTimeInterval = 0
-    private var lastWheelTimestamp: TimeInterval = 0
-    private var lastWheelSign: CGFloat = 0
-
-    override func layout() {
-        super.layout()
-        onGeometryChange?(false)
+        if let v = verticalScroller {
+            v.isHidden = true
+            v.alphaValue = 0
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let isTrackpad = event.hasPreciseScrollingDeltas
-            || !event.phase.isEmpty
-            || !event.momentumPhase.isEmpty
-        if isTrackpad || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            cancelSmoothScroll()
-            super.scrollWheel(with: event)
+        (documentView as? ClipboardShelfCollectionView)?.cancelActiveHold()
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+        // Translate vertical mouse-wheel scrolling (or strongly vertical trackpad drags) into
+        // horizontal card scrolling so users can browse cards effortlessly with any input device.
+        if abs(dy) > abs(dx) && abs(dy) > 0.1 {
+            let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
+            let delta = -dy * multiplier
+            let clip = contentView
+            let maxX = max(0, (documentView?.frame.width ?? 0) - clip.bounds.width)
+            let nextX = min(max(0, clip.bounds.minX + delta), maxX)
+            clip.scroll(to: NSPoint(x: nextX, y: 0))
+            reflectScrolledClipView(clip)
             return
         }
-
-        let deltaY = event.scrollingDeltaY
-        guard deltaY != 0 else {
-            super.scrollWheel(with: event)
-            return
-        }
-
-        let currentY = contentView.bounds.origin.y
-        let (minY, maxY) = verticalScrollRange()
-        guard maxY > minY else { return }
-
-        // Comfortable per-notch distance with gentle burst boost during rapid spinning
-        let now = event.timestamp
-        let sign: CGFloat = deltaY > 0 ? -1 : 1
-        let dt = now - lastWheelTimestamp
-        let burstBoost: CGFloat = (sign == lastWheelSign && dt > 0 && dt < 0.11) ? 1.35 : 1.0
-        lastWheelTimestamp = now
-        lastWheelSign = sign
-
-        let step = -deltaY * 22.0 * burstBoost
-        let clampedStep = max(-340, min(340, step))
-
-        // Reset target immediately on direction reversal so steering feels instant
-        if !isSmoothScrolling || (smoothTargetY - currentY) * clampedStep < 0 {
-            smoothTargetY = currentY
-        }
-        smoothTargetY = min(maxY, max(minY, smoothTargetY + clampedStep))
-
-        guard abs(smoothTargetY - currentY) >= 0.5 else {
-            cancelSmoothScroll()
-            return
-        }
-        startSmoothScrollIfNeeded()
-    }
-
-    override func cancelSmoothScroll() {
-        smoothDisplayLink?.invalidate()
-        smoothDisplayLink = nil
-        isSmoothScrolling = false
-        lastFrameTimestamp = 0
-    }
-
-    private func verticalScrollRange() -> (min: CGFloat, max: CGFloat) {
-        let minY = -contentInsets.top
-        let contentHeight = (documentView?.frame.height ?? 0) + contentInsets.bottom
-        let maxY = max(minY, contentHeight - contentView.bounds.height)
-        return (minY, maxY)
-    }
-
-    private func startSmoothScrollIfNeeded() {
-        guard smoothDisplayLink == nil else { return }
-        isSmoothScrolling = true
-        lastFrameTimestamp = 0
-        let link = displayLink(target: self, selector: #selector(stepSmoothScroll(_:)))
-        link.add(to: .main, forMode: .common)
-        smoothDisplayLink = link
-    }
-
-    @objc private func stepSmoothScroll(_ link: CADisplayLink) {
-        let now = link.timestamp
-        let dt = lastFrameTimestamp > 0 ? min(1.0 / 20.0, max(1.0 / 240.0, now - lastFrameTimestamp)) : (1.0 / 120.0)
-        lastFrameTimestamp = now
-
-        let (minY, maxY) = verticalScrollRange()
-        smoothTargetY = min(maxY, max(minY, smoothTargetY))
-        let currentY = contentView.bounds.origin.y
-        let remaining = smoothTargetY - currentY
-
-        let nextY: CGFloat
-        if abs(remaining) < 0.35 {
-            nextY = smoothTargetY
-            cancelSmoothScroll()
-        } else {
-            // Critically-damped exponential decay (~55ms time constant): instant response, zero overshoot
-            let alpha = CGFloat(1.0 - exp(-dt / 0.055))
-            nextY = currentY + remaining * alpha
-        }
-
-        contentView.scroll(to: NSPoint(x: contentView.bounds.origin.x, y: nextY))
-        reflectScrolledClipView(contentView)
+        super.scrollWheel(with: event)
     }
 }
 
-private final class ClipboardTableView: NSTableView, PaletteHoverHandling {
-    var onClick: ((ClipboardItem.ID, Bool) -> Void)?
-    var onRightClick: ((Int) -> Void)?
-    var itemIDAtRow: ((Int) -> ClipboardItem.ID?)?
-    var interactionEnabled = true {
-        didSet {
-            if !interactionEnabled { clearHover() }
-        }
+// MARK: - Collection View with Click, Hold, Drag-to-Stack, Drag-Out Paste & Right-Click Handling
+
+struct ClipboardCardDragPayload {
+    let itemIDs: [ClipboardItem.ID]
+    let pasteboardItems: [NSPasteboardItem]
+    let badgeCount: Int
+    let previewImage: NSImage?
+    let cardFrameInCollection: CGRect
+}
+
+final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling {
+    private struct ActiveHold {
+        let index: Int
+        weak var cardView: ClipboardCardView?
+        let startPoint: NSPoint
+        let graceWorkItem: DispatchWorkItem
+        let completeWorkItem: DispatchWorkItem
     }
 
-    private(set) var hoveredRow: Int?
-    private var hoverTrackingArea: NSTrackingArea?
+    private struct PendingPointer {
+        let index: Int
+        let startPoint: NSPoint
+        let clickCount: Int
+        let wasAlreadySingleSelected: Bool
+        let downEvent: NSEvent
+    }
+
+    // 180ms grace stays cleanly above normal mouse/trackpad clicks (~80–155ms) so single clicks
+    // never flash the hold ring; 340ms fill gives a crisp ~0.52s total hold-to-paste rhythm.
+    private static let holdGraceDelay: TimeInterval = 0.18
+    private static let holdFillDuration: TimeInterval = 0.34
+    private static let dragStartDistance: CGFloat = 7
+    private static let holdDragStartDistance: CGFloat = 9
+
+    var interactionEnabled = true
+    var holdToPaste = false
+    var onClickIndex: ((Int, Int, Bool) -> Void)?
+    var onSelectIndex: ((Int) -> Void)?
+    var onCommandClickIndex: ((Int) -> Void)?
+    var onShiftClickIndex: ((Int) -> Void)?
+    var selectionStateForIndex: ((Int) -> (isSelected: Bool, count: Int))?
+    var onHoldActivateIndex: ((Int) -> Void)?
+    var onRightClickIndex: ((Int, CGPoint) -> Void)?
+    var dragPayloadForIndex: ((Int) -> ClipboardCardDragPayload?)?
+    var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
+    private(set) var hoveredIndex: Int = -1
+    private var activeHold: ActiveHold?
+    private var pendingPointer: PendingPointer?
+    private var activeDragItemIDs: [ClipboardItem.ID] = []
+    private var didRetreatForExternalDrag = false
 
     override var acceptsFirstResponder: Bool { false }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let trackingArea = NSTrackingArea(
-            rect: .zero,
-            // The panel delivers movement independently of table layout updates
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(trackingArea)
-        hoverTrackingArea = trackingArea
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        updateHover(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        updateHover(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        clearHover()
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            cancelActiveHold()
+            pendingPointer = nil
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         (window as? PalettePanel)?.registerHoverHandler(self)
-        if window == nil { clearHover() }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.control) {
-            rightMouseDown(with: event)
-            return
-        }
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        guard interactionEnabled, let window, let id = itemIDAtRow?(row) else { return }
-        let wasSelected = itemIDAtRow?(selectedRow) == id
-        // Track a complete click without AppKit selecting before activation is decided
-        // Stable identity prevents a row replacement during the press from activating another item
-        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-            if next.type == .leftMouseUp {
-                let point = convert(next.locationInWindow, from: nil)
-                if interactionEnabled, visibleRect.contains(point), pointerHitsTable(at: point),
-                    itemIDAtRow?(self.row(at: point)) == id
-                {
-                    onClick?(id, wasSelected)
-                }
-                return
-            }
-        }
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard interactionEnabled else { return }
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        guard itemIDAtRow?(row) != nil else { return }
-        onRightClick?(row)
     }
 
     func clearHover() {
-        setHoveredRow(nil, animated: true, haptic: false)
+        updateHover(-1)
     }
 
-    private func updateHover(at point: NSPoint) {
-        guard interactionEnabled, window?.isVisible == true,
-            (window as? PalettePanel)?.allowsHoverSelection != false,
-            visibleRect.contains(point), pointerHitsTable(at: point)
+    func cancelActiveHold() {
+        guard let hold = activeHold else { return }
+        activeHold = nil
+        hold.graceWorkItem.cancel()
+        hold.completeWorkItem.cancel()
+        hold.cardView?.cancelHoldProgress()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard interactionEnabled, (window as? PalettePanel)?.allowsHoverSelection != false else {
+            clearHover()
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point),
+            let indexPath = indexPathForItem(at: point)
         else {
             clearHover()
             return
         }
-        let row = row(at: point)
-        setHoveredRow(itemIDAtRow?(row) == nil ? nil : row, animated: true, haptic: true)
+        updateHover(indexPath.item)
     }
 
-    private func setHoveredRow(_ row: Int?, animated: Bool, haptic: Bool) {
-        guard hoveredRow != row else { return }
-        let previous = hoveredRow
-        hoveredRow = row
-        if let previous {
-            (view(atColumn: 0, row: previous, makeIfNecessary: false) as? ClipboardItemCellView)?
-                .setHovered(false, animated: animated)
+    private func updateHover(_ next: Int) {
+        guard hoveredIndex != next else { return }
+        let previous = hoveredIndex
+        hoveredIndex = next
+        if previous >= 0, let card = item(at: IndexPath(item: previous, section: 0)) as? ClipboardCardItem {
+            card.cardView.setHovered(false)
         }
-        if let row {
-            (view(atColumn: 0, row: row, makeIfNecessary: false) as? ClipboardItemCellView)?
-                .setHovered(true, animated: animated)
-            if haptic { PaletteHaptics.tick() }
+        if next >= 0, let card = item(at: IndexPath(item: next, section: 0)) as? ClipboardCardItem {
+            card.cardView.setHovered(true)
         }
     }
 
-    /// Overlays must block hover feedback for the rows underneath them
-    private func pointerHitsTable(at point: NSPoint) -> Bool {
-        guard let contentView = window?.contentView else { return false }
-        let pointInWindow = convert(point, to: nil)
-        let pointInContent = contentView.convert(pointInWindow, from: nil)
-        var hitView = contentView.hitTest(pointInContent)
-        while let view = hitView {
-            if view === self { return true }
-            hitView = view.superview
+    override func mouseDown(with event: NSEvent) {
+        guard interactionEnabled else { return }
+        if event.modifierFlags.contains(.control) {
+            cancelActiveHold()
+            pendingPointer = nil
+            rightMouseDown(with: event)
+            return
         }
-        return false
+        let point = convert(event.locationInWindow, from: nil)
+        guard let indexPath = indexPathForItem(at: point) else {
+            cancelActiveHold()
+            pendingPointer = nil
+            return
+        }
+        let modifiers = event.modifierFlags
+        let targetIndex = indexPath.item
+
+        cancelActiveHold()
+
+        // `⌘ + Click`: non-contiguous multi-select toggle.
+        if modifiers.contains(.command) {
+            pendingPointer = nil
+            onCommandClickIndex?(targetIndex)
+            return
+        }
+
+        // `⇧ + Click`: contiguous range selection from the anchor card.
+        if modifiers.contains(.shift) {
+            pendingPointer = nil
+            onShiftClickIndex?(targetIndex)
+            return
+        }
+
+        let state = selectionStateForIndex?(targetIndex) ?? (isSelected: false, count: 0)
+        let wasAlreadySingleSelected = state.isSelected && state.count == 1
+        // Preserve multi-selection on mouseDown when grabbing an already-selected card so users
+        // can drag all selected cards out together; a non-dragged mouseUp collapses to single select.
+        if !(state.isSelected && state.count > 1) {
+            onSelectIndex?(targetIndex)
+        }
+        pendingPointer = PendingPointer(
+            index: targetIndex,
+            startPoint: point,
+            clickCount: event.clickCount,
+            wasAlreadySingleSelected: wasAlreadySingleSelected,
+            downEvent: event)
+
+        guard holdToPaste else { return }
+
+        guard let card = item(at: indexPath) as? ClipboardCardItem else { return }
+        let cardView = card.cardView
+
+        let grace = DispatchWorkItem { [weak self, weak cardView] in
+            guard let self, self.activeHold?.index == targetIndex, let cardView else { return }
+            cardView.beginHoldProgress(duration: Self.holdFillDuration)
+        }
+        let complete = DispatchWorkItem { [weak self, weak cardView] in
+            guard let self, let hold = self.activeHold, hold.index == targetIndex else { return }
+            self.activeHold = nil
+            self.pendingPointer = nil
+            cardView?.completeHoldProgress()
+            self.onHoldActivateIndex?(targetIndex)
+        }
+
+        activeHold = ActiveHold(
+            index: targetIndex,
+            cardView: cardView,
+            startPoint: point,
+            graceWorkItem: grace,
+            completeWorkItem: complete)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdGraceDelay, execute: grace)
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + Self.holdGraceDelay + Self.holdFillDuration,
+            execute: complete)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pending = pendingPointer else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let moved = hypot(point.x - pending.startPoint.x, point.y - pending.startPoint.y)
+        let threshold = holdToPaste ? Self.holdDragStartDistance : Self.dragStartDistance
+        guard moved >= threshold else { return }
+
+        cancelActiveHold()
+        pendingPointer = nil
+        startCardDrag(at: pending.index, startPoint: pending.startPoint, event: pending.downEvent)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pending = pendingPointer
+        pendingPointer = nil
+        if activeHold != nil {
+            cancelActiveHold()
+            if let pending {
+                let point = convert(event.locationInWindow, from: nil)
+                if indexPathForItem(at: point)?.item == pending.index {
+                    let state = selectionStateForIndex?(pending.index) ?? (isSelected: false, count: 0)
+                    if state.isSelected && state.count > 1 {
+                        onSelectIndex?(pending.index)
+                    }
+                }
+            }
+            return
+        }
+        if !holdToPaste, let pending {
+            let point = convert(event.locationInWindow, from: nil)
+            if indexPathForItem(at: point)?.item == pending.index {
+                onClickIndex?(pending.index, pending.clickCount, pending.wasAlreadySingleSelected)
+            }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        cancelActiveHold()
+        pendingPointer = nil
+        guard interactionEnabled else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let indexPath = indexPathForItem(at: point) else { return }
+        onRightClickIndex?(indexPath.item, event.locationInWindow)
+    }
+
+    // MARK: - NSDraggingSource
+
+    private func startCardDrag(at index: Int, startPoint: NSPoint, event: NSEvent) {
+        guard let payload = dragPayloadForIndex?(index), !payload.pasteboardItems.isEmpty else { return }
+        let previewScale: CGFloat = 0.64
+        let rawSize = payload.previewImage?.size ?? NSSize(width: Theme.Size.cardWidth, height: Theme.Size.cardHeight)
+        let previewSize = NSSize(
+            width: (rawSize.width * previewScale).rounded(),
+            height: (rawSize.height * previewScale).rounded())
+        let dragImage = Self.styledDragPreview(
+            from: payload.previewImage, size: previewSize, badgeCount: payload.badgeCount)
+        let dragFrame = NSRect(
+            x: startPoint.x - previewSize.width / 2,
+            y: startPoint.y - previewSize.height / 2,
+            width: previewSize.width,
+            height: previewSize.height)
+
+        let draggingItems = payload.pasteboardItems.enumerated().map { idx, pbItem -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: pbItem)
+            item.setDraggingFrame(dragFrame, contents: idx == 0 ? dragImage : nil)
+            return item
+        }
+
+        activeDragItemIDs = payload.itemIDs
+        didRetreatForExternalDrag = false
+        (window as? PalettePanel)?.isDraggingCard = true
+
+        let session = beginDraggingSession(with: draggingItems, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .pile
+    }
+
+    override func draggingSession(
+        _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        switch context {
+        case .withinApplication: []
+        case .outsideApplication: .copy
+        @unknown default: .copy
+        }
+    }
+
+    override func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard let panel = window as? PalettePanel else { return }
+        let upperBoundary = panel.frame.maxY
+        if !didRetreatForExternalDrag && screenPoint.y > upperBoundary + 12 {
+            didRetreatForExternalDrag = true
+            panel.setExternalDragRetreat(true)
+        } else if didRetreatForExternalDrag && screenPoint.y <= upperBoundary - 8 {
+            didRetreatForExternalDrag = false
+            panel.setExternalDragRetreat(false)
+        }
+    }
+
+    override func draggingSession(
+        _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
+    ) {
+        let panel = window as? PalettePanel
+        let itemIDs = activeDragItemIDs
+        let retreated = didRetreatForExternalDrag
+        activeDragItemIDs = []
+        didRetreatForExternalDrag = false
+        panel?.isDraggingCard = false
+
+        let droppedInsideShelf = panel.map { $0.frame.contains(screenPoint) } ?? false
+        if operation != [], !itemIDs.isEmpty, retreated || !droppedInsideShelf {
+            onExternalDragCompleted?(itemIDs)
+        } else if retreated {
+            panel?.setExternalDragRetreat(false)
+        }
+    }
+
+    private static func styledDragPreview(
+        from source: NSImage?, size: NSSize, badgeCount: Int
+    ) -> NSImage {
+        let shadowPad: CGFloat = 12
+        let canvas = NSSize(width: size.width + shadowPad * 2, height: size.height + shadowPad * 2)
+        return NSImage(size: canvas, flipped: false) { _ in
+            let cardRect = NSRect(x: shadowPad, y: shadowPad, width: size.width, height: size.height)
+            let radius = Theme.Radius.card * 0.64
+            let path = NSBezierPath(roundedRect: cardRect, xRadius: radius, yRadius: radius)
+
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            shadow.shadowBlurRadius = 10
+            shadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadow.set()
+            NSColor.white.withAlphaComponent(0.01).setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            if let source {
+                source.draw(
+                    in: cardRect,
+                    from: NSRect(origin: .zero, size: source.size),
+                    operation: .sourceOver,
+                    fraction: 0.94)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.white.withAlphaComponent(0.32).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            if badgeCount > 1 {
+                let text = "\(badgeCount)" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: NSColor.white,
+                ]
+                let textSize = text.size(withAttributes: attrs)
+                let pillW = max(22, textSize.width + 12)
+                let pillH: CGFloat = 22
+                let pillRect = NSRect(
+                    x: cardRect.maxX - pillW + 4,
+                    y: cardRect.maxY - pillH + 4,
+                    width: pillW,
+                    height: pillH)
+                let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2)
+                NSColor.systemBlue.setFill()
+                pillPath.fill()
+                NSColor.white.withAlphaComponent(0.85).setStroke()
+                pillPath.lineWidth = 1.5
+                pillPath.stroke()
+                text.draw(
+                    at: NSPoint(
+                        x: pillRect.midX - textSize.width / 2,
+                        y: pillRect.midY - textSize.height / 2),
+                    withAttributes: attrs)
+            }
+            return true
+        }
     }
 }

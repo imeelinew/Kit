@@ -139,13 +139,14 @@ extension ClipboardStore {
             return true
         }) else { return false }
         lastPrunedAt = date
-        let undoExpired = deletedEntry.map { $0.item.lastCopiedAt < cutoff } == true
-        if undoExpired { discardDeletion() }
-        for id in expiredMemberships { stackMembership.removeValue(forKey: id) }
+        for id in expiredMemberships {
+            stackMembership.removeValue(forKey: id)
+            stackAddedAt.removeValue(forKey: id)
+        }
         let remaining = items.filter { $0.lastCopiedAt >= cutoff }
         if remaining.count != items.count {
             items = remaining
-        } else if deletedCount > 0 || undoExpired || !expiredMemberships.isEmpty {
+        } else if deletedCount > 0 || !expiredMemberships.isEmpty {
             // Even a deletion beyond the resident window invalidates paginated search results.
             revision &+= 1
         }

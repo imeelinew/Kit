@@ -165,6 +165,7 @@ final class AppSettings {
     private enum Key {
         static let clipboardRetention = "clipboardRetentionDays"
         static let updateHistoryAfterAction = "updateHistoryAfterAction"
+        static let holdToPaste = "holdToPaste"
         static let clipboardDisabledApps = "clipboardDisabledApps"
         static let clipboardPaused = "clipboardPaused"
         static let clipboardPauseUntil = "clipboardPauseUntil"
@@ -177,10 +178,7 @@ final class AppSettings {
         static let showMenuBarIcon = "showMenuBarIcon"
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
-        static let universalClipboardSoundEnabled = "universalClipboardSoundEnabled"
         static let copySoundEffect = "copySoundEffect"
-        static let hapticFeedbackEnabled = "hapticFeedbackEnabled"
-        static let palettePlacement = "palettePlacement"
     }
 
     private(set) var clipboardRetention: ClipboardRetention {
@@ -192,6 +190,10 @@ final class AppSettings {
             defaults.set(updateHistoryAfterAction, forKey: Key.updateHistoryAfterAction)
             updateHistoryAfterActionObservers.notify(updateHistoryAfterAction)
         }
+    }
+
+    var holdToPaste: Bool {
+        didSet { defaults.set(holdToPaste, forKey: Key.holdToPaste) }
     }
 
     /// Persist only a committed policy; requests and cancelled confirmations never reach defaults.
@@ -264,28 +266,8 @@ final class AppSettings {
         didSet { defaults.set(soundEffectsEnabled, forKey: Key.soundEffectsEnabled) }
     }
 
-    var universalClipboardSoundEnabled: Bool {
-        didSet { defaults.set(universalClipboardSoundEnabled, forKey: Key.universalClipboardSoundEnabled) }
-    }
-
     var copySoundEffect: CopySoundEffect {
         didSet { defaults.set(copySoundEffect.rawValue, forKey: Key.copySoundEffect) }
-    }
-
-    /// Trackpad ticks when the pointer crosses a list row or a row crosses the viewport edge.
-    var hapticFeedbackEnabled: Bool {
-        didSet { defaults.set(hapticFeedbackEnabled, forKey: Key.hapticFeedbackEnabled) }
-    }
-
-    var palettePlacement: PalettePlacement? {
-        didSet {
-            guard palettePlacement != oldValue else { return }
-            if let palettePlacement, let data = try? JSONEncoder().encode(palettePlacement) {
-                defaults.set(data, forKey: Key.palettePlacement)
-            } else {
-                defaults.removeObject(forKey: Key.palettePlacement)
-            }
-        }
     }
 
     func observeImageTextSearchEnabled(
@@ -336,6 +318,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         updateHistoryAfterAction = defaults.object(forKey: Key.updateHistoryAfterAction) as? Bool ?? true
+        holdToPaste = defaults.bool(forKey: Key.holdToPaste)
         clipboardRetention =
             ClipboardRetention(rawValue: defaults.integer(forKey: Key.clipboardRetention))
             ?? .threeMonths
@@ -358,15 +341,9 @@ final class AppSettings {
         animateMenuBarIconOnCopy =
             defaults.object(forKey: Key.animateMenuBarIconOnCopy) as? Bool ?? true
         soundEffectsEnabled = defaults.object(forKey: Key.soundEffectsEnabled) as? Bool ?? true
-        universalClipboardSoundEnabled = defaults.bool(forKey: Key.universalClipboardSoundEnabled)
         copySoundEffect =
             defaults.object(forKey: Key.copySoundEffect) == nil
             ? .woodTap
             : CopySoundEffect(rawValue: defaults.integer(forKey: Key.copySoundEffect)) ?? .woodTap
-        hapticFeedbackEnabled =
-            defaults.object(forKey: Key.hapticFeedbackEnabled) as? Bool ?? true
-        palettePlacement =
-            defaults.data(forKey: Key.palettePlacement)
-            .flatMap { try? JSONDecoder().decode(PalettePlacement.self, from: $0) }
     }
 }

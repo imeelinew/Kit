@@ -37,51 +37,56 @@ struct ClipboardSettingsView: View {
                 }
 
                 Button(action: addExcludedApp) {
-                    Image(systemName: "plus")
+                    Label("Add Application…", systemImage: "plus")
                 }
-                .accessibilityLabel("Add Application…")
+                .buttonStyle(.borderless)
             }
 
             Section("Clipboard History") {
+                Toggle(isOn: $settings.holdToPaste) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hold to Paste")
+                        Text("Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Toggle("Update history after action", isOn: $settings.updateHistoryAfterAction)
 
-                PreferencesRow(label: "Keep history for") {
-                    Picker("Keep history for", selection: Binding(
-                        get: { settings.clipboardRetention },
-                        set: { changeRetention(to: $0) }
-                    )) {
-                        ForEach(ClipboardRetention.allCases) { retention in
-                            Text(LocalizedStringKey(retention.title)).tag(retention)
-                        }
+                Picker("Keep history for", selection: Binding(
+                    get: { settings.clipboardRetention },
+                    set: { changeRetention(to: $0) }
+                )) {
+                    ForEach(ClipboardRetention.allCases) { retention in
+                        Text(LocalizedStringKey(retention.title)).tag(retention)
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    .confirmationDialog(
-                        Text(verbatim: retentionConfirmationTitle),
-                        isPresented: $confirmingRetentionChange,
-                        titleVisibility: .visible,
-                        presenting: retentionConfirmation
-                    ) { confirmation in
-                        Button("Delete and Change", role: .destructive) {
-                            changeRetention(to: confirmation.retention, confirming: confirmation.impact)
-                        }
-                        Button("Cancel", role: .cancel) { retentionConfirmation = nil }
-                    } message: { confirmation in
-                        Text(verbatim: retentionConfirmationMessage(confirmation.impact))
+                }
+                .pickerStyle(.menu)
+                .confirmationDialog(
+                    Text(verbatim: retentionConfirmationTitle),
+                    isPresented: $confirmingRetentionChange,
+                    titleVisibility: .visible,
+                    presenting: retentionConfirmation
+                ) { confirmation in
+                    Button("Delete and Change", role: .destructive) {
+                        changeRetention(to: confirmation.retention, confirming: confirmation.impact)
                     }
-                    .task(id: retentionConfirmation?.id) {
-                        guard retentionConfirmation != nil else { return }
-                        // Let the previous native sheet dismiss before presenting revised counts.
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        confirmingRetentionChange = true
-                    }
+                    Button("Cancel", role: .cancel) { retentionConfirmation = nil }
+                } message: { confirmation in
+                    Text(verbatim: retentionConfirmationMessage(confirmation.impact))
+                }
+                .task(id: retentionConfirmation?.id) {
+                    guard retentionConfirmation != nil else { return }
+                    // Let the previous native sheet dismiss before presenting revised counts.
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    confirmingRetentionChange = true
                 }
 
                 PreferencesRow(label: "Clear history") {
                     Button("Clear…", action: clearHistory)
                         .foregroundStyle(.red)
-                        .controlSize(.regular)
                 }
             }
 

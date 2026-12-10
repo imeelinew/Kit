@@ -1,5 +1,4 @@
 import AppKit
-import KeyboardShortcuts
 
 @MainActor
 final class AppCore {
@@ -50,8 +49,8 @@ final class AppCore {
         updateService.start()
         clipboardStore.maxAge = settings.clipboardRetention.maxAge
         clipboardStore.load()
-        clipboardManager.onItemCaptured = { [weak self] isUniversalClipboard in
-            self?.handleCopySucceeded(isUniversalClipboard: isUniversalClipboard)
+        clipboardManager.onItemCaptured = { [weak self] in
+            self?.handleCopySucceeded()
         }
         clipboardManager.start()
         let savedPause = settings.savedClipboardPause
@@ -65,9 +64,9 @@ final class AppCore {
         menuBarController.start()
         windowController.prewarm()
 
-        KeyboardShortcuts.onKeyDown(for: .toggleClipboard) { [weak self] in
+        GlobalHotkeyManager.shared.start(shortcut: KitShortcut.toggleClipboard.shortcut) { [weak self] in
             guard let self, Self.shouldHandleToggleHotkey(event: NSApp.currentEvent) else { return }
-            togglePalette()
+            self.togglePalette()
         }
     }
 
@@ -148,8 +147,14 @@ final class AppCore {
         windowController.runModalAlert(alert)
     }
 
-    func runFileAccessPanel(_ panel: NSOpenPanel) -> NSApplication.ModalResponse {
-        windowController.runFileAccessPanel(panel)
+    var activePalettePanel: PalettePanel? {
+        windowController.activePanel
+    }
+
+    func performWithNativeMenu(_ body: () -> Void) {
+        windowController.isTrackingNativeMenu = true
+        defer { windowController.isTrackingNativeMenu = false }
+        body()
     }
 
     func requestQuit() {
@@ -188,20 +193,78 @@ final class AppCore {
 
     func pasteKeepingWindowOpen(_ item: ClipboardItem) {
         if let target = windowController.pasteTargetTextField {
-            startTransfer { [clipboardStore] in
-                await Paster.paste(item, store: clipboardStore, into: target, keepingPaletteOpen: true)
+            startTransfer { [weak self, clipboardStore] in
+                let succeeded = await Paster.paste(
+                    item, store: clipboardStore, into: target, keepingPaletteOpen: true)
+                if succeeded {
+                    self?.palette.recordKeepOpenPasteSuccess(itemIDs: [item.id])
+                }
             }
             return
         }
         guard let previous = windowController.pasteTargetApp else { return }
-        startTransfer { [clipboardStore] in
-            await Paster.paste(item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+        startTransfer { [weak self, clipboardStore] in
+            let succeeded = await Paster.paste(
+                item, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+            if succeeded {
+                self?.palette.recordKeepOpenPasteSuccess(itemIDs: [item.id])
+            }
+        }
+    }
+
+    func pasteMultiple(_ items: [ClipboardItem], keepingOpen: Bool = false) {
+        guard !items.isEmpty else { return }
+        if items.count == 1, let single = items.first {
+            if keepingOpen { pasteKeepingWindowOpen(single) } else { paste(single) }
+            return
+        }
+        let ids = Set(items.map(\.id))
+        if let target = windowController.pasteTargetTextField {
+            if keepingOpen {
+                startTransfer { [weak self, clipboardStore] in
+                    let succeeded = await Paster.pasteMultiple(
+                        items, store: clipboardStore, into: target, keepingPaletteOpen: true)
+                    if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+                }
+            } else {
+                startHidingTransfer { [clipboardStore] willDeliver in
+                    await Paster.pasteMultiple(
+                        items, store: clipboardStore, into: target, willDeliver: willDeliver)
+                }
+            }
+            return
+        }
+        guard let previous = windowController.pasteTargetApp else { return }
+        if keepingOpen {
+            startTransfer { [weak self, clipboardStore] in
+                let succeeded = await Paster.pasteMultiple(
+                    items, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
+                if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+            }
+        } else {
+            startHidingTransfer { [clipboardStore] willDeliver in
+                await Paster.pasteMultiple(
+                    items, store: clipboardStore, previousApp: previous, willDeliver: willDeliver)
+            }
         }
     }
 
     func copyToClipboard(_ item: ClipboardItem) {
         startHidingTransfer { [weak self, clipboardStore] willWrite in
             let succeeded = await Paster.copy(item, store: clipboardStore, willWrite: willWrite)
+            if succeeded { self?.handleCopySucceeded() }
+            return succeeded
+        }
+    }
+
+    func copyMultipleToClipboard(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        if items.count == 1, let single = items.first {
+            copyToClipboard(single)
+            return
+        }
+        startHidingTransfer { [weak self, clipboardStore] willWrite in
+            let succeeded = await Paster.copyMultiple(items, store: clipboardStore, willWrite: willWrite)
             if succeeded { self?.handleCopySucceeded() }
             return succeeded
         }
@@ -229,34 +292,16 @@ final class AppCore {
 
     func shareImage(_ item: ClipboardItem) {
         guard item.hasImagePreview, windowController.isVisible else { return }
-        startTransfer { [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            if item.isFileBacked {
-                guard let access = await ClipboardFileAccess.acquire(item, store: clipboardStore),
-                    let url = access.urls.first, !Task.isCancelled else { return }
-                windowController.showImageSharePicker(for: url, fileAccess: access)
-            } else if let url = clipboardStore.imageURL(for: item),
-                ClipboardFileAccess.availability(of: url) == .available
-            {
-                windowController.showImageSharePicker(for: url as NSURL)
-            } else {
-                ClipboardFileAccess.showUnavailable()
-            }
+        guard let url = clipboardStore.imageURL(for: item),
+            FileManager.default.fileExists(atPath: url.path)
+        else {
+            NSSound.beep()
+            return
         }
+        windowController.showImageSharePicker(for: url as NSURL)
     }
 
     func revealClipboardItem(_ item: ClipboardItem, dismissPalette: Bool = true) {
-        if item.isFileBacked {
-            startTransfer { [weak self] in
-                guard let self,
-                    let lease = await ClipboardFileAccess.acquire(item, store: self.clipboardStore),
-                    !Task.isCancelled else { return }
-                defer { withExtendedLifetime(lease) {} }
-                if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
-                NSWorkspace.shared.activateFileViewerSelecting(lease.urls.map { $0 as URL })
-            }
-            return
-        }
         let url: URL
         switch item.kind {
         case .image:
@@ -295,19 +340,9 @@ final class AppCore {
                 return
             }
             guard let url = self.clipboardStore.imageURL(for: item) else { return }
-            let access: FileAccessLease?
-            if item.isFileBacked {
-                guard let lease = await ClipboardFileAccess.acquire(item, store: self.clipboardStore)
-                else { return }
-                access = lease
-                _ = await Task.detached { ImageThumbnail.refreshFile(at: url) }.value
-            } else {
-                access = nil
-            }
-            defer { withExtendedLifetime(access) {} }
             guard let image = await ImageThumbnail.loadAsync(url, maxPixel: self.pinnedWindows.imageDecodeMaxPixel),
                 !Task.isCancelled else {
-                if !Task.isCancelled { ClipboardFileAccess.showFailure(filename: url.lastPathComponent) }
+                if !Task.isCancelled { NSSound.beep() }
                 return
             }
             let title = item.displayTitle(locale: self.settings.language.locale)
@@ -319,8 +354,8 @@ final class AppCore {
         }
     }
 
-    private func handleCopySucceeded(isUniversalClipboard: Bool = false) {
-        if settings.soundEffectsEnabled && (!isUniversalClipboard || settings.universalClipboardSoundEnabled) {
+    private func handleCopySucceeded() {
+        if settings.soundEffectsEnabled {
             copySoundPlayer.play(settings.copySoundEffect)
         }
         if settings.showMenuBarIcon && settings.animateMenuBarIconOnCopy {

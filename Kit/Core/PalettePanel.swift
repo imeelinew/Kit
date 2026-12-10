@@ -1,6 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -14,18 +14,17 @@ protocol PaletteHoverHandling: AnyObject {
 final class PalettePanel: NSPanel {
     weak var paletteViewModel: PaletteViewModel? {
         didSet {
-            paletteViewModel?.onMenuOpenChanged = { [weak self] open in
-                if open {
-                    self?.setSearchCaretHidden(true)
-                } else {
-                    self?.requestSearchFocus()
-                }
-            }
             paletteViewModel?.onSearchFocusRequested = { [weak self] in
                 self?.requestSearchFocus()
             }
             paletteViewModel?.onSearchQueryChanged = { [weak self] in
                 self?.beginKeyboardSelection()
+            }
+            paletteViewModel?.onLaunchStackFlight = { [weak self] request in
+                self?.flightOverlay?.launch(request)
+            }
+            paletteViewModel?.onLaunchDeletePoof = { [weak self] request in
+                self?.flightOverlay?.launchDeletePoof(request)
             }
         }
     }
@@ -34,13 +33,12 @@ final class PalettePanel: NSPanel {
     private var hoverActivationMouseLocation: NSPoint
     private var pointerHasMoved = false
     private weak var hoverHandler: (any PaletteHoverHandling)?
-    var onPlacementChanged: ((PalettePlacement?) -> Void)?
 
     var hoverMouseLocation: NSPoint { mouseLocation() }
 
     func beginPresentation() {
-        stackSwipe.reset()
         beginKeyboardSelection()
+        paletteViewModel?.isCommandHeld = NSEvent.modifierFlags.contains(.command)
     }
 
     func registerHoverHandler(_ handler: any PaletteHoverHandling) {
@@ -68,9 +66,37 @@ final class PalettePanel: NSPanel {
     }
 
     private weak var searchField: NSTextField?
+    private weak var searchPillView: NSView?
+    private weak var typeFilterPillView: NSView?
+    private weak var stackNamePillView: NSView?
+    private weak var glassView: NSGlassEffectView?
+    private weak var flightOverlay: StackFlightOverlayView?
     private var pendingSearchFocusRequest: UUID?
-    private var windowDrag: PaletteWindowDrag?
-    private var stackSwipe = HorizontalStackSwipe()
+    private var isRetreatedForExternalDrag = false
+    var isDraggingCard = false
+
+    /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
+    var glassSurfaceView: NSView? { glassView }
+
+    func setExternalDragRetreat(_ retreated: Bool) {
+        guard isRetreatedForExternalDrag != retreated else { return }
+        isRetreatedForExternalDrag = retreated
+        ignoresMouseEvents = retreated
+        let targetAlpha: CGFloat = retreated ? 0 : 1
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            alphaValue = targetAlpha
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = retreated ? 0.14 : 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.animator().alphaValue = targetAlpha
+            }
+        }
+    }
+
+    func registerSearchPillView(_ view: NSView) { searchPillView = view }
+    func registerTypeFilterPillView(_ view: NSView) { typeFilterPillView = view }
+    func registerStackNamePillView(_ view: NSView) { stackNamePillView = view }
 
     private static let relevantModifiers: NSEvent.ModifierFlags = [
         .command, .option, .control, .shift,
@@ -84,56 +110,68 @@ final class PalettePanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, isWindowDragRegion(event.locationInWindow),
-            paletteViewModel?.menuOpen != true
-        {
-            paletteViewModel?.dismissPeekIfNeeded()
-            windowDrag = PaletteWindowDrag(
-                window: self,
-                pointer: convertPoint(toScreen: event.locationInWindow),
-                onCommit: { [weak self] placement in
-                    self?.onPlacementChanged?(placement)
-                }
-            )
-            return
-        }
-        if let windowDrag {
-            if event.type == .leftMouseDragged {
-                windowDrag.update(pointer: convertPoint(toScreen: event.locationInWindow))
-                return
+        if event.type == .flagsChanged {
+            let held = event.modifierFlags.contains(.command)
+            if paletteViewModel?.isCommandHeld != held {
+                paletteViewModel?.isCommandHeld = held
             }
-            if event.type == .leftMouseUp {
-                windowDrag.end()
-                self.windowDrag = nil
+        }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            if let vm = paletteViewModel, vm.quickLookOpen {
+                vm.quickLookOpen = false
                 return
             }
         }
-        if event.type == .scrollWheel, handleStackSwipe(event) {
-            return
+        if event.type == .leftMouseDown {
+            handleOutsideInlineControlClick(event)
         }
         if event.type == .keyDown { beginKeyboardSelection() }
         if event.type == .keyDown, route(event) { return }
         if event.type == .keyDown { _ = moveSearchFocusForTyping(event) }
         super.sendEvent(event)
         // Keep movement delivery independent of tracking-area invalidation during list
-        // updates and content reattachment. The table still owns hit testing and visual hover feedback.
+        // updates and content reattachment. The collection view still owns hit testing and hover feedback.
         if event.type == .mouseMoved {
             hoverHandler?.mouseMoved(with: event)
         }
     }
 
-    override func orderOut(_ sender: Any?) {
-        windowDrag?.end()
-        windowDrag = nil
-        stackSwipe.reset()
-        super.orderOut(sender)
+    private func handleOutsideInlineControlClick(_ event: NSEvent) {
+        guard let vm = paletteViewModel else { return }
+        let point = event.locationInWindow
+        if vm.isSearchExpanded && vm.queryIsEmpty {
+            let inSearch = viewContainsWindowPoint(searchPillView, point)
+            let inFilter = viewContainsWindowPoint(typeFilterPillView, point)
+            if !inSearch && !inFilter {
+                vm.isSearchExpanded = false
+                if let editor = searchField?.currentEditor(), firstResponder === editor {
+                    makeFirstResponder(nil)
+                }
+            }
+        }
+        if vm.isNamingStack, !viewContainsWindowPoint(stackNamePillView, point) {
+            vm.cancelStackName()
+            makeFirstResponder(nil)
+        }
     }
 
-    private func isWindowDragRegion(_ point: CGPoint) -> Bool {
-        // Keep search editing and filter controls outside the window drag surface
-        let headerBottom = frame.height - Theme.Size.headerHeight - Theme.Size.headerPadding
-        return point.y >= frame.height - Theme.Size.headerPadding
-            || (point.y >= headerBottom && (point.x < 16 || point.x > frame.width - 16))
+    private func viewContainsWindowPoint(_ view: NSView?, _ windowPoint: NSPoint) -> Bool {
+        guard let view, view.window === self, !view.isHiddenOrHasHiddenAncestor else { return false }
+        let local = view.convert(windowPoint, from: nil)
+        return view.bounds.insetBy(dx: -4, dy: -4).contains(local)
+    }
+
+    /// Allow the shelf to sit over the Dock and slide smoothly from below the screen edge.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    override func orderOut(_ sender: Any?) {
+        paletteViewModel?.isCommandHeld = false
+        isDraggingCard = false
+        isRetreatedForExternalDrag = false
+        flightOverlay?.clearActiveFlights()
+        super.orderOut(sender)
     }
 
     private func route(_ event: NSEvent) -> Bool {
@@ -149,48 +187,44 @@ final class PalettePanel: NSPanel {
         {
             return handled
         }
-        let shortcut = KeyboardShortcuts.Shortcut(event: event)
+        let shortcut = AppShortcut(event: event)
 
+        if modifiers == .shift, keyCode == kVK_LeftArrow {
+            return paletteViewModel.handle(.extendSelection(-1))
+        }
+        if modifiers == .shift, keyCode == kVK_RightArrow {
+            return paletteViewModel.handle(.extendSelection(1))
+        }
         if modifiers == .shift, keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
             return handleOnce(.pasteKeepingOpen, event: event)
         }
         if modifiers == .shift, keyCode == kVK_Tab {
-            guard !paletteViewModel.menuOpen else { return true }
             return paletteViewModel.handle(.cycleStack(-1))
         }
 
         if modifiers == .command, keyCode == kVK_ANSI_Z {
             if event.isARepeat { return true }
-            if !paletteViewModel.menuOpen {
-                if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
-                    return false
-                }
-                if !paletteViewModel.prefersDeletionUndo, undoTextEdit() { return true }
+            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
+                return false
             }
-            return paletteViewModel.handle(.undoDelete)
+            _ = undoTextEdit()
+            return true
         }
 
         if modifiers == .command {
-            if let stackIndex = Self.stackIndex(forNumberKeyCode: keyCode) {
-                return handleOnce(.selectStack(stackIndex), event: event)
+            if let cardIndex = Self.stackIndex(forNumberKeyCode: keyCode) {
+                return handleOnce(.quickPaste(cardIndex), event: event)
             }
             switch keyCode {
             case kVK_ANSI_Comma:
                 return handleOnce(.settings, event: event)
             case kVK_ANSI_Q:
                 return handleOnce(.quit, event: event)
+            case kVK_Delete:
+                return paletteViewModel.handle(.clearQuery)
             default:
                 break
             }
-        }
-
-        if modifiers == .command, keyCode == kVK_Delete {
-            return paletteViewModel.handle(.clearQuery)
-        }
-
-        // The action menu's Delete row: fixed at Control-Backspace, not user-recordable.
-        if modifiers == .control, keyCode == kVK_Delete {
-            return handleOnce(.delete, event: event)
         }
 
         if modifiers == .command, keyCode == kVK_ANSI_C,
@@ -200,23 +234,42 @@ final class PalettePanel: NSPanel {
             return true
         }
 
-        if PaletteShortcut.actions.matches(shortcut) {
-            return handleOnce(.toggleActions, event: event)
+        // User-customizable palette & action shortcuts
+        if KitShortcut.focusSearch.matches(shortcut) {
+            return handleOnce(.focusSearch, event: event)
         }
-        if PaletteShortcut.copyToClipboard.matches(shortcut) {
-            return handleOnce(.copy, event: event)
+        if KitShortcut.previousStack.matches(shortcut) {
+            return paletteViewModel.handle(.cycleStack(-1))
         }
-        if PaletteShortcut.pinToScreen.matches(shortcut) {
-            return handleOnce(.pinToScreen, event: event)
+        if KitShortcut.nextStack.matches(shortcut) {
+            return paletteViewModel.handle(.cycleStack(1))
         }
-        if PaletteShortcut.showInFinder.matches(shortcut) {
-            return handleOnce(.revealInFinder, event: event)
-        }
-        if PaletteShortcut.showNextType.matches(shortcut) {
+        if KitShortcut.showNextType.matches(shortcut) {
             return paletteViewModel.handle(.cycleType(1))
         }
-        if PaletteShortcut.showPreviousType.matches(shortcut) {
+        if KitShortcut.showPreviousType.matches(shortcut) {
             return paletteViewModel.handle(.cycleType(-1))
+        }
+        if KitShortcut.actions.matches(shortcut) {
+            return handleOnce(.toggleActions, event: event)
+        }
+        if KitShortcut.quickLook.matches(shortcut) {
+            return handleOnce(.toggleQuickLook, event: event)
+        }
+        if KitShortcut.copyToClipboard.matches(shortcut) {
+            return handleOnce(.copy, event: event)
+        }
+        if KitShortcut.pinToScreen.matches(shortcut) {
+            return handleOnce(.pinToScreen, event: event)
+        }
+        if KitShortcut.showInFinder.matches(shortcut) {
+            return handleOnce(.revealInFinder, event: event)
+        }
+        if KitShortcut.toggleFavorite.matches(shortcut) {
+            return handleOnce(.toggleFavorite, event: event)
+        }
+        if KitShortcut.deleteEntry.matches(shortcut) {
+            return handleOnce(.delete, event: event)
         }
 
         if modifiers == .command {
@@ -235,13 +288,15 @@ final class PalettePanel: NSPanel {
             case kVK_UpArrow:
                 return paletteViewModel.handle(.move(-1))
             case kVK_LeftArrow:
-                guard canSwitchStackWithArrowKey(viewModel: paletteViewModel) else { break }
-                return paletteViewModel.handle(.cycleStack(-1))
+                guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
+                return paletteViewModel.handle(.move(-1))
             case kVK_RightArrow:
-                guard canSwitchStackWithArrowKey(viewModel: paletteViewModel) else { break }
-                return paletteViewModel.handle(.cycleStack(1))
+                guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
+                return paletteViewModel.handle(.move(1))
+            case kVK_Space:
+                guard !paletteViewModel.isSearchExpanded else { break }
+                return handleOnce(.toggleQuickLook, event: event)
             case kVK_Tab:
-                guard !paletteViewModel.menuOpen else { return true }
                 return paletteViewModel.handle(.cycleStack(1))
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 return handleOnce(.activate, event: event)
@@ -252,9 +307,7 @@ final class PalettePanel: NSPanel {
             }
         }
 
-        // An overlay menu is modal. Unsupported keys must not leak into the search editor or the
-        // read-only preview behind it.
-        return paletteViewModel.menuOpen
+        return false
     }
 
     /// `true` consumes the key, `false` lets the stack name field see it, `nil` is not naming.
@@ -301,11 +354,15 @@ final class PalettePanel: NSPanel {
         return paletteViewModel?.handle(command) ?? false
     }
 
-    private func canSwitchStackWithArrowKey(viewModel: PaletteViewModel) -> Bool {
-        !viewModel.menuOpen
-            && !viewModel.imageQuickLookOpen
-            && viewModel.query.isEmpty
-            && !(firstResponder is PreviewTextView)
+    private func canNavigateCardsHorizontally(viewModel: PaletteViewModel) -> Bool {
+        if firstResponder is PreviewTextView { return false }
+        // Let left/right move the search caret when actively editing a non-empty query
+        if viewModel.isSearchExpanded, !viewModel.query.isEmpty,
+            let editor = searchField?.currentEditor(), firstResponder === editor
+        {
+            return false
+        }
+        return true
     }
 
     private static func stackIndex(forNumberKeyCode keyCode: Int) -> Int? {
@@ -321,36 +378,6 @@ final class PalettePanel: NSPanel {
         case kVK_ANSI_9: 8
         default: nil
         }
-    }
-
-    private func handleStackSwipe(_ event: NSEvent) -> Bool {
-        guard let paletteViewModel else {
-            stackSwipe.reset()
-            return false
-        }
-        let eligible = !paletteViewModel.menuOpen
-            && !paletteViewModel.imageQuickLookOpen
-            && !paletteViewModel.isNamingStack
-            && isStackSwipeRegion(event.locationInWindow, isEmptyResults: paletteViewModel.results.isEmpty)
-        let outcome = stackSwipe.handle(event, eligibleToStart: eligible)
-        if let delta = outcome.triggerDelta {
-            beginKeyboardSelection()
-            let previousStack = paletteViewModel.stackFilter
-            paletteViewModel.handle(.cycleStack(delta))
-            if paletteViewModel.stackFilter != previousStack {
-                PaletteHaptics.tick()
-            }
-        }
-        return outcome.consumeEvent
-    }
-
-    private func isStackSwipeRegion(_ point: CGPoint, isEmptyResults: Bool) -> Bool {
-        let contentTop = frame.height - Theme.Size.headerHeight - Theme.Size.headerPadding
-        guard point.y >= Theme.Size.bottomBarHeight, point.y <= contentTop else { return false }
-        if isEmptyResults {
-            return point.x >= 0 && point.x <= frame.width
-        }
-        return point.x >= 0 && point.x <= Theme.Size.clipboardListWidth
     }
 
     func registerSearchField(_ field: NSTextField) {
@@ -386,20 +413,9 @@ final class PalettePanel: NSPanel {
         else { return false }
         guard makeFirstResponder(searchField) else { return false }
         pendingSearchFocusRequest = nil
-        setSearchCaretHidden(paletteViewModel?.menuOpen == true)
         return true
     }
 
-    private func setSearchCaretHidden(_ hidden: Bool) {
-        guard let editor = searchField?.currentEditor() as? NSTextView,
-            firstResponder === editor
-        else { return }
-        editor.insertionPointColor = hidden ? .clear : .textColor
-        editor.updateInsertionPointStateAndRestartTimer(!hidden)
-    }
-
-    /// Search edits take precedence after typing; a just-deleted entry takes precedence
-    /// even when it was deleted from filtered results with the search editor focused.
     private func undoTextEdit() -> Bool {
         guard let editor = firstResponder as? NSTextView, editor.isEditable,
             !editor.hasMarkedText(), let manager = editor.undoManager, manager.canUndo
@@ -408,11 +424,9 @@ final class PalettePanel: NSPanel {
         return true
     }
 
-    /// Keep palette editing behind its modal actions and identify copied text as Kit content
+    /// Keep palette editing clean and identify copied text as Kit content.
     private func handleEditingShortcut(_ keyCode: Int) -> Bool {
-        guard paletteViewModel?.menuOpen != true || paletteViewModel?.isNamingStack == true,
-            let editor = firstResponder as? NSTextView
-        else { return false }
+        guard let editor = firstResponder as? NSTextView else { return false }
 
         switch keyCode {
         case kVK_ANSI_C:
@@ -433,9 +447,8 @@ final class PalettePanel: NSPanel {
         }
     }
 
-    private func selectableEditor(menuOpen: Bool, namingStack: Bool) -> NSTextView? {
-        guard !menuOpen || namingStack,
-            let editor = firstResponder as? NSTextView,
+    private func selectableEditor() -> NSTextView? {
+        guard let editor = firstResponder as? NSTextView,
             (editor as? PreviewTextView)?.canCopyCurrentSelection != false,
             editor.selectedRange().length > 0
         else { return nil }
@@ -443,15 +456,12 @@ final class PalettePanel: NSPanel {
     }
 
     private func canCopySelectedText(viewModel: PaletteViewModel) -> Bool {
-        selectableEditor(menuOpen: viewModel.menuOpen, namingStack: viewModel.isNamingStack) != nil
+        selectableEditor() != nil
     }
 
     @discardableResult
     private func copySelectedText() -> Bool {
-        guard let editor = selectableEditor(
-            menuOpen: paletteViewModel?.menuOpen == true,
-            namingStack: paletteViewModel?.isNamingStack == true)
-        else { return false }
+        guard let editor = selectableEditor() else { return false }
         performMarkedPasteboardEdit { editor.copy(nil) }
         return true
     }
@@ -466,17 +476,20 @@ final class PalettePanel: NSPanel {
     }
 
     private func moveSearchFocusForTyping(_ event: NSEvent) -> Bool {
-        guard paletteViewModel?.menuOpen != true,
-            paletteViewModel?.isNamingStack != true,
-            firstResponder is PreviewTextView || firstResponder === self,
+        guard let paletteViewModel,
+            paletteViewModel.isSearchExpanded,
+            !paletteViewModel.isNamingStack,
+            Int(event.keyCode) != kVK_Space,
             startsSearchTyping(event),
             let searchField,
             searchField.isEnabled
         else { return false }
 
+        if firstResponder === searchField.currentEditor() {
+            return false
+        }
         guard makeFirstResponder(searchField) else { return false }
         pendingSearchFocusRequest = nil
-        setSearchCaretHidden(false)
         return true
     }
 
@@ -517,54 +530,47 @@ final class PalettePanel: NSPanel {
         super.init(
             contentRect: NSRect(
                 x: 0, y: 0, width: panelSize.width, height: panelSize.height),
-            styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
 
         isFloatingPanel = true
         acceptsMouseMovedEvents = true
-        level = .floating
+        // Sit cleanly above the Dock (level 20) while remaining below native NSMenu (.popUpMenu = 101).
+        level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = false
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // Disable WindowServer's borderless window shadow, which creates a dark 1px rim around
+        // NSGlassEffectView; instead give NSGlassEffectView transparent outer padding and a soft
+        // GPU shadow path so the Liquid Glass perimeter stays luminous and clean.
+        hasShadow = false
         animationBehavior = .none
         isReleasedWhenClosed = false
 
         let frame = NSRect(
             x: 0, y: 0, width: panelSize.width, height: panelSize.height)
         let hosting = TransparentPaletteHostingView(rootView: rootView)
-        hosting.frame = frame
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
 
-        let backdrop = PaletteBackdropView(frame: frame)
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.material = .headerView
-        backdrop.blendingMode = .behindWindow
-        backdrop.state = .active
-
-        let glass = NSGlassEffectView(frame: frame)
-        glass.autoresizingMask = [.width, .height]
+        let glass = NSGlassEffectView(frame: .zero)
         glass.style = .regular
         glass.cornerRadius = Theme.Radius.panel
         glass.contentView = hosting
+        glassView = glass
 
-        // Clip the window corners so its shadow follows the glass surface
-        let shell = NSView(frame: frame)
+        let overlay = StackFlightOverlayView(frame: .zero)
+        flightOverlay = overlay
+
+        let shell = ShelfGlassContainerView(frame: frame, glassView: glass, flightOverlay: overlay)
         shell.autoresizingMask = [.width, .height]
-        shell.wantsLayer = true
-        shell.layer?.backgroundColor = NSColor.clear.cgColor
-        shell.layer?.cornerRadius = Theme.Radius.panel
-        shell.layer?.masksToBounds = true
-        shell.addSubview(backdrop)
-        shell.addSubview(glass)
         contentView = shell
     }
 
@@ -572,114 +578,227 @@ final class PalettePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class PaletteBackdropView: NSVisualEffectView {
-    override func updateLayer() {
-        super.updateLayer()
-        for variant in layer?.sublayers ?? [] {
-            for sublayer in variant.sublayers ?? [] where sublayer.name == "fill" {
-                sublayer.opacity = 0.38
-            }
+private final class ShelfGlassContainerView: NSView {
+    private let glassView: NSGlassEffectView
+    private let flightOverlay: StackFlightOverlayView
+
+    init(frame: NSRect, glassView: NSGlassEffectView, flightOverlay: StackFlightOverlayView) {
+        self.glassView = glassView
+        self.flightOverlay = flightOverlay
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+        addSubview(glassView)
+        addSubview(flightOverlay)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let padX = Theme.Size.panelShadowPadHorizontal
+        let padTop = Theme.Size.panelShadowPadTop
+        let padBottom = Theme.Size.panelShadowPadBottom
+        let glassFrame = NSRect(
+            x: padX,
+            y: padBottom,
+            width: max(1, bounds.width - padX * 2),
+            height: max(1, bounds.height - padTop - padBottom))
+        glassView.frame = glassFrame
+        flightOverlay.frame = glassFrame
+    }
+}
+
+/// Pure Core Animation overlay that glides a snapshot of a card along a buoyant curved arc
+/// into its destination Stack pill at 120fps without triggering SwiftUI layout passes.
+private final class StackFlightOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func clearActiveFlights() {
+        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+    }
+
+    func launch(_ request: PaletteViewModel.StackFlightRequest) {
+        guard let hostLayer = layer else { return }
+
+        let startRect = request.startFrameInSurface
+        let startCenter = CGPoint(x: startRect.midX, y: startRect.midY)
+        let targetCenter = CGPoint(
+            x: request.targetFrameInSurface.midX,
+            y: request.targetFrameInSurface.midY)
+
+        let cardLayer = CALayer()
+        cardLayer.bounds = CGRect(origin: .zero, size: startRect.size)
+        cardLayer.position = startCenter
+        cardLayer.contents = request.snapshot
+        cardLayer.contentsGravity = .resizeAspectFill
+        cardLayer.cornerRadius = Theme.Radius.card
+        cardLayer.cornerCurve = .continuous
+        cardLayer.masksToBounds = false
+        cardLayer.borderWidth = 1.5
+        cardLayer.borderColor = request.accentColor.withAlphaComponent(0.75).cgColor
+        cardLayer.shadowColor = NSColor.black.cgColor
+        cardLayer.shadowOpacity = 0.24
+        cardLayer.shadowRadius = 14
+        cardLayer.shadowOffset = CGSize(width: 0, height: 6)
+
+        // Wrap image inside an inner clipped layer so rounded corners and drop shadow coexist cleanly.
+        let scale = window?.backingScaleFactor ?? 2
+        let cgImage = request.snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let imageLayer = CALayer()
+        imageLayer.frame = cardLayer.bounds
+        imageLayer.contents = cgImage ?? request.snapshot
+        imageLayer.contentsScale = scale
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.cornerRadius = Theme.Radius.card
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
+        cardLayer.contents = nil
+        cardLayer.addSublayer(imageLayer)
+
+        hostLayer.addSublayer(cardLayer)
+
+        let duration: CFTimeInterval = 0.34
+        let dx = targetCenter.x - startCenter.x
+        let gatherPoint = CGPoint(
+            x: startCenter.x + dx * 0.24,
+            y: min(startCenter.y - 26, max(targetCenter.y + 42, startCenter.y - 46)))
+        let controlPoint = CGPoint(
+            x: startCenter.x + dx * 0.68,
+            y: targetCenter.y + 18)
+
+        let path = CGMutablePath()
+        path.move(to: startCenter)
+        path.addCurve(to: targetCenter, control1: gatherPoint, control2: controlPoint)
+
+        let positionAnim = CAKeyframeAnimation(keyPath: "position")
+        positionAnim.path = path
+        positionAnim.calculationMode = .paced
+        positionAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.0, 0.18, 1.0)
+
+        let tiltAngle: CGFloat = dx >= 0 ? 0.09 : -0.09
+        let scaleAnim = CAKeyframeAnimation(keyPath: "transform")
+        scaleAnim.values = [
+            NSValue(caTransform3D: CATransform3DIdentity),
+            NSValue(caTransform3D: CATransform3DConcat(
+                CATransform3DMakeScale(0.56, 0.56, 1),
+                CATransform3DMakeRotation(tiltAngle, 0, 0, 1))),
+            NSValue(caTransform3D: CATransform3DConcat(
+                CATransform3DMakeScale(0.14, 0.14, 1),
+                CATransform3DMakeRotation(tiltAngle * 0.35, 0, 0, 1))),
+        ]
+        scaleAnim.keyTimes = [0, 0.28, 1.0]
+        scaleAnim.timingFunctions = [
+            CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+            CAMediaTimingFunction(controlPoints: 0.32, 0, 0.2, 1),
+        ]
+
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [Float(1.0), Float(0.96), Float(0.92), Float(0.0)]
+        opacityAnim.keyTimes = [0, 0.28, 0.78, 1.0]
+
+        let group = CAAnimationGroup()
+        group.animations = [positionAnim, scaleAnim, opacityAnim]
+        group.duration = duration
+        if request.delay > 0 {
+            group.beginTime = cardLayer.convertTime(CACurrentMediaTime(), from: nil) + request.delay
+            group.fillMode = .both
+        } else {
+            group.fillMode = .forwards
         }
+        group.isRemovedOnCompletion = false
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            cardLayer.removeFromSuperlayer()
+        }
+        cardLayer.add(group, forKey: "stackGlideFlight")
+        CATransaction.commit()
+    }
+
+    /// Crisp in-place collapse-and-dissolve when deleting card(s) so the removed card visibly
+    /// shrinks away above the sliding neighboring cards.
+    func launchDeletePoof(_ request: PaletteViewModel.CardDeletePoofRequest) {
+        guard let hostLayer = layer else { return }
+
+        let rect = request.startFrameInSurface
+        let container = CALayer()
+        container.bounds = CGRect(origin: .zero, size: rect.size)
+        container.position = CGPoint(x: rect.midX, y: rect.midY)
+        container.zPosition = 10
+        container.masksToBounds = false
+        container.shadowColor = NSColor.black.cgColor
+        container.shadowOpacity = 0.22
+        container.shadowRadius = 12
+        container.shadowOffset = CGSize(width: 0, height: 5)
+
+        let scale = window?.backingScaleFactor ?? 2
+        let cgImage = request.snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let imageLayer = CALayer()
+        imageLayer.frame = container.bounds
+        imageLayer.contents = cgImage ?? request.snapshot
+        imageLayer.contentsScale = scale
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.cornerRadius = Theme.Radius.card
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
+        container.addSublayer(imageLayer)
+        hostLayer.addSublayer(container)
+
+        let duration: CFTimeInterval = 0.27
+        let scaleAnim = CAKeyframeAnimation(keyPath: "transform")
+        scaleAnim.values = [
+            NSValue(caTransform3D: CATransform3DIdentity),
+            NSValue(caTransform3D: CATransform3DMakeScale(1.03, 1.03, 1)),
+            NSValue(caTransform3D: CATransform3DMakeScale(0.42, 0.42, 1)),
+        ]
+        scaleAnim.keyTimes = [0, 0.16, 1.0]
+        scaleAnim.timingFunctions = [
+            CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+            CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1),
+        ]
+
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [Float(1.0), Float(1.0), Float(0.0)]
+        opacityAnim.keyTimes = [0, 0.34, 1.0]
+        opacityAnim.timingFunctions = [
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(controlPoints: 0.35, 0, 0.2, 1),
+        ]
+
+        let group = CAAnimationGroup()
+        group.animations = [scaleAnim, opacityAnim]
+        group.duration = duration
+        if request.delay > 0 {
+            group.beginTime = container.convertTime(CACurrentMediaTime(), from: nil) + request.delay
+            group.fillMode = .both
+        } else {
+            group.fillMode = .forwards
+        }
+        group.isRemovedOnCompletion = false
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            container.removeFromSuperlayer()
+        }
+        container.add(group, forKey: "cardDeletePoof")
+        CATransaction.commit()
     }
 }
 
 private final class TransparentPaletteHostingView<Content: View>: NSHostingView<Content> {
     override var isOpaque: Bool { false }
-}
-
-/// Tracks a single two-finger trackpad horizontal swipe with axis locking and momentum suppression.
-private struct HorizontalStackSwipe {
-    struct Outcome {
-        var consumeEvent = false
-        var triggerDelta: Int? = nil
-    }
-
-    private enum State {
-        case idle
-        case ignored
-        case tracking(dx: CGFloat, dy: CGFloat)
-        case vertical
-        case horizontal(dx: CGFloat)
-        case triggered
-    }
-
-    private static let axisLockDistance: CGFloat = 8
-    private static let horizontalDominanceRatio: CGFloat = 1.5
-    private static let triggerThreshold: CGFloat = 36
-
-    private var state: State = .idle
-    private var consumeMomentum = false
-
-    mutating func reset() {
-        state = .idle
-        consumeMomentum = false
-    }
-
-    mutating func handle(_ event: NSEvent, eligibleToStart: Bool) -> Outcome {
-        guard event.hasPreciseScrollingDeltas else { return Outcome() }
-
-        if !event.momentumPhase.isEmpty {
-            let consume = consumeMomentum
-            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
-                consumeMomentum = false
-            }
-            return Outcome(consumeEvent: consume)
-        }
-
-        let phase = event.phase
-        if phase.contains(.mayBegin) || phase.contains(.began) {
-            consumeMomentum = false
-            state = eligibleToStart ? .tracking(dx: 0, dy: 0) : .ignored
-            return Outcome()
-        }
-
-        if phase.contains(.ended) || phase.contains(.cancelled) {
-            switch state {
-            case .horizontal, .triggered:
-                consumeMomentum = true
-                state = .idle
-                return Outcome(consumeEvent: true)
-            default:
-                state = .idle
-                return Outcome()
-            }
-        }
-
-        guard phase.contains(.changed) else { return Outcome() }
-
-        switch state {
-        case .idle, .ignored, .vertical:
-            return Outcome()
-        case .triggered:
-            return Outcome(consumeEvent: true)
-        case .tracking(var dx, var dy):
-            dx += event.scrollingDeltaX
-            dy += event.scrollingDeltaY
-            if abs(dx) + abs(dy) < Self.axisLockDistance {
-                state = .tracking(dx: dx, dy: dy)
-                return Outcome()
-            }
-            if abs(dx) > abs(dy) * Self.horizontalDominanceRatio {
-                if abs(dx) >= Self.triggerThreshold {
-                    state = .triggered
-                    consumeMomentum = true
-                    return Outcome(consumeEvent: true, triggerDelta: dx < 0 ? 1 : -1)
-                }
-                state = .horizontal(dx: dx)
-                return Outcome(consumeEvent: true)
-            } else {
-                state = .vertical
-                return Outcome()
-            }
-        case .horizontal(var dx):
-            dx += event.scrollingDeltaX
-            if abs(dx) >= Self.triggerThreshold {
-                state = .triggered
-                consumeMomentum = true
-                return Outcome(consumeEvent: true, triggerDelta: dx < 0 ? 1 : -1)
-            }
-            state = .horizontal(dx: dx)
-            return Outcome(consumeEvent: true)
-        }
-    }
 }

@@ -9,12 +9,11 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var presentationTask: Task<Void, Never>?
     private var presentationID = UUID()
     private(set) var isPresenting = false
+    private(set) var isDismissing = false
     private var hiding = false
     private var modalAlertDepth = 0
+    var isTrackingNativeMenu = false
     private var sharePicker: NSSharingServicePicker?
-    private var sharePickerFileAccess: FileAccessLease?
-    // Keep security scopes open after the picker hands the file to a service
-    private var activeShareFileAccess: [NSSharingService: FileAccessLease] = [:]
     private(set) var previousApp: NSRunningApplication?
     private var previousTextField: TextFieldPasteTarget?
 
@@ -23,7 +22,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    var isVisible: Bool { (panel?.isVisible ?? false) && !isDismissing }
+    var activePanel: PalettePanel? { panel }
 
     var pasteTargetApp: NSRunningApplication? {
         guard let previousApp, !previousApp.isTerminated else { return nil }
@@ -70,6 +70,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         }
 
         let panel = ensurePanel()
+        isDismissing = false
+        panel.ignoresMouseEvents = false
         let request = UUID()
         presentationID = request
         isPresenting = true
@@ -86,14 +88,40 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 panel.contentView = detachedContentView
                 self.detachedContentView = nil
             }
-            panel.alphaValue = 1
-            panel.setFrame(finalFrame, display: false)
-            // Commit the complete selection, preview and footer while still offscreen.
-            panel.contentView?.layoutSubtreeIfNeeded()
-            panel.displayIfNeeded()
-            panel.makeKeyAndOrderFront(nil)
-            panel.orderFrontRegardless()
-            panel.requestSearchFocus()
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if reduceMotion {
+                panel.setFrame(finalFrame, display: false)
+                panel.alphaValue = 1
+                panel.contentView?.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                panel.makeKeyAndOrderFront(nil)
+                panel.orderFrontRegardless()
+            } else {
+                let startFrame = finalFrame.offsetBy(dx: 0, dy: -finalFrame.height)
+                panel.setFrame(startFrame, display: false)
+                panel.alphaValue = 1
+                // Commit the complete selection, cards and top bar while still offscreen.
+                panel.contentView?.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                panel.makeKeyAndOrderFront(nil)
+                panel.orderFrontRegardless()
+                // Run on the next turn so WindowServer commits startFrame before sliding upward.
+                DispatchQueue.main.async { [weak self, weak panel] in
+                    guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = 0.24
+                        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+                        panel.animator().setFrame(finalFrame, display: true)
+                    }, completionHandler: { [weak self, weak panel] in
+                        MainActor.assumeIsolated {
+                            guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
+                            if panel.frame != finalFrame {
+                                panel.setFrame(finalFrame, display: true)
+                            }
+                        }
+                    })
+                }
+            }
             NotificationCenter.default.post(name: ImageThumbnail.fileDidChange, object: nil)
             isPresenting = false
             presentationTask = nil
@@ -106,25 +134,53 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                     NSApp.activate(ignoringOtherApps: true)
                     panel.makeKeyAndOrderFront(nil)
                 }
-                panel.requestSearchFocus()
             }
         }
     }
 
     func hide(restoreFocus: Bool) {
-        if hiding { return }
+        if hiding || isDismissing { return }
         hiding = true
         defer { hiding = false }
-        presentationID = UUID()
+        let request = UUID()
+        presentationID = request
         presentationTask?.cancel()
         presentationTask = nil
         isPresenting = false
         sharePicker?.close()
+        core.palette.quickLookOpen = false
+
+        if restoreFocus { restorePreviousFocus() }
+
+        guard let panel, panel.isVisible,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            finishHideTeardown(panel: panel, request: request)
+            return
+        }
+
+        isDismissing = true
+        panel.ignoresMouseEvents = true
+        let endFrame = panel.frame.offsetBy(dx: 0, dy: -panel.frame.height)
+        // Symmetrical ease-in-out pace so the full downward glide reads at the same cadence as opening.
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.24
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.2, 1)
+            panel.animator().setFrame(endFrame, display: true)
+        }, completionHandler: { [weak self, weak panel] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationID == request else { return }
+                self.finishHideTeardown(panel: panel, request: request)
+            }
+        })
+    }
+
+    private func finishHideTeardown(panel: PalettePanel?, request: UUID) {
+        isDismissing = false
+        panel?.ignoresMouseEvents = false
         // AppKit can redraw the parent while a popover closes or restores focus. Mask it
         // before any teardown, and keep it masked until show() has prepared the next frame.
         panel?.alphaValue = 0
-        core.palette.imageQuickLookOpen = false
-        ImageQuickLook.close(immediately: true)
         if let panel, panel.isVisible {
             panel.orderOut(nil)
         }
@@ -139,17 +195,15 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         detachedContentView?.layoutSubtreeIfNeeded()
         ClipboardPreviewPayload.purgeSessionCaches()
         // Let orderOut and popover teardown finish before reattaching the empty hidden tree
-        let request = presentationID
         DispatchQueue.main.async { [weak self, weak panel] in
             guard let self, let panel, self.panel === panel,
-                presentationID == request, !isVisible, !isPresenting,
-                let contentView = detachedContentView
+                self.presentationID == request, !self.isVisible, !self.isPresenting, !self.isDismissing,
+                let contentView = self.detachedContentView
             else { return }
             panel.contentView = contentView
-            detachedContentView = nil
+            self.detachedContentView = nil
             contentView.layoutSubtreeIfNeeded()
         }
-        if restoreFocus { restorePreviousFocus() }
     }
 
     private func restorePreviousFocus() {
@@ -161,21 +215,30 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard isVisible, !hiding, modalAlertDepth == 0, sharePicker == nil else { return }
+        guard isVisible, !hiding, !isDismissing, modalAlertDepth == 0, !isTrackingNativeMenu, sharePicker == nil,
+            panel?.isDraggingCard != true
+        else {
+            return
+        }
+        // Keep the shelf open when focus moves into a child Quick Look popover.
+        if let panel, let keyWindow = NSApp.keyWindow,
+            panel.childWindows?.contains(where: { $0 === keyWindow }) == true
+        {
+            return
+        }
         core.hidePalette(restoreFocus: false)
     }
 
-    func showImageSharePicker(for url: NSURL, fileAccess: FileAccessLease? = nil) {
+    func showImageSharePicker(for url: NSURL) {
         guard let panel, panel.isVisible, let view = panel.contentView else { return }
         sharePicker?.close()
         let picker = NSSharingServicePicker(items: [url])
         picker.delegate = self
-        sharePickerFileAccess = fileAccess
         sharePicker = picker
         let anchor = NSRect(
-            x: view.bounds.maxX - Theme.Size.bottomBarHeight,
-            y: view.isFlipped ? view.bounds.maxY - Theme.Size.bottomBarHeight : view.bounds.minY,
-            width: 1, height: Theme.Size.bottomBarHeight)
+            x: view.bounds.midX,
+            y: view.isFlipped ? Theme.Size.headerHeight : view.bounds.maxY - Theme.Size.headerHeight,
+            width: 1, height: 1)
         picker.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
     }
 
@@ -190,39 +253,19 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         return response
     }
 
-    func runFileAccessPanel(_ panel: NSOpenPanel) -> NSApplication.ModalResponse {
-        modalAlertDepth += 1
-        defer {
-            modalAlertDepth = max(0, modalAlertDepth - 1)
-            if let palettePanel = self.panel,
-                palettePanel.isVisible, !hiding
-            {
-                palettePanel.makeKeyAndOrderFront(nil)
-            }
-        }
-        return panel.runModal()
-    }
-
     private func ensurePanel() -> PalettePanel {
         if let panel { return panel }
         let root = RootPaletteView(vm: core.palette, store: core.clipboardStore, settings: core.settings)
         let panel = PalettePanel(rootView: root)
         panel.delegate = self
         panel.paletteViewModel = core.palette
-        panel.onPlacementChanged = { [weak self] placement in
-            self?.core.settings.palettePlacement = placement
-        }
         self.panel = panel
         return panel
     }
 
     private func positionedFrame() -> NSRect? {
         guard let screen = targetScreen() else { return nil }
-        return PaletteSnapGeometry(
-            screenFrame: screen.frame,
-            visibleFrame: screen.visibleFrame,
-            panelSize: CGSize(width: Theme.Size.panelWidth, height: Theme.Size.panelHeight)
-        ).frame(for: core.settings.palettePlacement)
+        return PaletteSnapGeometry(screenFrame: screen.frame).shelfFrame
     }
 
     private func targetScreen() -> NSScreen? {
@@ -240,20 +283,6 @@ extension PaletteWindowController: @preconcurrency NSSharingServicePickerDelegat
         _ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?
     ) {
         guard sharePicker === sharingServicePicker else { return }
-        if let service, let access = sharePickerFileAccess {
-            activeShareFileAccess[service] = access
-        }
-        sharePickerFileAccess = nil
         sharePicker = nil
-    }
-
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-        activeShareFileAccess[sharingService] = nil
-    }
-
-    func sharingService(
-        _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error
-    ) {
-        activeShareFileAccess[sharingService] = nil
     }
 }

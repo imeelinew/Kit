@@ -21,20 +21,6 @@ struct PasteTarget: Equatable {
             iconPath = nil
         }
     }
-
-    var pasteTitle: LocalizedStringKey { "Paste to \(name)" }
-}
-
-enum PaletteOverlay: Equatable {
-    case none
-    case actions(ClipboardItem.ID)
-    case appMenu
-    case typeFilter
-    case stackFilter
-    case stackActions(ClipboardStack.ID)
-    case addToStack(ClipboardItem.ID)
-
-    var isOpen: Bool { self != .none }
 }
 
 enum StackNameEdit: Equatable {
@@ -44,46 +30,25 @@ enum StackNameEdit: Equatable {
 
 enum PaletteCommand: Equatable {
     case move(Int)
+    case extendSelection(Int)
     case activate
     case pasteKeepingOpen
+    case quickPaste(Int)
     case copy
     case delete
-    case undoDelete
     case cancel
     case toggleActions
+    case toggleQuickLook
+    case focusSearch
     case pinToScreen
     case revealInFinder
+    case toggleFavorite
     case cycleStack(Int)
     case selectStack(Int)
     case cycleType(Int)
     case clearQuery
     case settings
     case quit
-}
-
-enum PaletteMenuAction: Equatable {
-    case about
-    case checkForUpdates
-    case settings
-    case quit
-    case paste(ClipboardItem)
-    case pasteKeepingOpen(ClipboardItem)
-    case copy(ClipboardItem)
-    case pinToScreen(ClipboardItem)
-    case shareImage(ClipboardItem)
-    case revealInFinder(ClipboardItem)
-    case delete(ClipboardItem)
-    case addToFavorites(ClipboardItem)
-    case removeFromFavorites(ClipboardItem)
-    case addToStack(ClipboardItem)
-    case assignToStack(ClipboardItem, ClipboardStack)
-    case removeFromStack(ClipboardItem)
-    case setKindFilter(ClipboardKindFilter)
-    /// `nil` is the clipboard, which shows every item.
-    case setStackFilter(ClipboardStack?)
-    case newStack
-    case renameStack(ClipboardStack)
-    case deleteStack(ClipboardStack)
 }
 
 extension ClipboardItem.Kind {
@@ -94,13 +59,12 @@ extension ClipboardItem.Kind {
         case .link: "link"
         case .path: "point.topleft.down.to.point.bottomright.curvepath"
         case .image: "photo"
-        case .file: "doc"
         }
     }
 }
 
 enum ClipboardKindFilter: Equatable, CaseIterable {
-    case all, text, markdown, link, path, image, file
+    case all, text, markdown, link, path, image
 
     var title: LocalizedStringKey {
         LocalizedStringKey(kind?.typeLabel ?? "All Types")
@@ -118,24 +82,11 @@ enum ClipboardKindFilter: Equatable, CaseIterable {
         case .link: .link
         case .path: .path
         case .image: .image
-        case .file: .file
         }
     }
 }
 
-/// Trackpad haptics for palette interactions. No-ops on hardware without a
-/// haptic trackpad (mice, older MacBooks).
-@MainActor
-enum PaletteHaptics {
-    /// One alignment tick when the pointer crosses a row, or a row crosses
-    /// the viewport edge during two-finger scrolling.
-    static func tick() {
-        guard AppCore.shared.settings.hapticFeedbackEnabled else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-    }
-}
-
-/// The palette's single interaction state machine. AppKit keyboard events and SwiftUI mouse
+/// The shelf's single interaction state machine. AppKit keyboard events and SwiftUI mouse
 /// actions both enter here, so commands do not depend on whichever embedded view is first responder.
 @MainActor
 @Observable
@@ -146,91 +97,101 @@ final class PaletteViewModel {
         let stackID: ClipboardStack.ID?
     }
 
+    enum StackTabTarget: Equatable, Hashable {
+        case clipboard
+        case stack(ClipboardStack.ID)
+    }
+
+    struct StackFlightRequest {
+        let itemID: ClipboardItem.ID
+        let startFrameInSurface: CGRect
+        let targetFrameInSurface: CGRect
+        let snapshot: NSImage
+        let accentColor: NSColor
+        var delay: CFTimeInterval = 0
+    }
+
+    struct CardDeletePoofRequest {
+        let startFrameInSurface: CGRect
+        let snapshot: NSImage
+        var delay: CFTimeInterval = 0
+    }
+
+    struct PasteFlashEvent: Equatable {
+        let itemIDs: Set<ClipboardItem.ID>
+        let nonce: UInt64
+    }
+
+    private final class WeakViewBox {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
     var query = "" {
         didSet { queryChanged() }
     }
+    var isSearchExpanded = false
     private(set) var kindFilter: ClipboardKindFilter = .all
-    /// `nil` shows the whole clipboard. A stack id shows only items in that stack.
+    /// `nil` shows unstacked clipboard entries. A stack id shows only items in that stack.
     private(set) var stackFilter: ClipboardStack.ID? {
         didSet { core.clipboardStore.viewedStackID = stackFilter }
     }
     var stackNameEdit: StackNameEdit?
     var stackNameDraft = ""
+    var stackCreateColor: ClipboardStackColor = .coral
+    /// Anchor coordinates in window space (top-left flipped) for card-aligned menus and Quick Look.
+    var selectedCardFrame: CGRect = .zero
+    var quickLookOpen = false
+    /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
+    var isCommandHeld = false
+    /// Top-bar tab pill currently performing a spring receive-bounce after a card glides in.
+    private(set) var bouncingTab: StackTabTarget?
+    private(set) var bouncingNonce: UInt64 = 0
+    /// Per-card green confirmation pulse triggered on Shift keep-open paste.
+    private(set) var pasteFlashEvent: PasteFlashEvent?
 
-    var isNamingStack: Bool { stackNameEdit != nil }
-
-    var stackFilterTitle: String {
-        if let stackFilter,
-            let stack = core.clipboardStore.stacks.first(where: { $0.id == stackFilter })
-        {
-            return stack.displayName(locale: core.settings.language.locale)
-        }
-        return AppLocalization.string("Clipboard", locale: core.settings.language.locale)
-    }
     private(set) var results: [ClipboardItem] = []
     private(set) var resultsKindFilter: ClipboardKindFilter = .all
     private(set) var resultsStackFilter: ClipboardStack.ID?
     private(set) var resultsStackAdvances = true
     private(set) var resultsGeneration: UInt64 = 0
-    var hasMoreResults: Bool { nextCursor != nil }
     private(set) var selectedID: ClipboardItem.ID? {
         didSet {
             if oldValue != selectedID {
-                imageQuickLookOpen = false
-                ImageQuickLook.close()
+                quickLookOpen = false
             }
             if preparedPreview?.itemID != selectedID { preparedPreview = nil }
         }
     }
+    /// All currently selected card IDs (contains `selectedID` when non-empty; count > 1 during multi-select).
+    private(set) var selectedIDs: Set<ClipboardItem.ID> = []
+    @ObservationIgnored private var selectionAnchorID: ClipboardItem.ID?
     private(set) var preparedPreview: ClipboardPreviewPayload?
-    private(set) var isPreviewActive = false
     private(set) var searchReady = true
     private(set) var scrollIntent = ScrollIntent(kind: .top)
     var pasteTarget: PasteTarget?
-    var imageQuickLookOpen = false
-    private(set) var overlay: PaletteOverlay = .none {
-        didSet {
-            if overlay.isOpen {
-                imageQuickLookOpen = false
-                ImageQuickLook.close()
-            }
-            if overlay != .stackFilter {
-                stackNameEdit = nil
-                stackNameDraft = ""
-            }
-            notifyMenuOpenChangeIfNeeded()
-        }
-    }
-    private(set) var isPeekingOverlay = false {
-        didSet { notifyMenuOpenChangeIfNeeded() }
-    }
-    var menuSelection = 0
 
-    @ObservationIgnored var onMenuOpenChanged: ((Bool) -> Void)?
     @ObservationIgnored var onSearchFocusRequested: (() -> Void)?
     @ObservationIgnored var onSearchQueryChanged: (() -> Void)?
+    @ObservationIgnored private var stackTabViewAnchors: [StackTabTarget: WeakViewBox] = [:]
+    @ObservationIgnored var cardSnapshotProvider: ((ClipboardItem.ID) -> (image: NSImage, frameInSurface: CGRect)?)?
+    @ObservationIgnored var onLaunchStackFlight: ((StackFlightRequest) -> Void)?
+    @ObservationIgnored var onLaunchDeletePoof: ((CardDeletePoofRequest) -> Void)?
 
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
-    private static let peekDuration: Duration = .milliseconds(450)
-    private static let peekHoverExitDuration: Duration = .milliseconds(220)
-    @ObservationIgnored private var lastNotifiedMenuOpen = false
-    @ObservationIgnored private var peekDismissTask: Task<Void, Never>?
-    @ObservationIgnored private var isPeekHovered = false
+    @ObservationIgnored private var bounceClearTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var normalizedQuery = ""
     private var nextCursor: ClipboardSearchCursor?
     @ObservationIgnored private var loadedPageCount = 1
-    @ObservationIgnored private var pendingRestoredItemID: ClipboardItem.ID?
     @ObservationIgnored private var pendingStackTransitionAdvances = true
-    @ObservationIgnored private var isBatchingSearchUpdates = false
-    private var deletionWasLastEdit = false
     @ObservationIgnored private var revisionObserver: ObservationToken?
 
     init(core: AppCore) {
         self.core = core
         revisionObserver = core.clipboardStore.observeRevision { [weak self] in
-            guard let self, !self.isBatchingSearchUpdates,
+            guard let self,
                 !self.core.clipboardStore.hasDeferredHistoryUpdates
             else { return }
             refreshResults(resetSelection: !searchReady, blockCommands: false)
@@ -238,26 +199,21 @@ final class PaletteViewModel {
         refreshResults(resetSelection: true, blockCommands: true)
     }
 
-    var menuOpen: Bool { overlay.isOpen && !isPeekingOverlay }
+    var isNamingStack: Bool { stackNameEdit != nil }
+    var isClipboardPaused: Bool { core.isClipboardPaused }
+    var hasMoreResults: Bool { nextCursor != nil }
+    var canPaste: Bool { pasteTarget != nil && core.hasPasteTarget }
 
-    private func notifyMenuOpenChangeIfNeeded() {
-        let open = menuOpen
-        guard open != lastNotifiedMenuOpen else { return }
-        lastNotifiedMenuOpen = open
-        onMenuOpenChanged?(open)
+    var queryIsEmpty: Bool {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var searchRequest: SearchRequest {
-        SearchRequest(query: normalizedQuery, kind: kindFilter, stackID: stackFilter)
+    /// Accent color matching the currently rendered `results` (never jumps ahead of async search
+    /// results when switching stacks, preventing a 1-frame header color flash on outgoing cards).
+    var resultsStackColor: ClipboardStackColor? {
+        guard let resultsStackFilter else { return nil }
+        return core.clipboardStore.stacks.first { $0.id == resultsStackFilter }?.color
     }
-
-    private func searchIsCurrent(_ request: SearchRequest) -> Bool {
-        !Task.isCancelled && searchRequest == request
-    }
-
-    // Keep routing to deletion undo after it is consumed. A second Command-Z must
-    // not fall through to an older text edit; typing/naming still owns text undo.
-    var prefersDeletionUndo: Bool { deletionWasLastEdit }
 
     var selectionIndex: Int {
         guard let selectedID,
@@ -271,7 +227,166 @@ final class PaletteViewModel {
         return results.first { $0.id == selectedID }
     }
 
-    /// Accept only the current selection and source version, including asynchronous completions
+    /// Selected entries in visual shelf order (left to right).
+    var selectedItems: [ClipboardItem] {
+        if selectedIDs.count > 1 {
+            let ordered = results.filter { selectedIDs.contains($0.id) }
+            if !ordered.isEmpty { return ordered }
+        }
+        return selectedItem.map { [$0] } ?? []
+    }
+
+    var isMultiSelecting: Bool { selectedIDs.count > 1 }
+
+    private var searchRequest: SearchRequest {
+        SearchRequest(query: normalizedQuery, kind: kindFilter, stackID: stackFilter)
+    }
+
+    private func searchIsCurrent(_ request: SearchRequest) -> Bool {
+        !Task.isCancelled && searchRequest == request
+    }
+
+    // MARK: - Stack Tab Anchors & Flights
+
+    func registerStackTabView(_ view: NSView, for target: StackTabTarget) {
+        stackTabViewAnchors[target] = WeakViewBox(view)
+    }
+
+    func stackTabFrameInSurface(for target: StackTabTarget) -> CGRect? {
+        guard let view = stackTabViewAnchors[target]?.view,
+            let panel = view.window as? PalettePanel,
+            let surface = panel.glassSurfaceView,
+            !view.isHiddenOrHasHiddenAncestor,
+            view.bounds.width > 1, view.bounds.height > 1
+        else { return nil }
+        let rect = view.convert(view.bounds, to: surface)
+        return CGRect(
+            x: rect.minX,
+            y: surface.bounds.height - rect.maxY,
+            width: rect.width,
+            height: rect.height)
+    }
+
+    /// Assigns an item to a Stack and plays the card-to-Stack glide flight + target pill bounce.
+    func assignItem(_ item: ClipboardItem, to stackID: ClipboardStack.ID) {
+        assignItems([item], to: stackID)
+    }
+
+    /// Assigns one or more items to a Stack with staggered card-to-Stack glide flights + target bounce.
+    func assignItems(_ items: [ClipboardItem], to stackID: ClipboardStack.ID) {
+        let eligible = items.filter { core.clipboardStore.stackID(for: $0.id) != stackID }
+        guard !eligible.isEmpty else { return }
+
+        let target: StackTabTarget = .stack(stackID)
+        let targetRect = stackTabFrameInSurface(for: target)
+        let accentColor = core.clipboardStore.stacks.first(where: { $0.id == stackID })?.color.nsColor
+            ?? .systemBlue
+        let snapshots: [(item: ClipboardItem, captured: (image: NSImage, frameInSurface: CGRect)?)] =
+            eligible.map { ($0, cardSnapshotProvider?($0.id)) }
+
+        var movedAny = false
+        var launchedCount = 0
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Assign in reverse visual order so visual #1 gets the newest added_at and stays #1 in the Stack.
+        for item in eligible.reversed() {
+            if core.clipboardStore.assign(item.id, to: stackID) {
+                movedAny = true
+            }
+        }
+        guard movedAny else { return }
+
+        if !reduceMotion, let targetRect, !targetRect.isEmpty {
+            for entry in snapshots {
+                guard launchedCount < 6, let captured = entry.captured,
+                    !captured.frameInSurface.isEmpty
+                else { continue }
+                let delay = Double(launchedCount) * 0.045
+                onLaunchStackFlight?(
+                    StackFlightRequest(
+                        itemID: entry.item.id,
+                        startFrameInSurface: captured.frameInSurface,
+                        targetFrameInSurface: targetRect,
+                        snapshot: captured.image,
+                        accentColor: accentColor,
+                        delay: delay
+                    )
+                )
+                launchedCount += 1
+            }
+        }
+        let landingDelay: Duration = launchedCount > 0
+            ? .milliseconds(310 + (launchedCount - 1) * 45)
+            : .zero
+        scheduleTabBounce(target, delay: landingDelay)
+    }
+
+    /// Removes an item from its current Stack and glides it smoothly back into the Clipboard tab.
+    func removeItemFromStack(_ item: ClipboardItem) {
+        removeItemsFromStack([item])
+    }
+
+    /// Removes one or more items from their Stack(s) with staggered flights back into Clipboard.
+    func removeItemsFromStack(_ items: [ClipboardItem]) {
+        let eligible = items.filter { core.clipboardStore.stackID(for: $0.id) != nil }
+        guard !eligible.isEmpty else { return }
+
+        let target: StackTabTarget = .clipboard
+        let targetRect = stackTabFrameInSurface(for: target)
+        let snapshots = eligible.map { ($0, cardSnapshotProvider?($0.id)) }
+
+        var removedAny = false
+        for item in eligible {
+            if core.clipboardStore.removeFromStack(item.id) {
+                removedAny = true
+            } else {
+                NSSound.beep()
+            }
+        }
+        guard removedAny else { return }
+
+        var launchedCount = 0
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduceMotion, let targetRect, !targetRect.isEmpty {
+            for (item, captured) in snapshots {
+                guard launchedCount < 6, let captured, !captured.frameInSurface.isEmpty else { continue }
+                onLaunchStackFlight?(
+                    StackFlightRequest(
+                        itemID: item.id,
+                        startFrameInSurface: captured.frameInSurface,
+                        targetFrameInSurface: targetRect,
+                        snapshot: captured.image,
+                        accentColor: .systemBlue,
+                        delay: Double(launchedCount) * 0.045
+                    )
+                )
+                launchedCount += 1
+            }
+        }
+        let landingDelay: Duration = launchedCount > 0
+            ? .milliseconds(310 + (launchedCount - 1) * 45)
+            : .zero
+        scheduleTabBounce(target, delay: landingDelay)
+    }
+
+    private func scheduleTabBounce(_ target: StackTabTarget, delay: Duration) {
+        bounceClearTask?.cancel()
+        bounceClearTask = Task { [weak self] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            guard let self else { return }
+            self.bouncingTab = target
+            self.bouncingNonce &+= 1
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            if self.bouncingTab == target {
+                self.bouncingTab = nil
+            }
+        }
+    }
+
+    // MARK: - Preview & Transfer Feedback
+
+    /// Accept only the current selection and source version, including asynchronous completions.
     func acceptPreview(_ payload: ClipboardPreviewPayload) {
         guard let item = selectedItem, payload.matches(item) else { return }
         if preparedPreview !== payload { preparedPreview = payload }
@@ -282,113 +397,62 @@ final class PaletteViewModel {
         return ClipboardPreviewPayload.cached(for: item)
     }
 
-    func copyableFileCount(for item: ClipboardItem) -> Int? {
-        guard item.isFileBacked, let payload = currentPreview(for: item),
-            !payload.requiresFilePermission, !payload.details.fileAvailability.contains(.unavailable)
-        else { return nil }
-        return payload.availableFileCount
-    }
-
     func canCopy(_ item: ClipboardItem) -> Bool {
         if item.hasImagePreview,
             currentPreview(for: item)?.details.contentState == .notFound
         { return false }
-        guard let count = copyableFileCount(for: item) else { return true }
-        return count > 0
+        return true
     }
 
-    var canPaste: Bool {
-        pasteTarget != nil && core.hasPasteTarget
+    func recordKeepOpenPasteSuccess(itemIDs: Set<ClipboardItem.ID>) {
+        pasteFlashEvent = PasteFlashEvent(
+            itemIDs: itemIDs,
+            nonce: (pasteFlashEvent?.nonce ?? 0) &+ 1)
     }
 
-    var menuActions: [PaletteMenuAction] {
-        switch overlay {
-        case .none:
-            return []
-        case .appMenu:
-            return [.about, .checkForUpdates, .settings, .quit]
-        case .actions(let id):
-            guard let item = item(withID: id) else { return [] }
-            var actions: [PaletteMenuAction] = [
-                .paste(item),
-                .pasteKeepingOpen(item),
-                .copy(item),
-            ]
-            if item.canPinToScreen {
-                actions.append(.pinToScreen(item))
-            }
-            if item.hasImagePreview {
-                actions.append(.shareImage(item))
-            }
-            if item.hasImagePreview || item.kind == .file || item.kind == .path {
-                actions.append(.revealInFinder(item))
-            }
-            let currentStack = core.clipboardStore.stackID(for: item.id)
-            if currentStack != ClipboardStack.favoritesID {
-                actions.append(.addToFavorites(item))
-            }
-            if core.clipboardStore.stacks.contains(where: { $0.id != currentStack }) {
-                actions.append(.addToStack(item))
-            }
-            if currentStack == ClipboardStack.favoritesID {
-                actions.append(.removeFromFavorites(item))
-            } else if currentStack != nil {
-                actions.append(.removeFromStack(item))
-            }
-            actions.append(.delete(item))
-            return actions
-        case .typeFilter:
-            return ClipboardKindFilter.allCases.map(PaletteMenuAction.setKindFilter)
-        case .stackFilter:
-            var actions: [PaletteMenuAction] = [.setStackFilter(nil)]
-            actions.append(contentsOf: core.clipboardStore.stacks.map { .setStackFilter($0) })
-            actions.append(.newStack)
-            return actions
-        case .addToStack(let id):
-            guard let item = item(withID: id) else { return [] }
-            let currentStack = core.clipboardStore.stackID(for: id)
-            return core.clipboardStore.stacks.filter { $0.id != currentStack }
-                .map { .assignToStack(item, $0) }
-        case .stackActions(let id):
-            guard let stack = core.clipboardStore.stacks.first(where: { $0.id == id }) else {
-                return []
-            }
-            return [.renameStack(stack), .deleteStack(stack)]
+    func recordExternalDragSuccess(for itemIDs: [ClipboardItem.ID]) {
+        for itemID in itemIDs.reversed() {
+            core.clipboardStore.recordHistoryAction(id: itemID, deferPublication: false)
         }
     }
 
-    func openStackActions(at index: Int) {
-        let actions = menuActions
-        guard actions.indices.contains(index),
-            case .setStackFilter(let stack) = actions[index],
-            let stack
-        else { return }
-        openStackActions(stack)
+    func dismissShelfAfterExternalDrag() {
+        core.hidePalette(restoreFocus: false)
     }
 
-    func openStackActions(_ stack: ClipboardStack) {
-        guard !stack.isFavorites else { return }
-        openMenu(.stackActions(stack.id))
-    }
+    // MARK: - Presentation Lifecycle
 
     /// Reset while hidden so clearing a previous search does not delay the next shortcut.
     func prepareForNextPresentation() {
-        isPreviewActive = false
         preparedPreview = nil
         resetPresentationState()
         scrollIntent = ScrollIntent(kind: .top)
-        if searchReady { selectedID = results.first?.id }
+        if searchReady {
+            setSingleSelection(results.first?.id)
+        }
     }
 
     private func resetPresentationState() {
-        closeMenu()
-        imageQuickLookOpen = false
+        cancelStackName()
+        quickLookOpen = false
+        isSearchExpanded = false
+        isCommandHeld = false
+        bouncingTab = nil
+        pasteFlashEvent = nil
+        bounceClearTask?.cancel()
+        bounceClearTask = nil
         if !query.isEmpty { query = "" }
     }
 
+    private func setSingleSelection(_ id: ClipboardItem.ID?) {
+        if selectedID != id { selectedID = id }
+        let nextSet: Set<ClipboardItem.ID> = id.map { [$0] } ?? []
+        if selectedIDs != nextSet { selectedIDs = nextSet }
+        selectionAnchorID = id
+    }
+
     private func selectFirstResult() {
-        let firstID = results.first?.id
-        if selectedID != firstID { selectedID = firstID }
+        setSingleSelection(results.first?.id)
         let payload = results.first.flatMap { ClipboardPreviewPayload.cached(for: $0) }
         if preparedPreview !== payload { preparedPreview = payload }
     }
@@ -406,7 +470,6 @@ final class PaletteViewModel {
             selectFirstResult()
             guard let item = selectedItem else {
                 preparedPreview = nil
-                isPreviewActive = true
                 return
             }
             let payload = await ClipboardPreviewPayload.load(
@@ -414,380 +477,127 @@ final class PaletteViewModel {
             guard !Task.isCancelled else { return }
             guard searchTask == nil, results.first?.id == item.id else { continue }
             if preparedPreview !== payload { preparedPreview = payload }
-            isPreviewActive = true
             return
         }
     }
 
+    // MARK: - Selection, Menus & Inline Controls
+
     func select(_ id: ClipboardItem.ID, follow: Bool = false) {
-        dismissPeekIfNeeded()
-        selectedID = id
-        imageQuickLookOpen = false
+        setSingleSelection(id)
         if follow { scrollIntent = ScrollIntent(kind: .follow) }
     }
 
-    func toggleImageQuickLook(for itemID: ClipboardItem.ID) {
-        guard selectedID == itemID, searchReady, !menuOpen, selectedItem?.hasImagePreview == true else { return }
-        dismissPeekIfNeeded()
-        imageQuickLookOpen.toggle()
-    }
-
-    func openActions(for id: ClipboardItem.ID) {
-        guard searchReady, item(withID: id) != nil else { return }
-        select(id)
-        openMenu(.actions(id))
-    }
-
-    func toggleAppMenu() {
-        openMenu(overlay == .appMenu ? .none : .appMenu)
-    }
-
-    func toggleTypeFilter() {
-        if overlay == .typeFilter, !isPeekingOverlay {
-            closeMenu()
+    /// `⌘ + Click`: toggle a card in/out of non-contiguous multi-selection.
+    func toggleSelection(_ id: ClipboardItem.ID) {
+        quickLookOpen = false
+        if selectedIDs.contains(id) {
+            if selectedIDs.count > 1 {
+                selectedIDs.remove(id)
+                if selectedID == id {
+                    selectedID = results.first(where: { selectedIDs.contains($0.id) })?.id
+                }
+            }
         } else {
-            openMenu(
-                .typeFilter,
-                selection: ClipboardKindFilter.allCases.firstIndex(of: kindFilter) ?? 0)
+            if let existing = selectedID, selectedIDs.isEmpty {
+                selectedIDs.insert(existing)
+            }
+            selectedIDs.insert(id)
+            selectedID = id
+            selectionAnchorID = id
         }
     }
 
-    func toggleStackFilter() {
-        if overlay == .stackFilter, !isPeekingOverlay {
-            closeMenu()
+    /// `⇧ + Click`: contiguous range selection from the anchor card to `id`.
+    func extendSelection(to id: ClipboardItem.ID) {
+        quickLookOpen = false
+        guard let targetIndex = results.firstIndex(where: { $0.id == id }) else { return }
+        let anchorIndex = selectionAnchorID
+            .flatMap { aid in results.firstIndex(where: { $0.id == aid }) }
+            ?? selectedID.flatMap { sid in results.firstIndex(where: { $0.id == sid }) }
+            ?? targetIndex
+        if selectionAnchorID == nil, results.indices.contains(anchorIndex) {
+            selectionAnchorID = results[anchorIndex].id
+        }
+        let lower = min(anchorIndex, targetIndex)
+        let upper = max(anchorIndex, targetIndex)
+        selectedIDs = Set(results[lower...upper].map(\.id))
+        selectedID = id
+    }
+
+    func clearMultiSelection() {
+        setSingleSelection(selectedID ?? results.first?.id)
+    }
+
+    func openActions(for id: ClipboardItem.ID, anchor: CGPoint? = nil) {
+        guard searchReady, let item = item(withID: id) else { return }
+        quickLookOpen = false
+        if selectedIDs.contains(id), selectedIDs.count > 1 {
+            PaletteNativeMenu.present(.batchCardActions(selectedItems, anchor: anchor), core: core, vm: self)
         } else {
-            openMenu(.stackFilter, selection: stackMenuSelection(stackFilter))
+            select(id)
+            PaletteNativeMenu.present(.cardActions(item, anchor: anchor), core: core, vm: self)
         }
     }
 
-    private func stackMenuSelection(_ stackID: ClipboardStack.ID?) -> Int {
-        core.clipboardStore.stacks.firstIndex { $0.id == stackID }.map { $0 + 1 } ?? 0
+    func toggleAppMenu(anchor: CGPoint? = nil) {
+        quickLookOpen = false
+        PaletteNativeMenu.present(.appMenu(anchor: anchor), core: core, vm: self)
     }
 
-    private func openMenu(_ menu: PaletteOverlay, selection: Int = 0) {
-        peekDismissTask?.cancel()
-        peekDismissTask = nil
-        isPeekHovered = false
-        isPeekingOverlay = false
-        overlay = menu
-        menuSelection = selection
+    func toggleTypeFilter(anchor: CGPoint? = nil) {
+        quickLookOpen = false
+        PaletteNativeMenu.present(.typeFilter(anchor: anchor), core: core, vm: self)
     }
 
-    private func peekOverlay(_ menu: PaletteOverlay, selection: Int) {
-        if overlay != menu {
-            isPeekHovered = false
-        }
-        isPeekingOverlay = true
-        overlay = menu
-        menuSelection = selection
-        if !isPeekHovered {
-            schedulePeekDismiss(after: Self.peekDuration)
-        }
+    func openStackActions(_ stack: ClipboardStack, anchor: CGPoint? = nil) {
+        guard !stack.isFavorites else { return }
+        quickLookOpen = false
+        PaletteNativeMenu.present(.stackActions(stack, anchor: anchor), core: core, vm: self)
     }
 
-    private func schedulePeekDismiss(after duration: Duration) {
-        peekDismissTask?.cancel()
-        peekDismissTask = Task { [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            guard let self, self.isPeekingOverlay, !self.isPeekHovered else { return }
-            self.closeMenu()
-        }
+    func selectKindFilter(_ filter: ClipboardKindFilter) {
+        applyKindFilter(filter)
     }
 
-    func setPeekHovered(_ hovered: Bool) {
-        guard isPeekingOverlay else {
-            isPeekHovered = false
-            return
-        }
-        guard isPeekHovered != hovered else { return }
-        isPeekHovered = hovered
-        if hovered {
-            peekDismissTask?.cancel()
-            peekDismissTask = nil
-        } else {
-            schedulePeekDismiss(after: Self.peekHoverExitDuration)
-        }
+    func selectStackTab(_ stackID: ClipboardStack.ID?) {
+        cancelStackName()
+        let stacks = core.clipboardStore.stacks
+        let current = currentStackIndex(in: stacks)
+        let target = stackID.flatMap { id in
+            stacks.firstIndex(where: { $0.id == id }).map { $0 + 1 }
+        } ?? 0
+        pendingStackTransitionAdvances = target >= current
+        applyStackFilter(stackID)
     }
 
-    func dismissPeekIfNeeded() {
-        guard isPeekingOverlay else { return }
-        closeMenu()
+    func expandSearch() {
+        cancelStackName()
+        quickLookOpen = false
+        isSearchExpanded = true
+        onSearchFocusRequested?()
     }
 
-    func closeMenu() {
-        peekDismissTask?.cancel()
-        peekDismissTask = nil
-        isPeekHovered = false
-        if isPeekingOverlay { isPeekingOverlay = false }
-        if overlay != .none { overlay = .none }
-        if menuSelection != 0 { menuSelection = 0 }
-    }
-
-    /// Esc removes only the front menu. A menu opened from another menu returns there.
-    private func dismissMenuLayer() {
-        switch overlay {
-        case .stackActions(let id):
-            openMenu(.stackFilter, selection: stackMenuSelection(id))
-        case .addToStack(let id):
-            overlay = .actions(id)
-            let selection = menuActions.firstIndex {
-                if case .addToStack = $0 { return true }
-                return false
-            }
-            menuSelection = selection ?? 0
-        default:
-            closeMenu()
-        }
-    }
-
-    func activateMenuItem(at index: Int) {
-        let actions = menuActions
-        guard actions.indices.contains(index) else { return }
-        perform(actions[index])
-    }
-
-    @discardableResult
-    func handle(_ command: PaletteCommand) -> Bool {
-        switch command {
-        case .move(let delta):
-            if menuOpen {
-                moveMenu(delta)
-            } else {
-                dismissPeekIfNeeded()
-                moveSelection(delta)
-            }
-        case .activate:
-            if menuOpen {
-                activateMenuItem(at: menuSelection)
-            } else if searchReady, canPaste, let item = selectedItem, canCopy(item) {
-                dismissPeekIfNeeded()
-                core.paste(item)
-            }
-        case .pasteKeepingOpen:
-            guard searchReady, canPaste, !isNamingStack, let item = actionTarget, canCopy(item) else { return true }
-            perform(.pasteKeepingOpen(item))
-        case .copy:
-            guard searchReady, let item = actionTarget else { return true }
-            perform(.copy(item))
-        case .delete:
-            guard searchReady, !isNamingStack, let item = actionTarget else { return true }
-            perform(.delete(item))
-        case .undoDelete:
-            guard !isNamingStack else { return true }
-            undoDeletion()
-        case .cancel:
-            if imageQuickLookOpen {
-                imageQuickLookOpen = false
-                ImageQuickLook.close()
-            } else if menuOpen {
-                dismissMenuLayer()
-            } else if !queryIsEmpty {
-                dismissPeekIfNeeded()
-                query = ""
-                onSearchFocusRequested?()
-            } else {
-                dismissPeekIfNeeded()
-                core.hidePalette()
-            }
-        case .toggleActions:
-            guard searchReady, let id = selectedID else { return true }
-            if overlay == .actions(id) {
-                closeMenu()
-            } else {
-                openMenu(.actions(id))
-            }
-        case .pinToScreen:
-            guard searchReady, let item = actionTarget, item.canPinToScreen else { return true }
-            perform(.pinToScreen(item))
-        case .revealInFinder:
-            guard searchReady, let item = actionTarget,
-                item.hasImagePreview || item.kind == .file || item.kind == .path else { return true }
-            perform(.revealInFinder(item))
-        case .cycleStack(let delta):
-            guard !isNamingStack else { return true }
-            cycleStack(by: delta)
-        case .selectStack(let index):
-            guard !isNamingStack else { return true }
-            selectStack(at: index)
-        case .cycleType(let delta):
-            cycleType(by: delta)
-        case .clearQuery:
-            guard !menuOpen else { return true }
-            dismissPeekIfNeeded()
-            if !queryIsEmpty { query = "" }
-        case .settings:
-            perform(.settings)
-        case .quit:
-            perform(.quit)
-        }
-        return true
-    }
-
-    var queryIsEmpty: Bool {
-        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var actionTarget: ClipboardItem? {
-        switch overlay {
-        case .actions(let id):
-            return item(withID: id)
-        case .none:
-            return selectedItem
-        case .typeFilter where isPeekingOverlay, .stackFilter where isPeekingOverlay:
-            return selectedItem
-        case .appMenu, .typeFilter, .stackFilter, .stackActions, .addToStack:
-            return nil
-        }
-    }
-
-    private func item(withID id: ClipboardItem.ID) -> ClipboardItem? {
-        core.clipboardStore.items.first { $0.id == id }
-            ?? results.first { $0.id == id }
-    }
-
-    private func moveSelection(_ delta: Int) {
-        guard searchReady, !results.isEmpty else { return }
-        let next: Int
-        if let selectedID, let current = results.firstIndex(where: { $0.id == selectedID }) {
-            next = min(max(current + delta, 0), results.count - 1)
-        } else {
-            next = delta < 0 ? results.count - 1 : 0
-        }
-        selectedID = results[next].id
-        imageQuickLookOpen = false
-        ImageQuickLook.close()
-        scrollIntent = ScrollIntent(kind: .follow)
-    }
-
-    private func moveMenu(_ delta: Int) {
-        let count = menuActions.count
-        guard count > 0 else { return }
-        menuSelection = min(max(menuSelection + delta, 0), count - 1)
-    }
-
-    private func perform(_ action: PaletteMenuAction) {
-        switch action {
-        case .about:
-            closeMenu()
-            core.showAbout()
-        case .checkForUpdates:
-            closeMenu()
-            core.checkForUpdates()
-        case .settings:
-            closeMenu()
-            core.showSettings()
-        case .quit:
-            closeMenu()
-            core.requestQuit()
-        case .paste(let item):
-            guard canPaste, canCopy(item) else { return }
-            closeMenu()
-            core.paste(item)
-        case .pasteKeepingOpen(let item):
-            guard canPaste, canCopy(item) else { return }
-            closeMenu()
-            core.pasteKeepingWindowOpen(item)
-        case .copy(let item):
-            guard canCopy(item) else { return }
-            closeMenu()
-            core.copyToClipboard(item)
-        case .pinToScreen(let item):
-            guard item.canPinToScreen else { return }
-            closeMenu()
-            core.pinToScreen(item)
-        case .shareImage(let item):
-            closeMenu()
-            core.shareImage(item)
-        case .revealInFinder(let item):
-            closeMenu()
-            core.revealClipboardItem(item)
-        case .addToFavorites(let item):
-            closeMenu()
-            core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
-        case .addToStack(let item):
-            openMenu(.addToStack(item.id))
-        case .assignToStack(let item, let stack):
-            closeMenu()
-            core.clipboardStore.assign(item.id, to: stack.id)
-        case .removeFromFavorites(let item), .removeFromStack(let item):
-            closeMenu()
-            if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
-        case .delete(let item):
-            closeMenu()
-            let removedIndex = selectionIndex
-            imageQuickLookOpen = false
-            ImageQuickLook.close()
-            guard core.clipboardStore.remove(item) else {
-                NSSound.beep()
-                return
-            }
-            deletionWasLastEdit = true
-            results.removeAll { $0.id == item.id }
-            resultsGeneration &+= 1
-            if results.isEmpty {
-                selectedID = nil
-            } else {
-                selectedID = results[min(removedIndex, results.count - 1)].id
-            }
-        case .setKindFilter(let filter):
-            closeMenu()
-            applyKindFilter(filter)
-            onSearchFocusRequested?()
-        case .setStackFilter(let stack):
-            let stacks = core.clipboardStore.stacks
-            let current = currentStackIndex(in: stacks)
-            let target = stack.flatMap { selected in
-                stacks.firstIndex(where: { $0.id == selected.id }).map { $0 + 1 }
-            } ?? 0
-            pendingStackTransitionAdvances = target >= current
-            closeMenu()
-            applyStackFilter(stack?.id)
-            onSearchFocusRequested?()
-        case .newStack:
-            beginStackName()
-        case .renameStack(let stack):
-            beginRename(stack)
-        case .deleteStack(let stack):
-            confirmDelete(stack)
-        }
-    }
-
-    private func undoDeletion() {
-        guard core.clipboardStore.canUndoDeletion else { return }
-        isBatchingSearchUpdates = true
-        defer { isBatchingSearchUpdates = false }
-        guard let restored = core.clipboardStore.undoLastDeletion() else {
-            NSSound.beep()
-            return
-        }
-        closeMenu()
-        imageQuickLookOpen = false
-        ImageQuickLook.close()
-        if !normalizedQuery.isEmpty,
-            !restored.matches(
-                normalizedQuery, includeImageText: core.clipboardStore.imageTextSearchEnabled)
-        {
-            query = ""
-        }
-        if let kind = kindFilter.kind, restored.kind != kind { kindFilter = .all }
-        if let stackFilter, core.clipboardStore.stackID(for: restored.id) != stackFilter {
-            self.stackFilter = nil
-        }
-        pendingRestoredItemID = restored.id
-        deletionWasLastEdit = true
-        refreshResults(resetSelection: false, blockCommands: true)
-    }
-
-    func beginStackName() {
-        guard overlay == .stackFilter else { return }
-        stackNameEdit = .create
+    func beginInlineStackCreate() {
+        quickLookOpen = false
         stackNameDraft = ""
+        stackCreateColor = core.clipboardStore.nextStackColor()
+        stackNameEdit = .create
+    }
+
+    func openStackCreateColorPicker(anchor: CGPoint) {
+        PaletteNativeMenu.present(
+            .stackColorPicker(current: stackCreateColor, anchor: anchor) { [weak self] color in
+                self?.stackCreateColor = color
+            },
+            core: core,
+            vm: self
+        )
     }
 
     func beginRename(_ stack: ClipboardStack) {
         stackNameDraft = stack.name
         stackNameEdit = .rename(stack.id)
-        openMenu(.stackFilter, selection: stackMenuSelection(stack.id))
     }
 
     func cancelStackName() {
@@ -799,20 +609,79 @@ final class PaletteViewModel {
     func commitStackName() {
         guard let edit = stackNameEdit else { return }
         let name = stackNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty else {
+            cancelStackName()
+            return
+        }
         switch edit {
         case .create:
-            guard let stack = core.clipboardStore.createStack(name: name) else { return }
-            closeMenu()
+            guard let stack = core.clipboardStore.createStack(name: name, color: stackCreateColor) else { return }
+            cancelStackName()
             applyStackFilter(stack.id)
         case .rename(let id):
             guard core.clipboardStore.renameStack(id, to: name) else { return }
-            closeMenu()
-            onSearchFocusRequested?()
+            cancelStackName()
         }
     }
 
-    private func confirmDelete(_ stack: ClipboardStack) {
+    func deleteEntry(_ item: ClipboardItem) {
+        deleteEntries([item])
+    }
+
+    func deleteEntries(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        let firstRemovedIndex = items
+            .compactMap { entry in results.firstIndex(where: { $0.id == entry.id }) }
+            .min() ?? selectionIndex
+        let snapshots = items.map { ($0, cardSnapshotProvider?($0.id)) }
+
+        var removedIDs = Set<ClipboardItem.ID>()
+        for item in items {
+            if core.clipboardStore.remove(item) {
+                removedIDs.insert(item.id)
+            } else {
+                NSSound.beep()
+            }
+        }
+        guard !removedIDs.isEmpty else { return }
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            var poofIndex = 0
+            for (item, captured) in snapshots where removedIDs.contains(item.id) {
+                guard poofIndex < 8, let captured, !captured.frameInSurface.isEmpty else { continue }
+                onLaunchDeletePoof?(
+                    CardDeletePoofRequest(
+                        startFrameInSurface: captured.frameInSurface,
+                        snapshot: captured.image,
+                        delay: Double(poofIndex) * 0.032
+                    )
+                )
+                poofIndex += 1
+            }
+        }
+        results.removeAll { removedIDs.contains($0.id) }
+        resultsGeneration &+= 1
+        if results.isEmpty {
+            setSingleSelection(nil)
+        } else {
+            let nextID = results[min(firstRemovedIndex, results.count - 1)].id
+            setSingleSelection(nextID)
+        }
+    }
+
+    func pasteItems(_ items: [ClipboardItem], keepingOpen: Bool) {
+        let valid = items.filter { canCopy($0) }
+        guard canPaste, !valid.isEmpty else { return }
+        core.pasteMultiple(valid, keepingOpen: keepingOpen)
+    }
+
+    func copyItems(_ items: [ClipboardItem]) {
+        let valid = items.filter { canCopy($0) }
+        guard !valid.isEmpty else { return }
+        core.copyMultipleToClipboard(valid)
+    }
+
+    func confirmDeleteStack(_ stack: ClipboardStack) {
         let locale = core.settings.language.locale
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -828,10 +697,136 @@ final class PaletteViewModel {
         alert.buttons.first?.hasDestructiveAction = true
         guard core.runModalAlert(alert) == .alertFirstButtonReturn else { return }
         guard core.clipboardStore.deleteStack(stack.id) else { return }
-        closeMenu()
         if stackFilter == stack.id {
             applyStackFilter(nil)
         }
+    }
+
+    func toggleQuickLook() {
+        guard searchReady, !isNamingStack, selectedItem != nil else { return }
+        quickLookOpen.toggle()
+    }
+
+    // MARK: - Command Routing
+
+    @discardableResult
+    func handle(_ command: PaletteCommand) -> Bool {
+        switch command {
+        case .move(let delta):
+            moveSelection(delta)
+        case .extendSelection(let delta):
+            extendSelection(by: delta)
+        case .activate:
+            if searchReady, canPaste {
+                pasteItems(selectedItems, keepingOpen: false)
+            }
+        case .pasteKeepingOpen:
+            guard searchReady, canPaste, !isNamingStack else { return true }
+            pasteItems(selectedItems, keepingOpen: true)
+        case .quickPaste(let index):
+            guard searchReady, !isNamingStack, results.indices.contains(index) else { return true }
+            let item = results[index]
+            select(item.id, follow: true)
+            if canPaste, canCopy(item) {
+                core.paste(item)
+            } else if canCopy(item) {
+                core.copyToClipboard(item)
+            }
+        case .copy:
+            guard searchReady else { return true }
+            copyItems(selectedItems)
+        case .delete:
+            guard searchReady, !isNamingStack else { return true }
+            deleteEntries(selectedItems)
+        case .cancel:
+            if quickLookOpen {
+                quickLookOpen = false
+            } else if isMultiSelecting {
+                clearMultiSelection()
+            } else if !queryIsEmpty {
+                query = ""
+                isSearchExpanded = false
+            } else if isSearchExpanded {
+                isSearchExpanded = false
+            } else {
+                core.hidePalette()
+            }
+        case .toggleActions:
+            guard searchReady, let item = selectedItem else { return true }
+            let anchor = selectedCardFrame.isEmpty
+                ? nil
+                : CGPoint(x: selectedCardFrame.midX, y: selectedCardFrame.minY + 24)
+            openActions(for: item.id, anchor: anchor)
+        case .toggleQuickLook:
+            toggleQuickLook()
+        case .focusSearch:
+            expandSearch()
+        case .pinToScreen:
+            guard searchReady, let item = selectedItem, item.canPinToScreen else { return true }
+            core.pinToScreen(item)
+        case .revealInFinder:
+            guard searchReady, let item = selectedItem,
+                item.hasImagePreview || item.kind == .path else { return true }
+            core.revealClipboardItem(item)
+        case .toggleFavorite:
+            guard searchReady else { return true }
+            let targets = selectedItems
+            guard !targets.isEmpty else { return true }
+            let allFavorited = targets.allSatisfy {
+                core.clipboardStore.stackID(for: $0.id) == ClipboardStack.favoritesID
+            }
+            if allFavorited {
+                removeItemsFromStack(targets)
+            } else {
+                assignItems(targets, to: ClipboardStack.favoritesID)
+            }
+        case .cycleStack(let delta):
+            guard !isNamingStack else { return true }
+            cycleStack(by: delta)
+        case .selectStack(let index):
+            guard !isNamingStack else { return true }
+            selectStack(at: index)
+        case .cycleType(let delta):
+            cycleType(by: delta)
+        case .clearQuery:
+            if !queryIsEmpty { query = "" }
+        case .settings:
+            core.showSettings()
+        case .quit:
+            core.requestQuit()
+        }
+        return true
+    }
+
+    // MARK: - Filtering & Async Pagination
+
+    private func item(withID id: ClipboardItem.ID) -> ClipboardItem? {
+        core.clipboardStore.items.first { $0.id == id }
+            ?? results.first { $0.id == id }
+    }
+
+    private func moveSelection(_ delta: Int) {
+        guard searchReady, !results.isEmpty else { return }
+        let next: Int
+        if let selectedID, let current = results.firstIndex(where: { $0.id == selectedID }) {
+            next = min(max(current + delta, 0), results.count - 1)
+        } else {
+            next = delta < 0 ? results.count - 1 : 0
+        }
+        setSingleSelection(results[next].id)
+        scrollIntent = ScrollIntent(kind: .follow)
+    }
+
+    private func extendSelection(by delta: Int) {
+        guard searchReady, !results.isEmpty else { return }
+        let next: Int
+        if let selectedID, let current = results.firstIndex(where: { $0.id == selectedID }) {
+            next = min(max(current + delta, 0), results.count - 1)
+        } else {
+            next = delta < 0 ? results.count - 1 : 0
+        }
+        extendSelection(to: results[next].id)
+        scrollIntent = ScrollIntent(kind: .follow)
     }
 
     private func currentStackIndex(in stacks: [ClipboardStack]) -> Int {
@@ -840,7 +835,7 @@ final class PaletteViewModel {
         } ?? 0
     }
 
-    /// Clipboard is index 0, followed by stacks in menu order.
+    /// Clipboard is index 0, followed by stacks in display order.
     private func selectStack(at index: Int) {
         let stacks = core.clipboardStore.stacks
         guard index >= 0, index <= stacks.count else { return }
@@ -849,11 +844,9 @@ final class PaletteViewModel {
             pendingStackTransitionAdvances = index >= currentStackIndex(in: stacks)
             applyStackFilter(targetID)
         }
-        peekOverlay(.stackFilter, selection: stackMenuSelection(stackFilter))
-        onSearchFocusRequested?()
     }
 
-    /// Clipboard is the first stop, then stacks in menu order. The list wraps.
+    /// Clipboard is the first stop, then stacks in display order. The list wraps.
     private func cycleStack(by delta: Int) {
         let stacks = core.clipboardStore.stacks
         let count = stacks.count + 1
@@ -863,11 +856,9 @@ final class PaletteViewModel {
         guard next != current else { return }
         pendingStackTransitionAdvances = delta > 0
         applyStackFilter(next == 0 ? nil : stacks[next - 1].id)
-        peekOverlay(.stackFilter, selection: stackMenuSelection(stackFilter))
-        onSearchFocusRequested?()
     }
 
-    /// All Types is the first stop, then each kind in menu order. The list wraps.
+    /// All Types is the first stop, then each kind in order. The list wraps.
     private func cycleType(by delta: Int) {
         let destinations = ClipboardKindFilter.allCases
         guard destinations.count > 1, delta != 0 else { return }
@@ -876,8 +867,6 @@ final class PaletteViewModel {
         let next = ((current + delta) % count + count) % count
         guard next != current else { return }
         applyKindFilter(destinations[next])
-        peekOverlay(.typeFilter, selection: next)
-        onSearchFocusRequested?()
     }
 
     private func applyStackFilter(_ stackID: ClipboardStack.ID?) {
@@ -895,15 +884,11 @@ final class PaletteViewModel {
     private func queryChanged() {
         normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         onSearchQueryChanged?()
-        deletionWasLastEdit = false
-        closeMenu()
-        if !isBatchingSearchUpdates { searchCriteriaChanged() }
+        searchCriteriaChanged()
     }
 
     private func searchCriteriaChanged() {
-        pendingRestoredItemID = nil
-        imageQuickLookOpen = false
-        ImageQuickLook.close()
+        quickLookOpen = false
         scrollIntent = ScrollIntent(kind: .top)
         refreshResults(resetSelection: true, blockCommands: true)
     }
@@ -917,51 +902,19 @@ final class PaletteViewModel {
         let request = searchRequest
         let pageLimit = Self.pageSize * loadedPageCount
         let startingPageCount = loadedPageCount
-        let restoredID = pendingRestoredItemID
         searchTask = Task { [weak self] in
             guard let self else { return }
-            if restoredID != nil { await core.clipboardStore.waitForSearchMetadata() }
-            guard self.searchIsCurrent(request) else { return }
-            var page = await core.clipboardStore.searchAsync(
+            let page = await core.clipboardStore.searchAsync(
                 request.query, kind: request.kind.kind, stackID: request.stackID,
                 after: nil, limit: pageLimit)
             if page.failed {
                 self.keepCurrentResultsAfterFailedSearch(request)
                 return
             }
-            var pageCount = startingPageCount
-            // An undo may reveal an older search result after the user changed filters.
-            // Load through that entry so selection and subsequent pagination stay coherent.
-            if let restoredID {
-                var restoredResults = page.items
-                var seen = Set(restoredResults.map(\.id))
-                while !restoredResults.contains(where: { $0.id == restoredID }),
-                    let cursor = page.nextCursor, !Task.isCancelled
-                {
-                    page = await core.clipboardStore.searchAsync(
-                        request.query, kind: request.kind.kind, stackID: request.stackID,
-                        after: cursor, limit: Self.pageSize)
-                    if page.failed {
-                        self.keepCurrentResultsAfterFailedSearch(request)
-                        return
-                    }
-                    restoredResults.append(
-                        contentsOf: page.items.filter { seen.insert($0.id).inserted })
-                    pageCount += 1
-                }
-                page = ClipboardSearchPage(items: restoredResults, nextCursor: page.nextCursor)
-            }
             guard self.searchIsCurrent(request) else { return }
             nextCursor = page.nextCursor
-            loadedPageCount = pageCount
+            loadedPageCount = startingPageCount
             applyResults(page.items, resetSelection: resetSelection)
-            if let restoredID, pendingRestoredItemID == restoredID {
-                pendingRestoredItemID = nil
-                if results.contains(where: { $0.id == restoredID }) {
-                    selectedID = restoredID
-                    scrollIntent = ScrollIntent(kind: .follow)
-                }
-            }
             searchTask = nil
         }
     }
@@ -1016,33 +969,29 @@ final class PaletteViewModel {
         searchReady = true
 
         guard !newResults.isEmpty else {
-            selectedID = nil
-            switch overlay {
-            case .actions, .addToStack:
-                closeMenu()
-            case .none, .appMenu, .typeFilter, .stackFilter, .stackActions:
-                break
-            }
+            setSingleSelection(nil)
             return
         }
         if resetSelection {
-            selectedID = newResults[0].id
-        } else if let priorID, newResults.contains(where: { $0.id == priorID }) {
-            selectedID = priorID
-        } else if priorID == nil {
-            selectedID = nil
+            setSingleSelection(newResults[0].id)
         } else {
-            let index = min(priorIndex, newResults.count - 1)
-            selectedID = newResults[index].id
-        }
-
-        switch overlay {
-        case .actions(let id), .addToStack(let id):
-            if !newResults.contains(where: { $0.id == id }) {
-                closeMenu()
+            let validIDs = Set(newResults.map(\.id))
+            let surviving = selectedIDs.intersection(validIDs)
+            if surviving.count > 1 {
+                selectedIDs = surviving
+                if let priorID, surviving.contains(priorID) {
+                    selectedID = priorID
+                } else {
+                    selectedID = newResults.first(where: { surviving.contains($0.id) })?.id
+                }
+            } else if let priorID, validIDs.contains(priorID) {
+                setSingleSelection(priorID)
+            } else if priorID == nil {
+                setSingleSelection(nil)
+            } else {
+                let index = min(priorIndex, newResults.count - 1)
+                setSingleSelection(newResults[index].id)
             }
-        case .none, .appMenu, .typeFilter, .stackFilter, .stackActions:
-            break
         }
     }
 }

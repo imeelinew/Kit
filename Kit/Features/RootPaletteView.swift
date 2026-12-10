@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 struct RootPaletteView: View {
@@ -6,322 +7,886 @@ struct RootPaletteView: View {
     let store: ClipboardStore
     let settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var searchHovered = false
 
     private var isQueryEmpty: Bool {
         vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var showActions: Bool {
-        if case .actions = vm.overlay { return true }
-        return false
-    }
-
-    private var showAppMenu: Bool { vm.overlay == .appMenu }
-    private var showTypeFilter: Bool { vm.overlay == .typeFilter }
-    private var showStackFilter: Bool { vm.overlay == .stackFilter }
-
-    @State private var stackControlWidth: CGFloat = 0
+    private var searchActive: Bool { vm.isSearchExpanded || !isQueryEmpty }
 
     var body: some View {
         let clips = vm.results
-        let selected = vm.selectedItem
 
-        return ZStack {
-            if clips.isEmpty {
-                EmptyResults(
-                    text: isQueryEmpty && vm.kindFilter == .all && vm.stackFilter == nil
-                        ? "Clipboard history is empty" : "No matching entries",
-                    systemImage: "magnifyingglass"
-                )
-                .transition(reduceMotion ? .opacity : Theme.Motion.emptyState)
-            } else {
-                HStack(spacing: 0) {
-                    ClipboardList(
+        return VStack(spacing: 0) {
+            topBar
+            ZStack {
+                if clips.isEmpty {
+                    EmptyResults(
+                        text: isQueryEmpty && vm.kindFilter == .all
+                            ? "No items" : "No matching entries",
+                        systemImage: isQueryEmpty && vm.kindFilter == .all ? "tray" : "magnifyingglass"
+                    )
+                    .transition(reduceMotion ? .opacity : Theme.Motion.emptyState)
+                } else {
+                    ClipboardCardShelf(
                         results: clips,
                         resultsGeneration: vm.resultsGeneration,
                         resultsKindFilter: vm.resultsKindFilter,
                         resultsStackFilter: vm.resultsStackFilter,
+                        activeStackColor: vm.resultsStackColor,
                         resultsStackAdvances: vm.resultsStackAdvances,
                         hasMoreResults: vm.hasMoreResults,
                         selectedID: vm.selectedID,
+                        selectedIDs: vm.selectedIDs,
+                        commandHeld: vm.isCommandHeld,
+                        holdToPaste: settings.holdToPaste,
+                        pasteFlashEvent: vm.pasteFlashEvent,
                         query: vm.query,
                         scroll: vm.scrollIntent,
-                        interactionEnabled: !vm.menuOpen && !vm.imageQuickLookOpen && vm.searchReady,
+                        interactionEnabled: !vm.quickLookOpen && vm.searchReady,
                         store: store,
                         onSelect: { vm.select($0.id) },
-                        onActivate: { item in
-                            guard !vm.menuOpen, vm.searchReady else { return }
-                            vm.select(item.id)
-                            let keepingOpen = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+                        onToggleSelect: { vm.toggleSelection($0.id) },
+                        onExtendSelect: { vm.extendSelection(to: $0.id) },
+                        onActivate: { item, keepingOpen in
+                            guard vm.searchReady else { return }
+                            if !vm.selectedIDs.contains(item.id) {
+                                vm.select(item.id)
+                            }
                             vm.handle(keepingOpen ? .pasteKeepingOpen : .activate)
                         },
-                        onActions: { item in vm.openActions(for: item.id) },
+                        onActions: { item, point in
+                            vm.openActions(for: item.id, anchor: point)
+                        },
+                        onSelectedFrameChange: { frame in
+                            vm.selectedCardFrame = frame
+                        },
+                        onRegisterSnapshotProvider: { provider in
+                            vm.cardSnapshotProvider = provider
+                        },
+                        onExternalDragCompleted: { itemIDs in
+                            vm.recordExternalDragSuccess(for: itemIDs)
+                            vm.dismissShelfAfterExternalDrag()
+                        },
                         onLoadMore: { vm.loadMoreResults() }
                     )
-                    .frame(width: Theme.Size.clipboardListWidth)
-                    Rectangle()
-                        .fill(Theme.Colors.separator)
-                        .frame(width: 1)
-                    if vm.isPreviewActive {
-                        ClipboardPreview(
-                            item: selected, query: vm.query, vm: vm, store: store,
-                            settings: settings)
-                    } else {
-                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                    .transition(.opacity)
                 }
-                .transition(contentTransition)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : Theme.Motion.content, value: clips.isEmpty)
         }
-        .animation(reduceMotion ? nil : Theme.Motion.content, value: clips.isEmpty)
-        .safeAreaInset(edge: .top, spacing: 0) { header }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottomBar(showActionGroup: selected != nil)
-        }
-        .overlay {
-            PaletteMenuHost(
-                vm: vm, store: store, settings: settings,
-                stackControlWidth: stackControlWidth, reduceMotion: reduceMotion)
+        .background {
+            CardQuickLookHost(
+                isPresented: Binding(
+                    get: { vm.quickLookOpen },
+                    set: { vm.quickLookOpen = $0 }
+                ),
+                item: vm.selectedItem,
+                query: vm.query,
+                cardFrame: vm.selectedCardFrame,
+                vm: vm,
+                store: store,
+                settings: settings
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.locale, settings.language.locale)
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.md) {
-            PaletteSearchInput(text: $vm.query)
-                .frame(maxWidth: .infinity)
-            typeFilterControl
-            stackFilterControl
+    // MARK: - Paste-Style Centered Top Bar (System Liquid Glass)
+
+    private var topBar: some View {
+        ZStack {
+            // Left: honest paused badge or restrained multi-selection count pill
+            HStack(spacing: 8) {
+                if vm.isClipboardPaused {
+                    Button(action: { AppCore.shared.resumeClipboard() }) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text("Paused")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                }
+                if vm.isMultiSelecting {
+                    Button(action: { vm.clearMultiSelection() }) {
+                        HStack(spacing: 5) {
+                            Text(
+                                String(
+                                    format: AppLocalization.string(
+                                        "%lld Selected", locale: settings.language.locale),
+                                    Int64(vm.selectedIDs.count))
+                            )
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .contentTransition(.numericText())
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.88).combined(with: .opacity))
+                }
+                Spacer()
+            }
+            .padding(.leading, 18)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: vm.isMultiSelecting)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: vm.selectedIDs.count)
+
+            // Center: Search + Type Filter + Clipboard & Stack pills + Add Stack
+            ViewThatFits(in: .horizontal) {
+                centerStripContent
+                ScrollView(.horizontal, showsIndicators: false) {
+                    centerStripContent
+                        .padding(.horizontal, 4)
+                }
+            }
+            .padding(.horizontal, 64)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: searchActive)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.kindFilter)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: vm.stackNameEdit)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: vm.stackFilter)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: store.stacks.map(\.id))
+
+            // Right: `···` native macOS App Menu trigger
+            HStack {
+                Spacer()
+                MoreMenuButton { anchor in
+                    vm.toggleAppMenu(anchor: anchor)
+                }
+            }
+            .padding(.trailing, 16)
         }
-        .padding(.horizontal, Theme.Spacing.md * 2)
         .frame(height: Theme.Size.headerHeight)
         .padding(.top, Theme.Size.headerPadding)
         .frame(maxWidth: .infinity)
     }
 
+    private var centerStripContent: some View {
+        // Default spacing: 0 batches Liquid Glass passes without gooey-merging adjacent pills.
+        GlassEffectContainer {
+            HStack(spacing: 10) {
+                searchControl
+                if searchActive || vm.kindFilter != .all {
+                    typeFilterControl
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                }
+                stackTabsContent
+            }
+        }
+    }
+
+    private var searchControl: some View {
+        HStack(spacing: searchActive ? 6 : 0) {
+            Button(action: {
+                if searchActive && isQueryEmpty {
+                    vm.isSearchExpanded = false
+                } else {
+                    vm.expandSearch()
+                }
+            }) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(searchActive || searchHovered ? Color.primary : Color.primary.opacity(0.75))
+                    .frame(width: searchActive ? 24 : 28, height: searchActive ? 24 : 28)
+                    .background(
+                        Circle().fill(!searchActive && searchHovered ? Color.primary.opacity(0.07) : Color.clear)
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { searchHovered = $0 }
+
+            // Always mounted so typing any character (including IME composition) never drops the first keystroke.
+            PaletteSearchInput(text: $vm.query)
+                .frame(width: searchActive ? 176 : 0, height: 22)
+                .opacity(searchActive ? 1 : 0)
+                .allowsHitTesting(searchActive)
+
+            if searchActive {
+                Button(action: {
+                    vm.query = ""
+                    vm.isSearchExpanded = false
+                }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 2)
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, searchActive ? 10 : 1)
+        .frame(height: 30)
+        .glassEffect(searchActive ? .regular.interactive() : .identity, in: Capsule())
+        .contentShape(Capsule())
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerSearchPillView(view)
+        })
+    }
+
     private var typeFilterControl: some View {
-        Button(action: { vm.toggleTypeFilter() }) {
-            HStack(spacing: Theme.Spacing.sm) {
-                Image(systemName: vm.kindFilter.symbolName)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                Text(vm.kindFilter.title)
-                    .font(Theme.Typography.bar)
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+        TypeFilterPillButton(
+            symbolName: vm.kindFilter.symbolName,
+            title: vm.kindFilter.title,
+            isActive: vm.kindFilter != .all,
+            onPress: { anchor in
+                vm.toggleTypeFilter(anchor: anchor)
             }
-        }
-        .buttonStyle(FilterButtonStyle(isPresented: showTypeFilter))
+        )
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerTypeFilterPillView(view)
+        })
         .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(vm.kindFilter.title)
     }
 
-    private var stackFilterControl: some View {
-        Button(action: { vm.toggleStackFilter() }) {
-            HStack(spacing: Theme.Spacing.sm) {
-                if vm.stackFilter == nil || vm.stackFilter == ClipboardStack.favoritesID {
-                    Image(systemName: vm.stackFilter == nil ? "tray" : "star")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                }
-                Text(vm.stackFilterTitle)
-                    .font(Theme.Typography.bar)
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                    .lineLimit(1)
-                    .overlay(alignment: .topTrailing) {
-                        if !store.unreadStacks.isEmpty {
-                            Circle()
-                                .fill(Color(nsColor: .systemBlue))
-                                .frame(width: 6, height: 6)
-                                .offset(x: 7, y: -2)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-            }
-        }
-        .buttonStyle(FilterButtonStyle(isPresented: showStackFilter))
-        .fixedSize()
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: StackControlWidthKey.self, value: proxy.size.width)
-            }
-        }
-        .onPreferenceChange(StackControlWidthKey.self) { stackControlWidth = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(vm.stackFilterTitle))
-    }
+    private var stackTabsContent: some View {
+        HStack(spacing: 8) {
+            // Primary "Clipboard" tab (unstacked history)
+            StackTabPill(
+                title: AppLocalization.string("Clipboard", locale: settings.language.locale),
+                isSelected: vm.stackFilter == nil,
+                unreadCount: vm.stackFilter != nil ? store.unreadCount(for: nil) : 0,
+                isBouncing: vm.bouncingTab == .clipboard,
+                leading: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(Color.primary)
+                },
+                onResolveAnchor: { view in
+                    vm.registerStackTabView(view, for: .clipboard)
+                },
+                onTap: { vm.selectStackTab(nil) },
+                onRightClick: nil
+            )
 
-    private func bottomBar(showActionGroup: Bool) -> some View {
-        HStack(spacing: 0) {
-            MenuCircleButton(pressed: showAppMenu) { vm.toggleAppMenu() }
-            Spacer()
-            if showActionGroup {
-                actionGroup
-                    .transition(menuTransition(.trailing))
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.md)
-        .frame(height: Theme.Size.bottomBarHeight)
-        .frame(maxWidth: .infinity)
-        .animation(reduceMotion ? nil : Theme.Motion.content, value: showActionGroup)
-    }
-
-    @MainActor
-    private var actionGroup: some View {
-        HStack(spacing: 2) {
-            BarButton(action: { vm.handle(.activate) }) {
-                HStack(spacing: Theme.Spacing.sm) {
-                    if let path = vm.pasteTarget?.iconPath {
-                        MenuFileIcon(path: path)
-                    }
-                    primaryPasteTitle
-                        .font(Theme.Typography.bar)
-                        .foregroundStyle(.primary)
-                    KeyCapChip(text: "↵", style: .outline)
-                }
-            }
-            .disabled(!canPasteSelectedItem)
-            BarButton(pressed: showActions, action: { vm.handle(.toggleActions) }) {
-                HStack(spacing: Theme.Spacing.sm) {
-                    Text("Actions")
-                        .font(Theme.Typography.bar)
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                    if let shortcut = PaletteShortcut.actions.displayString {
-                        HStack(spacing: Theme.Spacing.xxs) {
-                            ForEach(Array(shortcut.enumerated()), id: \.offset) { _, glyph in
-                                KeyCapChip(text: String(glyph), style: .outline)
+            // Favorites (yellow star + yellow headers) & User Stacks
+            ForEach(store.stacks) { stack in
+                if vm.stackNameEdit == .rename(stack.id) {
+                    InlineStackNamePill(
+                        color: stack.color,
+                        isFavorites: stack.isFavorites,
+                        text: $vm.stackNameDraft,
+                        selectAllOnMount: true
+                    )
+                    .transition(.identity)
+                } else {
+                    StackTabPill(
+                        title: stack.displayName(locale: settings.language.locale),
+                        isSelected: vm.stackFilter == stack.id,
+                        unreadCount: vm.stackFilter != stack.id ? store.unreadCount(for: stack.id) : 0,
+                        isBouncing: vm.bouncingTab == .stack(stack.id),
+                        leading: {
+                            if stack.isFavorites {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(ClipboardStackColor.amber.swiftUIColor)
+                            } else {
+                                Circle()
+                                    .fill(stack.color.swiftUIColor)
+                                    .frame(width: 8.5, height: 8.5)
                             }
+                        },
+                        onResolveAnchor: { view in
+                            vm.registerStackTabView(view, for: .stack(stack.id))
+                        },
+                        onTap: { vm.selectStackTab(stack.id) },
+                        onRightClick: stack.isFavorites ? nil : { point in
+                            vm.openStackActions(stack, anchor: point)
                         }
-                    }
+                    )
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.84).combined(with: .opacity))
                 }
             }
+
+            // Unified single-identity slot: morphs cleanly between `+` and the Liquid Glass creation pill
+            // without leaving a detached outgoing glass capsule on cancel.
+            NewStackSlot(
+                isCreating: vm.stackNameEdit == .create,
+                color: vm.stackCreateColor,
+                text: $vm.stackNameDraft,
+                onBeginCreate: { vm.beginInlineStackCreate() },
+                onPickColor: { anchor in vm.openStackCreateColorPicker(anchor: anchor) }
+            )
         }
-        .padding(Theme.Spacing.xs)
-        .frosted(in: Capsule())
-    }
-
-    @MainActor
-    private var canPasteSelectedItem: Bool {
-        vm.canPaste && (vm.selectedItem.map { vm.canCopy($0) } ?? true)
-    }
-
-    @ViewBuilder
-    private var primaryPasteTitle: some View {
-        if let item = vm.selectedItem,
-            let count = partialCopyableFileCount(for: item)
-        {
-            Text("Paste \(formattedAvailableFileCount(count)) Available Files")
-        } else {
-            Text(vm.pasteTarget?.pasteTitle ?? LocalizedStringKey("Paste"))
-        }
-    }
-
-    @MainActor
-    private func partialCopyableFileCount(for item: ClipboardItem) -> Int? {
-        guard let count = vm.copyableFileCount(for: item),
-            count > 0,
-            count < item.fileURLs.count
-        else { return nil }
-        return count
-    }
-
-    @MainActor
-    private func formattedAvailableFileCount(_ count: Int) -> String {
-        count.formatted(.number.locale(settings.language.locale))
-    }
-
-    @MainActor
-    private var contentTransition: AnyTransition {
-        // Scaling the native scroll view leaves fractional geometry that AppKit rounds
-        // differently on search resets and row updates, shifting the viewport by a pixel.
-        // Drift and blur on exit keep 1:1 pixel geometry while the incoming rows cascade natively.
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity,
-                removal: .opacity.combined(with: .offset(y: -8)).combined(with: .blur(radius: 5)))
-    }
-
-    private func menuTransition(_ anchor: UnitPoint) -> AnyTransition {
-        reduceMotion ? .opacity : Theme.Motion.transition(anchor: anchor)
     }
 }
 
-/// Isolates menu selection & stack-rename observation so hovering a menu never re-renders the palette list or preview.
-private struct PaletteMenuHost: View {
-    @Bindable var vm: PaletteViewModel
-    let store: ClipboardStore
-    let settings: AppSettings
-    let stackControlWidth: CGFloat
-    let reduceMotion: Bool
+// MARK: - Top Bar Subcomponents
 
-    private var stackNamingRow: Int? {
-        guard vm.overlay == .stackFilter else { return nil }
-        switch vm.stackNameEdit {
-        case .create:
-            return vm.menuActions.count - 1
-        case .rename(let id):
-            return vm.menuActions.firstIndex { action in
-                if case .setStackFilter(let stack) = action { return stack?.id == id }
-                return false
-            }
-        case nil:
-            return nil
-        }
-    }
-
-    @MainActor
-    private var menuItems: [PopoverMenuItem] {
-        let locale = settings.language.locale
-        return vm.menuActions.enumerated().map { index, action in
-            var menuItem = PopoverMenuItem(
-                action: action, target: vm.pasteTarget, kindFilter: vm.kindFilter,
-                stackFilter: vm.stackFilter)
-            switch action {
-            case .setStackFilter(let stack):
-                menuItem.hasNewItems = store.unreadStacks.contains(stack?.id)
-                if index < 9 {
-                    menuItem.shortcut = "⌘\(index + 1)"
-                }
-            case .paste(let item), .copy(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-                if let count = vm.copyableFileCount(for: item), count > 0, count < item.fileURLs.count {
-                    let key = if case .paste = action { "Paste %@ Available Files" } else { "Copy %@ Available Files" }
-                    menuItem.verbatimTitle = String(
-                        format: AppLocalization.string(key, locale: locale),
-                        count.formatted(.number.locale(locale)))
-                }
-            case .pasteKeepingOpen(let item):
-                menuItem.isEnabled = menuItem.isEnabled && vm.canCopy(item)
-            default:
-                break
-            }
-            return menuItem
-        }
-    }
+private struct StackTabPill<Leading: View>: View {
+    let title: String
+    let isSelected: Bool
+    let unreadCount: Int
+    let isBouncing: Bool
+    @ViewBuilder let leading: () -> Leading
+    let onResolveAnchor: ((NSView) -> Void)?
+    let onTap: () -> Void
+    let onRightClick: ((CGPoint) -> Void)?
+    @State private var hovered = false
 
     var body: some View {
-        PaletteMenuOverlay(
-            overlay: vm.overlay, isPeeking: vm.isPeekingOverlay, items: menuItems,
-            selection: $vm.menuSelection, stackControlWidth: stackControlWidth,
-            namingRow: stackNamingRow, namingEdit: vm.stackNameEdit, namingText: $vm.stackNameDraft,
-            reduceMotion: reduceMotion,
-            onActivate: { vm.activateMenuItem(at: $0) },
-            onRightClick: { vm.openStackActions(at: $0) },
-            onHoverChange: { vm.setPeekHovered($0) },
-            onClose: { vm.closeMenu() }
-        )
-        .allowsHitTesting(vm.overlay.isOpen)
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                leading()
+                Text(title)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                if unreadCount > 0 {
+                    Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, unreadCount >= 10 ? 4.5 : 0)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color(nsColor: .systemBlue))
+                        )
+                        .contentTransition(.numericText())
+                        .transition(.scale(scale: 0.35).combined(with: .opacity))
+                }
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, unreadCount > 0 ? 8 : 12)
+            .frame(height: 30)
+            .background {
+                if !isSelected && hovered {
+                    Capsule().fill(Color.primary.opacity(0.055))
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .overlay {
+            if let onRightClick {
+                RightClickCatcher(onRightClick: onRightClick)
+            }
+        }
+        .background {
+            if let onResolveAnchor {
+                AnchorResolver(onResolve: onResolveAnchor)
+            }
+        }
+        .glassEffect(isSelected ? .regular.interactive() : .identity, in: Capsule())
+        .scaleEffect(isBouncing ? 1.07 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isBouncing)
+        .animation(.spring(response: 0.26, dampingFraction: 0.78), value: unreadCount)
     }
 }
+
+private struct TypeFilterPillButton: View {
+    let symbolName: String
+    let title: LocalizedStringKey
+    let isActive: Bool
+    let onPress: (CGPoint) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbolName)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(Color.primary)
+            Text(title)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(Color.primary)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color.secondary)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(Capsule().fill(hovered ? Color.primary.opacity(0.045) : Color.clear))
+        .contentShape(Capsule())
+        .glassEffect(.regular, in: Capsule())
+        .onHover { hovered = $0 }
+        .overlay {
+            MenuMouseDownTrigger(alignTrailing: false, verticalGap: 6, onPress: onPress)
+        }
+    }
+}
+
+private struct MenuMouseDownTrigger: NSViewRepresentable {
+    let alignTrailing: Bool
+    let verticalGap: CGFloat
+    let onPress: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> MenuMouseDownTriggerView {
+        let view = MenuMouseDownTriggerView()
+        view.alignTrailing = alignTrailing
+        view.verticalGap = verticalGap
+        view.onPress = onPress
+        return view
+    }
+
+    func updateNSView(_ view: MenuMouseDownTriggerView, context: Context) {
+        view.alignTrailing = alignTrailing
+        view.verticalGap = verticalGap
+        view.onPress = onPress
+    }
+}
+
+private final class MenuMouseDownTriggerView: NSView {
+    var alignTrailing = false
+    var verticalGap: CGFloat = 6
+    var onPress: ((CGPoint) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            onPress?(.zero)
+            return
+        }
+        let surface = (window as? PalettePanel)?.glassSurfaceView
+        let edgeX = alignTrailing ? bounds.maxX : bounds.minX
+        let bottomEdge = convert(NSPoint(x: edgeX, y: bounds.minY), to: surface)
+        let height = surface?.bounds.height ?? window.frame.height
+        let flipped = CGPoint(x: bottomEdge.x, y: height - bottomEdge.y + verticalGap)
+        onPress?(flipped)
+    }
+}
+
+private struct AnchorResolver: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> AnchorResolverView {
+        let view = AnchorResolverView(frame: .zero)
+        view.onResolve = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorResolverView, context: Context) {
+        nsView.onResolve = onResolve
+        if nsView.window != nil { onResolve(nsView) }
+    }
+}
+
+private final class AnchorResolverView: NSView {
+    var onResolve: ((NSView) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { onResolve?(self) }
+    }
+}
+
+private struct RightClickCatcher: NSViewRepresentable {
+    let onRightClick: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> RightClickCatcherView {
+        let view = RightClickCatcherView()
+        view.onRightClick = onRightClick
+        return view
+    }
+
+    func updateNSView(_ view: RightClickCatcherView, context: Context) {
+        view.onRightClick = onRightClick
+    }
+}
+
+private final class RightClickCatcherView: NSView {
+    var onRightClick: ((CGPoint) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent else { return nil }
+        let isSecondary = event.type == .rightMouseDown
+            || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        return isSecondary ? super.hitTest(point) : nil
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        emit(event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { emit(event) }
+    }
+
+    private func emit(_ event: NSEvent) {
+        guard let window else { return }
+        let surface = (window as? PalettePanel)?.glassSurfaceView
+        let bottomLeading = convert(NSPoint(x: bounds.minX, y: bounds.minY), to: surface)
+        let height = surface?.bounds.height ?? window.frame.height
+        let flipped = CGPoint(x: bottomLeading.x, y: height - bottomLeading.y + 4)
+        onRightClick?(flipped)
+    }
+}
+
+private struct InlineStackNamePill: View {
+    let color: ClipboardStackColor
+    let isFavorites: Bool
+    @Binding var text: String
+    let selectAllOnMount: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !isFavorites {
+                Circle()
+                    .fill(color.swiftUIColor)
+                    .frame(width: 8.5, height: 8.5)
+            }
+            InlineStackTextField(text: $text, selectAllOnMount: selectAllOnMount)
+                .frame(width: 112, height: 20)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(AnchorResolver { view in
+            (view.window as? PalettePanel)?.registerStackNamePillView(view)
+        })
+        .glassEffect(.regular.interactive(), in: Capsule())
+    }
+}
+
+private struct InlineStackTextField: NSViewRepresentable {
+    @Binding var text: String
+    let selectAllOnMount: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13, weight: .regular)
+        field.textColor = .labelColor
+        field.cell?.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.text = $text
+        field.placeholderString = AppLocalization.string("Name", locale: context.environment.locale)
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != text {
+            field.stringValue = text
+        }
+        if !context.coordinator.didFocus {
+            context.coordinator.didFocus = true
+            let selectAll = selectAllOnMount
+            DispatchQueue.main.async {
+                guard let window = field.window,
+                    (window as? PalettePanel)?.paletteViewModel?.isNamingStack == true,
+                    window.makeFirstResponder(field)
+                else { return }
+                if let editor = window.fieldEditor(true, for: field) as? NSTextView {
+                    editor.insertionPointColor = .textColor
+                    if selectAll { editor.selectAll(nil) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        var didFocus = false
+        init(text: Binding<String>) { self.text = text }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField,
+                (field.currentEditor() as? NSTextView)?.hasMarkedText() != true
+            else { return }
+            text.wrappedValue = field.stringValue
+        }
+    }
+}
+
+private struct NewStackSlot: View {
+    let isCreating: Bool
+    let color: ClipboardStackColor
+    @Binding var text: String
+    let onBeginCreate: () -> Void
+    let onPickColor: (CGPoint) -> Void
+    @State private var hovered = false
+    @State private var dotHovered = false
+
+    var body: some View {
+        HStack(spacing: isCreating ? 5 : 0) {
+            if isCreating {
+                ZStack {
+                    Circle()
+                        .fill(dotHovered ? color.swiftUIColor.opacity(0.22) : Color.clear)
+                        .frame(width: 18, height: 18)
+                    Circle()
+                        .fill(color.swiftUIColor)
+                        .frame(width: 9, height: 9)
+                }
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+                .onHover { dotHovered = $0 }
+                .overlay {
+                    MenuMouseDownTrigger(alignTrailing: false, verticalGap: 6, onPress: onPickColor)
+                }
+                .help(Text("Color"))
+                .transition(.identity)
+
+                InlineStackTextField(text: $text, selectAllOnMount: false)
+                    .frame(width: 112, height: 20)
+                    .transition(.identity)
+            } else {
+                Button(action: onBeginCreate) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(hovered ? Color.primary : Color.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+                .accessibilityLabel(Text("New Stack"))
+                .transition(.identity)
+            }
+        }
+        .padding(.leading, isCreating ? 8 : 1)
+        .padding(.trailing, isCreating ? 12 : 1)
+        .frame(height: 30)
+        .glassEffect(isCreating ? .regular.interactive() : .identity, in: Capsule())
+        .contentShape(Capsule())
+        .background(AnchorResolver { view in
+            if isCreating {
+                (view.window as? PalettePanel)?.registerStackNamePillView(view)
+            }
+        })
+    }
+}
+
+private struct MoreMenuButton: View {
+    let onTap: (CGPoint?) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(hovered ? Color.primary : Color.primary.opacity(0.72))
+            .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
+            .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
+            .contentShape(Circle())
+            .onHover { hovered = $0 }
+            .overlay {
+                MenuMouseDownTrigger(alignTrailing: true, verticalGap: 4) { anchor in
+                    onTap(anchor)
+                }
+            }
+            .accessibilityLabel(Text("Actions"))
+    }
+}
+
+// MARK: - Floating Card Quick Look Popover (`Space` / `⌘Y`)
+
+private struct CardQuickLookHost: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let item: ClipboardItem?
+    let query: String
+    let cardFrame: CGRect
+    let vm: PaletteViewModel
+    let store: ClipboardStore
+    let settings: AppSettings
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.hostView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostView = nsView
+        context.coordinator.sync(
+            isPresented: isPresented,
+            item: item,
+            query: query,
+            cardFrame: cardFrame,
+            vm: vm,
+            store: store,
+            settings: settings,
+            onDismiss: { [binding = _isPresented] in
+                if binding.wrappedValue { binding.wrappedValue = false }
+            }
+        )
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.closeImmediately()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSPopoverDelegate {
+        weak var hostView: NSView?
+        private var popover: NSPopover?
+        private var shownItemID: ClipboardItem.ID?
+        private var onDismiss: (() -> Void)?
+
+        func sync(
+            isPresented: Bool, item: ClipboardItem?, query: String, cardFrame: CGRect,
+            vm: PaletteViewModel, store: ClipboardStore, settings: AppSettings,
+            onDismiss: @escaping () -> Void
+        ) {
+            self.onDismiss = onDismiss
+            guard isPresented, let item, let hostView, let window = hostView.window, window.isVisible else {
+                close()
+                return
+            }
+
+            let screen = window.screen ?? NSScreen.main
+            let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+            let backing = screen?.backingScaleFactor ?? 2
+            let roomAbove = max(220, visible.maxY - window.frame.maxY - 28)
+            let maxWidth = max(240, visible.width - 48)
+
+            let popoverSize: NSSize
+            let root: AnyView
+
+            if item.hasImagePreview, let imageURL = store.imageURL(for: item) {
+                let pixel = Self.imagePixelSize(at: imageURL)
+                    ?? vm.preparedPreview?.details.pixelSize
+                    ?? CGSize(width: 1200, height: 900)
+                let naturalW = max(pixel.width / backing, 1)
+                let naturalH = max(pixel.height / backing, 1)
+                let scale = min(maxWidth / naturalW, roomAbove / naturalH, 1.5)
+                let fitted = NSSize(
+                    width: max(180, (naturalW * scale).rounded(.down)),
+                    height: max(120, (naturalH * scale).rounded(.down)))
+                let highlights = ImageSearchHighlightPayload.cached(for: imageURL)?
+                    .layout.matchingBounds(query: query) ?? []
+                let version = ImageThumbnail.fileVersion(for: imageURL)
+                popoverSize = fitted
+                root = AnyView(
+                    ImageQuickLookContent(
+                        url: imageURL, size: fitted, highlights: highlights, sourceVersion: version
+                    )
+                    .environment(\.locale, settings.language.locale)
+                )
+            } else {
+                let payload = (vm.preparedPreview?.matches(item) == true ? vm.preparedPreview : nil)
+                    ?? ClipboardPreviewPayload.cached(for: item)
+                popoverSize = Self.textQuickLookSize(
+                    for: item, terminalText: payload?.terminalText,
+                    visibleFrame: visible, maxWidth: maxWidth, maxHeight: roomAbove)
+                root = AnyView(
+                    ClipboardQuickLookContent(
+                        item: item, query: query, vm: vm, store: store, settings: settings
+                    )
+                    .environment(\.locale, settings.language.locale)
+                )
+            }
+
+            if let popover, popover.isShown, shownItemID == item.id,
+                let controller = popover.contentViewController as? NSHostingController<AnyView>
+            {
+                controller.rootView = root
+                popover.contentSize = popoverSize
+                return
+            }
+
+            close()
+
+            let popover = NSPopover()
+            popover.behavior = .applicationDefined
+            popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            popover.delegate = self
+            popover.contentSize = popoverSize
+            popover.contentViewController = NSHostingController(rootView: root)
+            self.popover = popover
+            self.shownItemID = item.id
+
+            let surface = (window as? PalettePanel)?.glassSurfaceView ?? hostView
+            let targetX = cardFrame.isEmpty ? surface.bounds.width / 2 : cardFrame.midX
+            let anchorInSurface = NSRect(
+                x: min(max(40, targetX), surface.bounds.width - 40) - 1,
+                y: surface.bounds.height - Theme.Size.headerHeight - Theme.Size.headerPadding - 8,
+                width: 2, height: 2)
+            let anchorInHost = hostView.convert(anchorInSurface, from: surface)
+            popover.show(relativeTo: anchorInHost, of: hostView, preferredEdge: .maxY)
+        }
+
+        func close() {
+            guard let popover else { return }
+            self.popover = nil
+            shownItemID = nil
+            popover.close()
+        }
+
+        func closeImmediately() {
+            guard let popover else { return }
+            self.popover = nil
+            shownItemID = nil
+            popover.animates = false
+            popover.close()
+        }
+
+        func popoverDidClose(_ notification: Notification) {
+            guard let closed = notification.object as? NSPopover, closed === popover else { return }
+            popover = nil
+            shownItemID = nil
+            onDismiss?()
+            if let window = hostView?.window, window.isVisible {
+                window.makeKey()
+            }
+        }
+
+        /// Mirrors `PinnedTextContent.initialFrame` so Quick Look and Pinned Preview render
+        /// the same text / terminal layout with identical line widths and formatting.
+        private static func textQuickLookSize(
+            for item: ClipboardItem, terminalText: TerminalTextLayout?,
+            visibleFrame: CGRect, maxWidth: CGFloat, maxHeight: CGFloat
+        ) -> NSSize {
+            let source = item.text ?? ""
+            let effectiveTerminal: TerminalTextLayout?
+            if let terminalText {
+                effectiveTerminal = terminalText
+            } else if ClipboardTextClassifier.preservesTerminalLayout(for: item, text: source) {
+                effectiveTerminal = TerminalTextLayout(source)
+            } else {
+                effectiveTerminal = nil
+            }
+            let pinned = PinnedTextContent.initialFrame(
+                text: source, kind: item.kind, terminalText: effectiveTerminal,
+                visibleFrame: visibleFrame)
+            // Quick Look has symmetric 16pt top/bottom padding vs PinnedTextContent's 42pt top header + 14pt bottom.
+            let width = min(max(pinned.width + 4, 200), maxWidth)
+            let height = min(max(pinned.height - 24, 84), maxHeight)
+            return NSSize(width: width, height: height)
+        }
+
+        private static func imagePixelSize(at url: URL) -> CGSize? {
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+                let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
+                let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
+                w > 0, h > 0
+            else { return nil }
+            return CGSize(width: w, height: h)
+        }
+    }
+}
+
+// MARK: - Search Input & Empty State
 
 private struct PaletteSearchInput: NSViewRepresentable {
     @Binding var text: String
@@ -335,7 +900,7 @@ private struct PaletteSearchInput: NSViewRepresentable {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 20, weight: .regular)
+        field.font = .systemFont(ofSize: 13.5, weight: .regular)
         field.textColor = .labelColor
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
@@ -353,7 +918,6 @@ private struct PaletteSearchInput: NSViewRepresentable {
         }
         let searchTitle = AppLocalization.string("Search", locale: context.environment.locale)
         if field.placeholderString != searchTitle {
-            // Let AppKit adapt the placeholder to the glass material and effective appearance.
             field.placeholderString = searchTitle
         }
         field.setAccessibilityLabel(searchTitle)
@@ -383,98 +947,10 @@ private final class PaletteSearchTextField: NSTextField {
     }
 
     override func becomeFirstResponder() -> Bool {
-        if (window as? PalettePanel)?.paletteViewModel?.isNamingStack == true {
-            return false
-        }
+        guard let vm = (window as? PalettePanel)?.paletteViewModel,
+            vm.isSearchExpanded, !vm.isNamingStack
+        else { return false }
         return super.becomeFirstResponder()
-    }
-}
-
-private struct MenuCircleButton: View {
-    var pressed: Bool = false
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                Capsule().frame(width: 14, height: 1.5)
-                Capsule().frame(width: 8, height: 1.5)
-            }
-            .foregroundStyle(Theme.Colors.textSecondary)
-            .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
-            .background(
-                Circle().fill(pressed || hovered ? Theme.Colors.selection : Color.clear)
-            )
-            .contentShape(.circle)
-            .scaleEffect(pressed ? 0.9 : 1)
-            .animation(Theme.Motion.button, value: pressed)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .frosted(in: Circle())
-    }
-}
-
-private struct FilterButtonStyle: ButtonStyle {
-    let isPresented: Bool
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        let active = configuration.isPressed || isPresented
-        configuration.label
-            .padding(.horizontal, Theme.Spacing.md)
-            .frame(height: 28)
-            .background {
-                Capsule().fill(
-                    active ? Theme.Colors.selection
-                        : hovered ? Theme.Colors.rowHover : Color.clear)
-            }
-            .scaleEffect(active && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : Theme.Motion.button, value: active)
-            .padding(Theme.Spacing.xs)
-            .background {
-                // Keep glass vibrancy and pointer feedback out of the readable label layer
-                Capsule().fill(.clear)
-                    .glassEffect(.regular.tint(Theme.Colors.glassFrost), in: Capsule())
-                    .allowsHitTesting(false)
-            }
-            .contentShape(Capsule())
-            .onHover { hovered = $0 }
-    }
-}
-
-private struct BarButton<Label: View>: View {
-    var pressed: Bool = false
-    let action: () -> Void
-    @ViewBuilder let label: Label
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            label
-                .padding(.horizontal, Theme.Spacing.md)
-                .frame(height: 28)
-                .contentShape(Capsule())
-                .background(
-                    Capsule().fill(
-                        pressed || hovered ? Theme.Colors.rowHover : Color.clear
-                    )
-                )
-                .scaleEffect(pressed ? 0.97 : 1)
-                .animation(Theme.Motion.button, value: pressed)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-    }
-}
-
-private struct StackControlWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
     }
 }
 
@@ -485,10 +961,12 @@ struct EmptyResults: View {
     var body: some View {
         VStack(spacing: Theme.Spacing.md) {
             Image(systemName: systemImage)
-                .font(.largeTitle)
+                .font(.system(size: 28, weight: .regular))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.tertiary)
-            Text(text).foregroundStyle(.secondary)
+            Text(text)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -1,182 +1,342 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
-import MacAppSettingsUI
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+final class SettingsNavigationModel {
+    var selectedTab: SettingsTab = .general
+    var searchQuery: String = ""
+    private var backStack: [SettingsTab] = []
+    private var forwardStack: [SettingsTab] = []
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func select(_ tab: SettingsTab, recordHistory: Bool = true) {
+        guard tab != selectedTab else { return }
+        if recordHistory {
+            backStack.append(selectedTab)
+            forwardStack.removeAll()
+        }
+        selectedTab = tab
+    }
+
+    func goBack() {
+        guard let previous = backStack.popLast() else { return }
+        forwardStack.append(selectedTab)
+        selectedTab = previous
+    }
+
+    func goForward() {
+        guard let next = forwardStack.popLast() else { return }
+        backStack.append(selectedTab)
+        selectedTab = next
+    }
+}
 
 @MainActor
 final class KitSettingsWindowController {
     private unowned let core: AppCore
     private let activationPolicy: ActivationPolicyCoordinator
-    private var controller: SettingsWindowController?
+    private let navigation = SettingsNavigationModel()
+    private var window: NSWindow?
     private var closeObserver: NSObjectProtocol?
-    private var commandWCloseView: CommandWCloseView?
-    private var languageObserver: ObservationToken?
 
     init(core: AppCore, activationPolicy: ActivationPolicyCoordinator) {
         self.core = core
         self.activationPolicy = activationPolicy
-        languageObserver = core.settings.observeLanguage(initial: false) { [weak self] _ in
-            self?.updateTabNames()
-        }
     }
 
-    var isVisible: Bool { controller?.window?.isVisible == true }
+    var isVisible: Bool { window?.isVisible == true }
 
     func show(tab: SettingsTab = .general) {
-        if controller == nil { makeWindow() }
-        guard let controller else { return }
-        if controller.tabViewController.tabViewItem(withIdentifier: String(tab.rawValue)) != nil {
-            controller.tabViewController.selectedTabViewItemIndex = tab.rawValue
-        }
+        if window == nil { makeWindow() }
+        navigation.select(tab, recordHistory: false)
+        navigation.searchQuery = ""
+        guard let window else { return }
+        window.title = AppLocalization.string(tab.localizationKey, locale: core.settings.language.locale)
         activationPolicy.acquire("settings")
         NSApp.activate(ignoringOtherApps: true)
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak window] in
+            window?.makeFirstResponder(nil)
+        }
     }
 
     func focus() {
-        guard let controller else { return }
+        guard let window else { return }
+        window.title = AppLocalization.string(
+            navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
         activationPolicy.acquire("settings")
         NSApp.activate(ignoringOtherApps: true)
-        controller.window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func makeWindow() {
-        let panes = SettingsTab.allCases.map { tab in
-            KitSettingsPane(
-                tabName: AppLocalization.string(tab.localizationKey, locale: core.settings.language.locale),
-                tabImage: NSImage(
-                    systemSymbolName: tab.symbolName,
-                    accessibilityDescription: nil
-                ),
-                tabIdentifier: String(tab.rawValue),
-                content: settingsPage(for: tab)
-            )
+        let root = KitSettingsRootView(
+            navigation: navigation,
+            core: core,
+            settings: core.settings
+        )
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = []
+
+        // Hosting SwiftUI NavigationSplitView + .toolbar inside NSHostingController as
+        // contentViewController enables authentic macOS 27 Tahoe window chrome: taller inset
+        // traffic lights, floating Liquid Glass sidebar, and native Liquid Glass toolbar pills.
+        let window = KitSettingsWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.titleVisibility = .visible
+        window.title = AppLocalization.string(
+            navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
+        window.setContentSize(NSSize(width: 760, height: 540))
+        window.minSize = NSSize(width: 680, height: 460)
+        window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
+        window.isReleasedWhenClosed = false
+
+        if !window.setFrameUsingName("KitSettingsWindowV3") {
+            window.center()
         }
-        let controller = SettingsWindowController(with: panes)
-        controller.settingsWindow.defaultWindowTitle = AppLocalization.string(
-            "Kit Settings", locale: core.settings.language.locale)
-        controller.tabViewController.defaultPaneSize = SettingsPaneMetrics.contentSize
-        controller.tabViewController.showsLoadingLabelWhileLoading = false
-        controller.window?.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
-        controller.window?.isReleasedWhenClosed = false
-        if let window = controller.window {
-            closeObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.activationPolicy.release("settings")
-                }
+        window.setFrameAutosaveName("KitSettingsWindowV3")
+
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.activationPolicy.release("settings")
             }
-            installCommandWCloseView(on: window)
         }
-        self.controller = controller
-    }
-
-    private func updateTabNames() {
-        guard let controller else { return }
-        let locale = core.settings.language.locale
-        for (tab, item) in zip(SettingsTab.allCases, controller.tabViewController.tabViewItems) {
-            let name = AppLocalization.string(tab.localizationKey, locale: locale)
-            (item.viewController as? SettingsPaneViewController)?.tabName = name
-            item.label = name
-        }
-        controller.settingsWindow.defaultWindowTitle = AppLocalization.string("Kit Settings", locale: locale)
-        controller.tabViewController.updateWindowTitleWithSelectedTab()
-    }
-
-    private func settingsPage(for tab: SettingsTab) -> AnyView {
-        let view: AnyView
-        switch tab {
-        case .general:
-            view = AnyView(GeneralSettingsView(settings: core.settings, updateService: core.updateService))
-        case .shortcuts:
-            view = AnyView(ShortcutsSettingsView())
-        case .appearance:
-            view = AnyView(AppearanceSettingsView(settings: core.settings))
-        case .sound:
-            view = AnyView(SoundSettingsView(settings: core.settings, onPreviewSound: { [unowned core] in
-                core.previewCopySound()
-            }))
-        case .clipboard:
-            view = AnyView(ClipboardSettingsView(
-                settings: core.settings,
-                store: core.clipboardStore,
-                systemClipboardHistory: core.systemClipboardHistory
-            ))
-        case .about:
-            view = AnyView(AboutSettingsView())
-        }
-        return AnyView(LocalizedSettingsPage(settings: core.settings, content: view))
-    }
-
-    private func installCommandWCloseView(on window: NSWindow) {
-        guard let content = window.contentView else { return }
-        let view = CommandWCloseView(frame: content.bounds)
-        view.autoresizingMask = [.width, .height]
-        content.addSubview(view)
-        commandWCloseView = view
+        self.window = window
     }
 }
 
-private enum SettingsPaneMetrics {
-    static let contentSize = NSSize(width: 528, height: 420)
-}
+// MARK: - Native macOS 27 NavigationSplitView Settings Shell
 
-private struct LocalizedSettingsPage: View {
-    let settings: AppSettings
-    let content: AnyView
+private struct KitSettingsRootView: View {
+    @Bindable var navigation: SettingsNavigationModel
+    let core: AppCore
+    @Bindable var settings: AppSettings
 
     var body: some View {
-        content.environment(\.locale, settings.language.locale)
+        let locale = settings.language.locale
+
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            sidebar(locale: locale)
+                .frame(minWidth: 212)
+                .navigationSplitViewColumnWidth(min: 212, ideal: 218, max: 248)
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(
+                    AppLocalization.string(navigation.selectedTab.localizationKey, locale: locale)
+                )
+                .toolbar {
+                    ToolbarItemGroup(placement: .navigation) {
+                        Button {
+                            navigation.goBack()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(!navigation.canGoBack)
+                        .accessibilityLabel(Text("Back"))
+
+                        Button {
+                            navigation.goForward()
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(!navigation.canGoForward)
+                    }
+                }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .environment(\.locale, locale)
+    }
+
+    // MARK: - Sidebar
+
+    private func sidebar(locale: Locale) -> some View {
+        let query = navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchedTabs: [(tab: SettingsTab, subtitle: String?)] = SettingsTab.allCases.compactMap { tab in
+            if query.isEmpty { return (tab, nil) }
+            guard let subtitle = tab.matchedSubtitle(for: query, locale: locale) else { return nil }
+            return (tab, subtitle.isEmpty ? nil : subtitle)
+        }
+        let primaryTabs = matchedTabs.filter { !$0.tab.isSecondaryGroup }
+        let secondaryTabs = matchedTabs.filter { $0.tab.isSecondaryGroup }
+
+        return VStack(spacing: 0) {
+            // Search Settings field directly under the native sidebar toolbar inset
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField(
+                    AppLocalization.string("Search Settings", locale: locale),
+                    text: $navigation.searchQuery
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                if !navigation.searchQuery.isEmpty {
+                    Button(action: { navigation.searchQuery = "" }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.065))
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+
+            if matchedTabs.isEmpty {
+                VStack {
+                    Text("No matching settings")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(primaryTabs, id: \.tab.id) { entry in
+                            SidebarTabRow(
+                                tab: entry.tab,
+                                title: AppLocalization.string(entry.tab.localizationKey, locale: locale),
+                                subtitle: entry.subtitle,
+                                isSelected: navigation.selectedTab == entry.tab
+                            ) {
+                                navigation.select(entry.tab)
+                            }
+                        }
+
+                        if !primaryTabs.isEmpty && !secondaryTabs.isEmpty {
+                            Spacer().frame(height: 14)
+                        }
+
+                        ForEach(secondaryTabs, id: \.tab.id) { entry in
+                            SidebarTabRow(
+                                tab: entry.tab,
+                                title: AppLocalization.string(entry.tab.localizationKey, locale: locale),
+                                subtitle: entry.subtitle,
+                                isSelected: navigation.selectedTab == entry.tab
+                            ) {
+                                navigation.select(entry.tab)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 14)
+                }
+            }
+        }
+    }
+
+    // MARK: - Active Detail Page
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch navigation.selectedTab {
+        case .general:
+            GeneralSettingsView(settings: settings, updateService: core.updateService)
+        case .appearance:
+            AppearanceSettingsView(settings: settings)
+        case .clipboard:
+            ClipboardSettingsView(
+                settings: settings,
+                store: core.clipboardStore,
+                systemClipboardHistory: core.systemClipboardHistory
+            )
+        case .sound:
+            SoundSettingsView(settings: settings) {
+                core.previewCopySound()
+            }
+        case .shortcuts:
+            ShortcutsSettingsView()
+        case .about:
+            AboutSettingsView()
+        }
     }
 }
 
-private final class KitSettingsPane: SettingsPaneViewController {
-    private let content: AnyView
+private struct SidebarTabRow: View {
+    let tab: SettingsTab
+    let title: String
+    let subtitle: String?
+    let isSelected: Bool
+    let action: () -> Void
 
-    init(tabName: String, tabImage: NSImage?, tabIdentifier: String, content: AnyView) {
-        self.content = content
-        super.init(nibName: nil, bundle: nil)
-        self.tabName = tabName
-        self.tabImage = tabImage
-        self.tabIdentifier = tabIdentifier
-        preferredPaneSize = SettingsPaneMetrics.contentSize
-    }
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [tab.badgeColors.top, tab.badgeColors.bottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    Image(systemName: tab.symbolName)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 22, height: 22)
+                .shadow(color: .black.opacity(0.10), radius: 1, y: 0.5)
 
-    required init?(coder: NSCoder) { nil }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
 
-    override func loadView() {
-        view = NSView(frame: NSRect(origin: .zero, size: SettingsPaneMetrics.contentSize))
-    }
-
-    override func buildPaneContent() {
-        let hosted = NSHostingView(rootView: content)
-        hosted.frame = view.bounds
-        hosted.autoresizingMask = [.width, .height]
-        view.addSubview(hosted)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, subtitle == nil ? 5 : 4)
+            .frame(minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.primary.opacity(0.085) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
-private final class CommandWCloseView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
+private final class KitSettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Never intercept key equivalents while a shortcut recorder is actively capturing keys.
+        if ShortcutRecorderControl.activeRecorder != nil {
+            return false
+        }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard modifiers == .command, event.keyCode == UInt16(kVK_ANSI_W) else {
-            return super.performKeyEquivalent(with: event)
+        if modifiers == .command, event.keyCode == UInt16(kVK_ANSI_W) {
+            performClose(nil)
+            return true
         }
-        var responder: NSResponder? = window?.firstResponder
-        while let current = responder {
-            if current is KeyboardShortcuts.RecorderCocoa
-                || current is LocalShortcutRecorderCocoa
-            { return false }
-            responder = current.nextResponder
-        }
-        window?.performClose(nil)
-        return true
+        return super.performKeyEquivalent(with: event)
     }
 }

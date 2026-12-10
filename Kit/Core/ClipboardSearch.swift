@@ -122,7 +122,8 @@ enum ClipboardSearch {
     static func query(
         path: String, query: String, kind: ClipboardItem.Kind?,
         stackID: ClipboardStack.ID?, after cursor: ClipboardSearchCursor?, limit: Int,
-        includesImageText: Bool, residentItems: [ClipboardItem]
+        includesImageText: Bool, residentItems: [ClipboardItem],
+        stackAddedAt: [ClipboardItem.ID: Date] = [:]
     ) -> ClipboardSearchPage? {
         guard let page = queryDatabase(
             path: path, query: query, kind: kind, stackID: stackID,
@@ -144,16 +145,25 @@ enum ClipboardSearch {
         }
         guard !Task.isCancelled else { return nil }
         guard !additions.isEmpty else { return page }
-        return ClipboardSearchPage(
-            items: displayOrder(page.items + additions), nextCursor: page.nextCursor)
+        let ordered: [ClipboardItem]
+        if stackID != nil {
+            ordered = displayOrder(page.items + additions, stackAddedAt: stackAddedAt)
+        } else {
+            ordered = displayOrder(page.items + additions)
+        }
+        return ClipboardSearchPage(items: ordered, nextCursor: page.nextCursor)
     }
 
     /// One canonical order for the normal list and every search path: newest copy first.
     /// Original offsets make exact timestamp ties stable.
-    static func displayOrder(_ values: [ClipboardItem]) -> [ClipboardItem] {
+    static func displayOrder(
+        _ values: [ClipboardItem], stackAddedAt: [ClipboardItem.ID: Date] = [:]
+    ) -> [ClipboardItem] {
         values.enumerated().sorted { lhs, rhs in
-            if lhs.element.lastCopiedAt != rhs.element.lastCopiedAt {
-                return lhs.element.lastCopiedAt > rhs.element.lastCopiedAt
+            let lTime = max(stackAddedAt[lhs.element.id] ?? lhs.element.lastCopiedAt, lhs.element.lastCopiedAt)
+            let rTime = max(stackAddedAt[rhs.element.id] ?? rhs.element.lastCopiedAt, rhs.element.lastCopiedAt)
+            if lTime != rTime {
+                return lTime > rTime
             }
             return lhs.offset < rhs.offset
         }.map(\.element)
@@ -173,16 +183,21 @@ enum ClipboardSearch {
         sqlite3_progress_handler(reader.db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
 
         let predicate = textPredicate(query: query, includesImageText: includesImageText)
-        let validatesFileImageText = !includesImageText && !query.isEmpty
+        let sortExpr = stackID == nil
+            ? "i.created_at"
+            : "MAX(COALESCE(si.added_at, i.created_at), i.created_at)"
+        let stackPredicate = stackID == nil
+            ? " AND NOT EXISTS (SELECT 1 FROM stack_items si WHERE si.item_id = i.id)"
+            : " AND si.stack_id = ?"
         let sql = """
             SELECT i.id, i.kind, i.text, i.image_path, i.created_at, i.source_app,
                    i.image_fingerprint, i.custom_title, i.first_copied_at,
                    i.ocr_text, i.ocr_status, i.ocr_version, i.ocr_attempts, i.copy_count,
-                   i.file_urls, i.file_is_image, i.rowid
+                   i.rowid, \(sortExpr)
             FROM items i
             \(stackID == nil ? "" : "JOIN stack_items si ON si.item_id = i.id")
-            WHERE \(predicate.sql)\(kind == nil ? "" : " AND i.kind = ?")\(stackID == nil ? "" : " AND si.stack_id = ?")\(cursor == nil ? "" : " AND (i.created_at < ? OR (i.created_at = ? AND i.rowid < ?))")
-            ORDER BY i.created_at DESC, i.rowid DESC
+            WHERE \(predicate.sql)\(kind == nil ? "" : " AND i.kind = ?")\(stackPredicate)\(cursor == nil ? "" : " AND (\(sortExpr) < ? OR (\(sortExpr) = ? AND i.rowid < ?))")
+            ORDER BY \(sortExpr) DESC, i.rowid DESC
             LIMIT ?
             """
         guard let statement = reader.statement(for: sql) else {
@@ -211,23 +226,19 @@ enum ClipboardSearch {
             ClipboardSQLite.bindInt64(cursor.rowID, to: statement, at: parameter + 2)
             parameter += 3
         }
-        // OCR pinyin shares this index with paths, so disabled OCR needs candidate validation
-        // Apply the page limit after validation to avoid truncating later genuine matches
-        ClipboardSQLite.bindInt64(validatesFileImageText ? -1 : Int64(limit + 1), to: statement, at: parameter)
+        ClipboardSQLite.bindInt64(Int64(limit + 1), to: statement, at: parameter)
 
         var results: [(item: ClipboardItem, cursor: ClipboardSearchCursor)] = []
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
             if Task.isCancelled { return nil }
-            if let item = ClipboardSQLite.row(statement),
-                !validatesFileImageText || !item.fileIsImage
-                    || item.matches(query, includeImageText: false)
-            {
+            if let item = ClipboardSQLite.row(statement) {
+                let sortTimestamp = Date(timeIntervalSince1970: sqlite3_column_double(statement, 15))
                 results.append((
                     item: item,
                     cursor: ClipboardSearchCursor(
-                        lastCopiedAt: item.lastCopiedAt,
-                        rowID: sqlite3_column_int64(statement, 16))))
+                        lastCopiedAt: sortTimestamp,
+                        rowID: sqlite3_column_int64(statement, 14))))
                 if results.count > limit { break }
             }
             status = sqlite3_step(statement)

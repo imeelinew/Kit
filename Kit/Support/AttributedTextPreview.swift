@@ -21,12 +21,13 @@ enum ClipboardPreviewFont {
 struct TerminalTextPreview: View, Equatable {
     let layout: TerminalTextLayout
     var query = ""
+    var wrapsLines = false
 
     var body: some View {
         let text = layout.attributedText
         AttributedTextPreview(
             nsAttributed: query.isEmpty ? text : SearchHighlight.applying(to: text, query: query),
-            contentID: PreviewContentID(source: text.string, query: query), wrapsLines: false)
+            contentID: PreviewContentID(source: text.string, query: query), wrapsLines: wrapsLines)
     }
 }
 
@@ -237,8 +238,6 @@ final class PreviewTextScrollView: KitScrollView {
         didSet {
             guard wrapsLines != oldValue else { return }
             hasHorizontalScroller = !wrapsLines
-            textView.isHorizontallyResizable = !wrapsLines
-            textView.autoresizingMask = wrapsLines ? [.width] : []
             needsLayout = true
         }
     }
@@ -252,9 +251,13 @@ final class PreviewTextScrollView: KitScrollView {
         textView.isSelectable = true
         textView.isRichText = true
         textView.allowsUndo = false
-        textView.isVerticallyResizable = true
+        // PreviewTextScrollView owns document sizing in `updateDocumentGeometry()`.
+        // Leaving TextKit auto-resizing enabled causes `NSLayoutManager._resizeTextViewForTextContainer:`
+        // to call `setFrameSize:` inside `NSTextView.drawRect:`, which crashes macOS 27 NSPopover's
+        // strict NSDisplayCycle layout-during-draw check on overflowing text.
+        textView.isVerticallyResizable = false
         textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
+        textView.autoresizingMask = []
         textView.layoutManager?.allowsNonContiguousLayout = true
         textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.lineFragmentPadding = 0
@@ -274,15 +277,21 @@ final class PreviewTextScrollView: KitScrollView {
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
-        guard !wrapsLines, clipView === contentView,
+        guard clipView === contentView,
             clipView.bounds.minY != lastVerticalOffset
         else { return }
         lastVerticalOffset = clipView.bounds.minY
-        // Only recompute document width if newly revealed lines exceed the current text frame
-        if let lm = textView.layoutManager, let tc = textView.textContainer,
-            ceil(lm.usedRect(for: tc).maxX) + PreviewTextView.trailingGutter > textView.frame.width
-        {
-            needsLayout = true
+        // Recompute document bounds asynchronously if newly revealed non-contiguous lines
+        // exceed the current text frame, avoiding layout mutations during a display pass.
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            let used = lm.usedRect(for: tc)
+            let needsWidth = !wrapsLines && ceil(used.maxX) + PreviewTextView.trailingGutter > textView.frame.width
+            let needsHeight = ceil(used.height) + Self.fadeHeight > textView.frame.height
+            if needsWidth || needsHeight {
+                DispatchQueue.main.async { [weak self] in
+                    self?.needsLayout = true
+                }
+            }
         }
     }
 
@@ -372,7 +381,8 @@ final class PreviewTextView: NSTextView {
 
     override func layout() {
         super.layout()
-        if !isHorizontallyResizable, let textContainer,
+        let wraps = (enclosingScrollView as? PreviewTextScrollView)?.wrapsLines ?? true
+        if wraps, let textContainer,
             abs(textContainer.size.width - max(1, bounds.width - Self.trailingGutter)) > 0.5
         {
             textContainer.size = NSSize(

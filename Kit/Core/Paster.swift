@@ -11,7 +11,8 @@ enum Paster {
     private enum Payload: Sendable {
         case text(String)
         case image(Data)
-        case files(FileAccessLease)
+        case imageFileURL(URL)
+        case imageFileURLs([URL])
     }
 
     /// Prepare, target, write, and deliver as one ordered transaction. The caller hides the palette
@@ -32,7 +33,7 @@ enum Paster {
                 if keepingPaletteOpen { return !app.isTerminated }
                 return await activateAndWait(app)
             },
-            validate: validate,
+            validate: { _ in !Task.isCancelled },
             write: write,
             deliver: { postCommandV(toPid: pid) },
             didDeliver: { store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen) })
@@ -49,27 +50,107 @@ enum Paster {
             prepare: { await prepare(item, store: store, targetBundleID: Bundle.main.bundleIdentifier) },
             willDeliver: willDeliver,
             targetReady: { target.restoreEditing(activateWindow: !keepingPaletteOpen) },
-            validate: validate,
+            validate: { _ in !Task.isCancelled },
             write: write,
             deliver: { target.paste() },
             didDeliver: { store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen) })
     }
 
+    /// Paste multiple selected entries in visual order: text entries join with newlines,
+    /// while image-only selections write their file URLs to the pasteboard.
+    @MainActor @discardableResult
+    static func pasteMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, previousApp app: NSRunningApplication,
+        keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
+    ) async -> Bool {
+        guard !items.isEmpty, !app.isTerminated else { return false }
+        let pid = app.processIdentifier
+        return await PasteTransaction.run(
+            permission: Permissions.ensureAccessibility,
+            prepare: { prepareMultiple(items, store: store) },
+            willDeliver: willDeliver,
+            targetReady: {
+                if keepingPaletteOpen { return !app.isTerminated }
+                return await activateAndWait(app)
+            },
+            validate: { _ in !Task.isCancelled },
+            write: write,
+            deliver: { postCommandV(toPid: pid) },
+            didDeliver: {
+                for item in items.reversed() {
+                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+                }
+            })
+    }
+
+    @MainActor @discardableResult
+    static func pasteMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, into target: TextFieldPasteTarget,
+        keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
+    ) async -> Bool {
+        guard !items.isEmpty else { return false }
+        return await PasteTransaction.run(
+            permission: { true },
+            prepare: { prepareMultiple(items, store: store) },
+            willDeliver: willDeliver,
+            targetReady: { target.restoreEditing(activateWindow: !keepingPaletteOpen) },
+            validate: { _ in !Task.isCancelled },
+            write: write,
+            deliver: { target.paste() },
+            didDeliver: {
+                for item in items.reversed() {
+                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+                }
+            })
+    }
+
+    @MainActor @discardableResult
+    static func copyMultiple(
+        _ items: [ClipboardItem], store: ClipboardStore, willWrite: () -> Void
+    ) async -> Bool {
+        guard !items.isEmpty, let payload = prepareMultiple(items, store: store), !Task.isCancelled else {
+            return false
+        }
+        willWrite()
+        guard write(payload) else { return false }
+        for item in items.reversed() {
+            store.recordHistoryAction(id: item.id)
+        }
+        return true
+    }
+
+    @MainActor
+    private static func prepareMultiple(_ items: [ClipboardItem], store: ClipboardStore) -> Payload? {
+        let texts = items.compactMap { item -> String? in
+            guard !item.hasImagePreview, let text = item.text, !text.isEmpty else { return nil }
+            return text
+        }
+        if !texts.isEmpty {
+            return .text(texts.joined(separator: "\n"))
+        }
+        let urls = items.compactMap { item -> URL? in
+            guard item.hasImagePreview, let url = store.imageURL(for: item),
+                FileManager.default.fileExists(atPath: url.path)
+            else { return nil }
+            return url
+        }
+        guard !urls.isEmpty else { return nil }
+        return .imageFileURLs(urls)
+    }
+
     /// Put the item on the pasteboard without pasting. Image bytes are loaded before the caller
-    /// hides the palette, so a missing or large file never creates a blank-looking action.
+    /// hides the palette, so a missing or large image never creates a blank-looking action.
     @MainActor @discardableResult
     static func copy(
         _ item: ClipboardItem, store: ClipboardStore, willWrite: () -> Void
     ) async -> Bool {
-        logger.info("Copy requested kind=\(item.kind.rawValue, privacy: .public) files=\(item.fileURLs.count)")
+        logger.info("Copy requested kind=\(item.kind.rawValue, privacy: .public)")
         guard let payload = await prepare(item, store: store, targetBundleID: nil),
             !Task.isCancelled
         else {
             logger.error("Copy stopped before writing cancelled=\(Task.isCancelled)")
             return false
         }
-        defer { withExtendedLifetime(payload) {} }
-        guard await validate(payload), !Task.isCancelled else { return false }
         willWrite()
         guard write(payload) else { return false }
         store.recordHistoryAction(id: item.id)
@@ -88,26 +169,16 @@ enum Paster {
     private static func prepare(
         _ item: ClipboardItem, store: ClipboardStore, targetBundleID: String?
     ) async -> Payload? {
-        // File-backed images retain their original filename and file identity
-        if item.isFileBacked {
-            guard let access = await ClipboardFileAccess.acquire(item, store: store) else { return nil }
-            return .files(access)
-        }
         switch item.kind {
         case .text, .markdown, .link, .path:
             return item.text.map(Payload.text)
         case .image:
             guard let url = store.imageURL(for: item) else { return nil }
             if targetBundleID == finderBundleID {
-                return await Task.detached(priority: .userInitiated) {
-                    guard let access = ClipboardFileReference.prepare(
-                        urls: [url], bookmarks: [:], refreshCredentials: false).lease else { return nil as Payload? }
-                    return Payload.files(access)
-                }.value
+                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return .imageFileURL(url)
             }
             return await imagePayload(at: url)
-        case .file:
-            return nil
         }
     }
 
@@ -142,24 +213,9 @@ enum Paster {
         return true
     }
 
-    @MainActor
-    private static func validate(_ payload: Payload) async -> Bool {
-        guard case .files(let access) = payload else { return !Task.isCancelled }
-        guard await access.isCurrent() else {
-            if !Task.isCancelled { ClipboardFileAccess.showFailure() }
-            return false
-        }
-        return true
-    }
-
     /// The pasteboard is mutated only after payload and target preflight have succeeded.
     @MainActor @discardableResult
     private static func write(_ payload: Payload) -> Bool {
-        // Keep the credential-bearing NSURL objects intact until the transaction finishes
-        if case .files(let access) = payload {
-            let urls = access.urls
-            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-        }
         let pb = NSPasteboard.general
         pb.clearContents()
         switch payload {
@@ -169,14 +225,12 @@ enum Paster {
         case .image(let data):
             pb.declareTypes([.png, ClipboardManager.internalType], owner: nil)
             guard pb.setData(data, forType: .png) else { return false }
-        case .files(let access):
-            guard pb.writeObjects(access.urls) else {
-                logger.error("File pasteboard write failed count=\(access.urls.count)")
-                ClipboardFileAccess.showFailure()
-                return false
-            }
+        case .imageFileURL(let url):
+            guard pb.writeObjects([url as NSURL]) else { return false }
             pb.addTypes([ClipboardManager.internalType], owner: nil)
-            logger.notice("File references submitted count=\(access.urls.count)")
+        case .imageFileURLs(let urls):
+            guard pb.writeObjects(urls.map { $0 as NSURL }) else { return false }
+            pb.addTypes([ClipboardManager.internalType], owner: nil)
         }
         return pb.setData(Data(), forType: ClipboardManager.internalType)
     }

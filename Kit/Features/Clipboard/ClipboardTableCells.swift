@@ -1,199 +1,625 @@
 import AppKit
-import CoreText
+import ImageIO
 import QuartzCore
 
-final class ClipboardSectionCellView: NSTableCellView {
-    private let titleLabel = NSTextField(labelWithString: "")
-    private var topConstraint: NSLayoutConstraint!
-    private var centerYConstraint: NSLayoutConstraint!
+/// Paste-style horizontal clipboard card item managed by `NSCollectionView`.
+final class ClipboardCardItem: NSCollectionViewItem {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("ClipboardCardItem")
+
+    let cardView = ClipboardCardView()
+
+    override func loadView() {
+        view = cardView
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cardView.prepareForReuse()
+    }
+}
+
+/// Three-zone clipboard card: colored source/stack header with flush top-right app icon,
+/// full-height rich content body, and floating bottom metadata capsule + Command-only circular index badge.
+final class ClipboardCardView: NSView {
+    private let shadowContainer = NSView()
+    private let selectionRingView = SelectionRingView()
+    private let holdProgressRingView = HoldProgressRingView()
+    private let cardSurface = CardSurfaceView()
+
+    // Zone 1: Header banner (with flush clipped top-right app icon, matching Paste)
+    private let headerContainer = HeaderBannerView()
+    private let headerTitleLabel = NSTextField(labelWithString: "")
+    private let headerSubtitleLabel = NSTextField(labelWithString: "")
+    private let headerIconView = NSImageView()
+
+    // Zone 2: Full-bleed content body extending to card bottom
+    private let bodyContainer = NSView()
+    private let textBodyLabel = NSTextField(wrappingLabelWithString: "")
+    private let imageBodyView = CardImageBodyView()
+    private let linkBodyView = CardLinkBodyView()
+
+    // Zone 3: Floating bottom centered metadata capsule & Command-only circular digit badge
+    private let metaPillView = CardMetaPillView()
+    private let indexCircleView = CardIndexCircleView()
+
+    private var representedID: ClipboardItem.ID?
+    private var cardIndex: Int = 0
+    private var isSelectedCard = false
+    private var isHoveredCard = false
+    private var isCommandHeld = false
+    private var isHoldingCard = false
+
+    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-
-        let size = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
-        titleLabel.font = .systemFont(ofSize: size, weight: .medium)
-        titleLabel.textColor = .secondaryLabelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleLabel)
-
-        topConstraint = titleLabel.topAnchor.constraint(equalTo: topAnchor)
-        centerYConstraint = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
-            topConstraint,
-        ])
+        wantsLayer = true
+        setupHierarchy()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(title: String, isFirst: Bool, centered: Bool = false) {
-        if titleLabel.stringValue != title { titleLabel.stringValue = title }
-        topConstraint.constant = isFirst ? Theme.Spacing.xs : Theme.Spacing.sectionSpacing
-        guard centerYConstraint.isActive != centered else { return }
-        NSLayoutConstraint.deactivate([topConstraint, centerYConstraint])
-        NSLayoutConstraint.activate([centered ? centerYConstraint : topConstraint])
+    private func setupHierarchy() {
+        shadowContainer.wantsLayer = true
+        shadowContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        selectionRingView.translatesAutoresizingMaskIntoConstraints = false
+        selectionRingView.isHidden = true
+
+        holdProgressRingView.translatesAutoresizingMaskIntoConstraints = false
+        holdProgressRingView.isHidden = true
+
+        cardSurface.translatesAutoresizingMaskIntoConstraints = false
+
+        headerContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        headerTitleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        headerTitleLabel.textColor = .white
+        headerTitleLabel.lineBreakMode = .byTruncatingTail
+        headerTitleLabel.maximumNumberOfLines = 1
+        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        headerSubtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.84)
+        headerSubtitleLabel.lineBreakMode = .byTruncatingTail
+        headerSubtitleLabel.maximumNumberOfLines = 1
+        headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerSubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        headerIconView.imageScaling = .scaleProportionallyUpOrDown
+        headerIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        headerContainer.addSubview(headerIconView)
+        headerContainer.addSubview(headerTitleLabel)
+        headerContainer.addSubview(headerSubtitleLabel)
+
+        bodyContainer.wantsLayer = true
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        textBodyLabel.isEditable = false
+        textBodyLabel.isSelectable = false
+        textBodyLabel.drawsBackground = false
+        textBodyLabel.isBezeled = false
+        textBodyLabel.lineBreakMode = .byWordWrapping
+        textBodyLabel.maximumNumberOfLines = 8
+        textBodyLabel.cell?.wraps = true
+        textBodyLabel.cell?.truncatesLastVisibleLine = true
+        textBodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        textBodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textBodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+
+        imageBodyView.translatesAutoresizingMaskIntoConstraints = false
+        linkBodyView.translatesAutoresizingMaskIntoConstraints = false
+
+        bodyContainer.addSubview(textBodyLabel)
+        bodyContainer.addSubview(imageBodyView)
+        bodyContainer.addSubview(linkBodyView)
+
+        metaPillView.translatesAutoresizingMaskIntoConstraints = false
+        indexCircleView.translatesAutoresizingMaskIntoConstraints = false
+        indexCircleView.alphaValue = 0
+
+        cardSurface.addSubview(headerContainer)
+        cardSurface.addSubview(bodyContainer)
+        cardSurface.addSubview(metaPillView)
+        cardSurface.addSubview(indexCircleView)
+
+        shadowContainer.addSubview(cardSurface)
+        addSubview(shadowContainer)
+        addSubview(selectionRingView)
+        addSubview(holdProgressRingView)
+
+        let pad = Theme.Size.cardOuterPadding
+        let iconSize = Theme.Size.cardHeaderIcon
+
+        NSLayoutConstraint.activate([
+            shadowContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pad),
+            shadowContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pad),
+            shadowContainer.topAnchor.constraint(equalTo: topAnchor, constant: pad),
+            shadowContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -pad),
+
+            cardSurface.leadingAnchor.constraint(equalTo: shadowContainer.leadingAnchor),
+            cardSurface.trailingAnchor.constraint(equalTo: shadowContainer.trailingAnchor),
+            cardSurface.topAnchor.constraint(equalTo: shadowContainer.topAnchor),
+            cardSurface.bottomAnchor.constraint(equalTo: shadowContainer.bottomAnchor),
+
+            selectionRingView.leadingAnchor.constraint(equalTo: shadowContainer.leadingAnchor, constant: -2),
+            selectionRingView.trailingAnchor.constraint(equalTo: shadowContainer.trailingAnchor, constant: 2),
+            selectionRingView.topAnchor.constraint(equalTo: shadowContainer.topAnchor, constant: -2),
+            selectionRingView.bottomAnchor.constraint(equalTo: shadowContainer.bottomAnchor, constant: 2),
+
+            holdProgressRingView.leadingAnchor.constraint(equalTo: selectionRingView.leadingAnchor),
+            holdProgressRingView.trailingAnchor.constraint(equalTo: selectionRingView.trailingAnchor),
+            holdProgressRingView.topAnchor.constraint(equalTo: selectionRingView.topAnchor),
+            holdProgressRingView.bottomAnchor.constraint(equalTo: selectionRingView.bottomAnchor),
+
+            headerContainer.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
+            headerContainer.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
+            headerContainer.topAnchor.constraint(equalTo: cardSurface.topAnchor),
+            headerContainer.heightAnchor.constraint(equalToConstant: Theme.Size.cardHeaderHeight),
+
+            // Oversized bleed-out top-right app icon (Paste style, clipped cleanly by header + card corner)
+            headerIconView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: 14),
+            headerIconView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: -12),
+            headerIconView.widthAnchor.constraint(equalToConstant: iconSize),
+            headerIconView.heightAnchor.constraint(equalToConstant: iconSize),
+
+            headerTitleLabel.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 14),
+            headerTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconView.leadingAnchor, constant: -4),
+            headerTitleLabel.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 10),
+
+            headerSubtitleLabel.leadingAnchor.constraint(equalTo: headerTitleLabel.leadingAnchor),
+            headerSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerIconView.leadingAnchor, constant: -4),
+            headerSubtitleLabel.topAnchor.constraint(equalTo: headerTitleLabel.bottomAnchor, constant: 2),
+
+            bodyContainer.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
+            bodyContainer.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
+            bodyContainer.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            bodyContainer.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
+
+            textBodyLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor, constant: 10),
+            textBodyLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor, constant: -10),
+            textBodyLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor, constant: 8),
+            textBodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor, constant: -32),
+
+            imageBodyView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            imageBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            imageBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            imageBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+
+            linkBodyView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            linkBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            linkBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            linkBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+
+            // Perfectly centered bottom metadata capsule/label (independent of right Command circle)
+            metaPillView.centerXAnchor.constraint(equalTo: cardSurface.centerXAnchor),
+            metaPillView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
+            metaPillView.widthAnchor.constraint(lessThanOrEqualTo: cardSurface.widthAnchor, constant: -76),
+
+            // Independent circular digit badge anchored at bottom-right
+            indexCircleView.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -10),
+            indexCircleView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
+            indexCircleView.widthAnchor.constraint(equalToConstant: 22),
+            indexCircleView.heightAnchor.constraint(equalToConstant: 22),
+        ])
+
+        updateShadow()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        representedID = nil
+        cardIndex = 0
+        isSelectedCard = false
+        isHoveredCard = false
+        isCommandHeld = false
+        resetHoldImmediately()
+        selectionRingView.isHidden = true
+        metaPillView.isHidden = false
+        indexCircleView.alphaValue = 0
+        imageBodyView.prepareForReuse()
+        linkBodyView.prepareForReuse()
+        headerIconView.image = nil
+        updateShadow()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        cardSurface.needsDisplay = true
+        selectionRingView.needsDisplay = true
+        metaPillView.needsDisplay = true
+        indexCircleView.needsDisplay = true
+        updateShadow()
+    }
+
+    func configure(
+        item: ClipboardItem,
+        index: Int,
+        stackColor: ClipboardStackColor?,
+        selected: Bool,
+        hovered: Bool,
+        commandHeld: Bool,
+        query: String,
+        imageURL: URL?,
+        locale: Locale,
+        store: ClipboardStore?
+    ) {
+        representedID = item.id
+        cardIndex = index
+        isSelectedCard = selected
+        isHoveredCard = hovered
+        isCommandHeld = commandHeld
+        selectionRingView.isHidden = !selected
+        cardSurface.isSelectedCard = selected
+        cardSurface.needsDisplay = true
+        updateShadow()
+
+        // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
+        let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
+        headerContainer.bannerColor = headerColor
+        headerTitleLabel.textColor = .white
+        headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.86)
+
+        // Header title + relative timestamp
+        if let custom = item.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            headerTitleLabel.stringValue = custom
+        } else {
+            headerTitleLabel.stringValue = AppLocalization.string(item.typeLabel, locale: locale)
+        }
+        headerSubtitleLabel.stringValue = Self.relativeTimestamp(for: item.lastCopiedAt, locale: locale)
+
+        // Oversized source app icon bleeding cleanly past the top-right header corner
+        if let bundleID = item.sourceBundleID,
+            let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 96)
+        {
+            headerIconView.image = appIcon
+            headerIconView.isHidden = false
+        } else {
+            let symbol = NSImage(systemSymbolName: item.kind.symbolName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
+                    .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.88))))
+            headerIconView.image = symbol
+            headerIconView.isHidden = symbol == nil
+        }
+
+        updateIndexBadge(index: index, commandHeld: commandHeld, animated: false)
+
+        // Content body & bottom metadata (capsule only over images; plain centered text on white cards)
+        textBodyLabel.isHidden = true
+        imageBodyView.isHidden = true
+        linkBodyView.isHidden = true
+
+        if item.hasImagePreview {
+            metaPillView.isHidden = false
+            imageBodyView.isHidden = false
+            metaPillView.configure(text: AppLocalization.string(item.typeLabel, locale: locale), showCapsule: true)
+            imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
+                guard let self, self.representedID == item.id, let sizeText else { return }
+                self.metaPillView.configure(text: sizeText, showCapsule: true)
+            }
+        } else if item.kind == .link, let raw = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        {
+            linkBodyView.isHidden = false
+            linkBodyView.configure(
+                rawURL: raw,
+                accentColor: headerColor,
+                query: query,
+                onFooterChange: { [weak self] footerText in
+                    guard let self, self.representedID == item.id else { return }
+                    if let footerText, !footerText.isEmpty {
+                        self.metaPillView.isHidden = false
+                        self.metaPillView.configure(text: footerText, showCapsule: false)
+                    } else {
+                        self.metaPillView.isHidden = true
+                    }
+                }
+            )
+        } else {
+            metaPillView.isHidden = false
+            textBodyLabel.isHidden = false
+            let source = item.text ?? ""
+            textBodyLabel.attributedStringValue = Self.formattedTextPreview(
+                source, kind: item.kind, query: query)
+            metaPillView.configure(
+                text: String(
+                    format: AppLocalization.string("%lld Characters", locale: locale),
+                    Int64(source.count)),
+                showCapsule: false)
+        }
+    }
+
+    func updateIndexBadge(index: Int, commandHeld: Bool, animated: Bool) {
+        cardIndex = index
+        isCommandHeld = commandHeld
+        let visible = commandHeld && index < 9
+        if index < 9 {
+            indexCircleView.configure(number: index + 1)
+        }
+        let targetAlpha: CGFloat = visible ? 1 : 0
+        guard abs(indexCircleView.alphaValue - targetAlpha) > 0.01 else { return }
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.12
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                indexCircleView.animator().alphaValue = targetAlpha
+            }, completionHandler: nil)
+        } else {
+            indexCircleView.alphaValue = targetAlpha
+        }
+    }
+
+    func setSelected(_ selected: Bool) {
+        guard isSelectedCard != selected else { return }
+        isSelectedCard = selected
+        selectionRingView.isHidden = !selected
+        cardSurface.isSelectedCard = selected
+        cardSurface.needsDisplay = true
+        updateShadow()
+    }
+
+    func setHovered(_ hovered: Bool) {
+        isHoveredCard = hovered
+    }
+
+    func beginHoldProgress(duration: TimeInterval) {
+        isHoldingCard = true
+        holdProgressRingView.start(duration: duration)
+        animateHoldScale(to: 0.985, duration: 0.14)
+    }
+
+    func cancelHoldProgress() {
+        guard isHoldingCard else { return }
+        isHoldingCard = false
+        holdProgressRingView.cancel()
+        animateHoldScale(to: 1.0, duration: 0.14)
+    }
+
+    func completeHoldProgress() {
+        guard isHoldingCard else { return }
+        isHoldingCard = false
+        holdProgressRingView.finish()
+        animateHoldScale(to: 1.0, duration: 0.10)
+    }
+
+    func flashPasteConfirmation() {
+        holdProgressRingView.flashFullRing()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let targets: [NSView] = [shadowContainer, selectionRingView, holdProgressRingView]
+        for view in targets {
+            guard let layer = view.layer else { continue }
+            let anim = CAKeyframeAnimation(keyPath: "transform")
+            anim.values = [
+                NSValue(caTransform3D: CATransform3DIdentity),
+                NSValue(caTransform3D: Theme.Motion.scaled(layer, by: 0.976)),
+                NSValue(caTransform3D: CATransform3DIdentity),
+            ]
+            anim.keyTimes = [0, 0.35, 1.0]
+            anim.timingFunctions = [
+                CAMediaTimingFunction(controlPoints: 0.2, 0, 0.2, 1),
+                CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1),
+            ]
+            anim.duration = 0.26
+            layer.add(anim, forKey: "kitPastePulse")
+        }
+    }
+
+    func snapshotImage() -> NSImage? {
+        layoutSubtreeIfNeeded()
+        let bounds = cardSurface.bounds
+        guard bounds.width > 1, bounds.height > 1,
+            let rep = cardSurface.bitmapImageRepForCachingDisplay(in: bounds)
+        else { return nil }
+        cardSurface.cacheDisplay(in: bounds, to: rep)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    func cardSurfaceFrame(in targetView: NSView?) -> CGRect {
+        let rect = cardSurface.convert(cardSurface.bounds, to: targetView)
+        guard let targetView else { return rect }
+        if targetView.isFlipped { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: targetView.bounds.height - rect.maxY,
+            width: rect.width,
+            height: rect.height)
+    }
+
+    private func resetHoldImmediately() {
+        isHoldingCard = false
+        holdProgressRingView.resetImmediately()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for view in [shadowContainer, selectionRingView, holdProgressRingView] {
+            view.layer?.removeAnimation(forKey: "kitHoldScale")
+            view.layer?.transform = CATransform3DIdentity
+        }
+        CATransaction.commit()
+    }
+
+    private func animateHoldScale(to scale: CGFloat, duration: TimeInterval) {
+        let targets: [NSView] = [shadowContainer, selectionRingView, holdProgressRingView]
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        for view in targets {
+            guard let layer = view.layer else { continue }
+            let target = scale == 1 ? CATransform3DIdentity : Theme.Motion.scaled(layer, by: scale)
+            if reduceMotion {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "kitHoldScale")
+                layer.transform = target
+                CATransaction.commit()
+                continue
+            }
+            let from = layer.presentation()?.transform ?? layer.transform
+            let anim = CABasicAnimation(keyPath: "transform")
+            anim.fromValue = NSValue(caTransform3D: from)
+            anim.toValue = NSValue(caTransform3D: target)
+            anim.duration = duration
+            anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0)
+            layer.transform = target
+            layer.add(anim, forKey: "kitHoldScale")
+        }
+    }
+
+    func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore?) {
+        guard representedID == item.id, item.hasImagePreview else { return }
+        imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
+            guard let self, self.representedID == item.id, let sizeText else { return }
+            self.metaPillView.configure(text: sizeText, showCapsule: true)
+        }
+    }
+
+    private func updateShadow() {
+        guard let layer = shadowContainer.layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer.shadowColor = NSColor.black.cgColor
+        if isSelectedCard {
+            layer.shadowOpacity = isDark ? 0.36 : 0.16
+            layer.shadowRadius = 10
+            layer.shadowOffset = CGSize(width: 0, height: -3)
+        } else {
+            layer.shadowOpacity = isDark ? 0.22 : 0.08
+            layer.shadowRadius = 6
+            layer.shadowOffset = CGSize(width: 0, height: -2)
+        }
+    }
+
+    private static func formattedTextPreview(
+        _ raw: String, kind: ClipboardItem.Kind, query: String
+    ) -> NSAttributedString {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preview = String(trimmed.prefix(560))
+        let isMono = kind == .path
+        let font: NSFont = isMono
+            ? .monospacedSystemFont(ofSize: 12, weight: .regular)
+            : .systemFont(ofSize: 12.5, weight: .regular)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.22
+        paragraph.lineBreakMode = .byWordWrapping
+        let attributed = NSMutableAttributedString(
+            string: preview,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph,
+            ])
+        SearchHighlight.apply(to: attributed, query: query)
+        NerdSymbolsFont.applyFallback(to: attributed, baseFont: font)
+        return attributed
+    }
+
+    private static func relativeTimestamp(for date: Date, locale: Locale) -> String {
+        let elapsed = Date().timeIntervalSince(date)
+        if elapsed < 10 {
+            return locale.identifier.hasPrefix("zh") ? "刚刚" : "Just now"
+        }
+        if elapsed < 86_400 * 7 {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.unitsStyle = .full
+            return formatter.localizedString(for: date, relativeTo: Date())
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
     }
 }
 
-final class ClipboardItemCellView: NSTableCellView {
-    private final class VerticallyCenteredTextCell: NSTextFieldCell {
-        override func drawingRect(forBounds rect: NSRect) -> NSRect {
-            var drawingRect = super.drawingRect(forBounds: rect)
-            let textHeight = cellSize(forBounds: rect).height
-            drawingRect.origin.y = rect.midY - textHeight / 2
-            drawingRect.size.height = textHeight
-            return drawingRect
-        }
-    }
+// MARK: - Card Surface & Chrome Subviews
 
-    private struct TitleState: Equatable {
-        let item: ClipboardItem
-        let query: String
-        let locale: Locale
-    }
-
-    private enum HighlightMotion {
-        static let fillAlpha: CGFloat = 0.11
-        static let briefVisitThreshold: CFTimeInterval = 0.06
-        static let enterDuration: CFTimeInterval = 0.19
-        static let exitDuration: CFTimeInterval = 0.24
-        static let tracePeak: Float = 0.45
-        static let traceDuration: CFTimeInterval = 0.22
-    }
-
-    /// AppKit may replace backing layers while retaining the cell across presentations.
-    /// Keep the fill in its drawing lifecycle and opacity in NSView's persistent alphaValue.
-    private final class HighlightView: NSView {
-        override var wantsUpdateLayer: Bool { true }
-
-        override func updateLayer() {
-            guard let layer else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.cornerRadius = Theme.Radius.row
-            layer.cornerCurve = .continuous
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer.backgroundColor = NSColor.labelColor.withAlphaComponent(HighlightMotion.fillAlpha).cgColor
-            }
-            CATransaction.commit()
-        }
-
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            needsDisplay = true
-        }
-    }
-
-    private final class FixedTitleField: NSTextField {
-        override var intrinsicContentSize: NSSize {
-            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
-        }
-    }
-
-    private let highlightView = HighlightView()
-    private let thumbnailView = ClipboardThumbnailView()
-    private let missingFileIndicator = NSImageView()
-    private var titleTrailingConstraint: NSLayoutConstraint!
-    private var fileStatusTask: Task<Void, Never>?
-
-    private let titleLabel = FixedTitleField(labelWithString: "")
-    private var fullTitle = NSAttributedString(string: "")
-    private var standardConstraints: [NSLayoutConstraint] = []
-    private var imageConstraints: [NSLayoutConstraint] = []
-    private var usesImageLayout = false
-    private var imageLayoutActive = false
-    private var onFileStatusChange: ((Bool) -> Void)?
-    private var truncatesFromHead = false
-    private var renderedTitleWidth: CGFloat = -1
-    private var representedID: ClipboardItem.ID?
-    private var titleState: TitleState?
-    private var selected = false
-    private var hovered = false
-    private var highlighted = false
-    private var fadeToken = 0
-    private var entranceQueued = false
-    private var selectionBeganAt: CFTimeInterval?
-    private static let titleFont = ClipboardPreviewFont.regular(
-        ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize + 1)
-    private static let missingFileSymbol = NSImage(
-        systemSymbolName: "exclamationmark.octagon", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+private final class CardSurfaceView: NSView {
+    var isSelectedCard = false
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
 
-        highlightView.wantsLayer = true
-        highlightView.layerContentsRedrawPolicy = .onSetNeedsDisplay
-        highlightView.translatesAutoresizingMaskIntoConstraints = false
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        thumbnailView.translatesAutoresizingMaskIntoConstraints = false
+    override func updateLayer() {
+        guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = Theme.Radius.card
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+        layer.backgroundColor = (isDark
+            ? NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 0.96)
+            : NSColor.white).cgColor
+        layer.borderWidth = isSelectedCard ? 0 : 0.5
+        layer.borderColor = (isDark
+            ? NSColor.white.withAlphaComponent(0.12)
+            : NSColor.black.withAlphaComponent(0.08)).cgColor
+        CATransaction.commit()
+    }
+}
 
-        titleLabel.cell = VerticallyCenteredTextCell(textCell: "")
-        titleLabel.isEditable = false
-        titleLabel.isSelectable = false
-        titleLabel.isBordered = false
-        titleLabel.drawsBackground = false
-        titleLabel.font = Self.titleFont
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byClipping
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.cell?.usesSingleLineMode = true
-        titleLabel.cell?.wraps = false
-        titleLabel.cell?.isScrollable = false
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        textField = titleLabel
+private final class SelectionRingView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        addSubview(highlightView)
-        addSubview(thumbnailView)
-        addSubview(titleLabel)
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
 
-        missingFileIndicator.image = Self.missingFileSymbol
-        missingFileIndicator.contentTintColor = .secondaryLabelColor
-        missingFileIndicator.translatesAutoresizingMaskIntoConstraints = false
-        missingFileIndicator.isHidden = true
-        missingFileIndicator.setAccessibilityElement(true)
-        missingFileIndicator.setAccessibilityRole(.image)
-        addSubview(missingFileIndicator)
-        titleTrailingConstraint = titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        NSLayoutConstraint.activate([
-            highlightView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            highlightView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            highlightView.topAnchor.constraint(equalTo: topAnchor, constant: Theme.Spacing.xxs),
-            highlightView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Theme.Spacing.xxs),
+    override func updateLayer() {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = Theme.Radius.card + 2
+        layer.cornerCurve = .continuous
+        layer.backgroundColor = NSColor.clear.cgColor
+        layer.borderWidth = Theme.Size.cardSelectionStroke
+        layer.borderColor = Theme.Colors.cardSelectionRing.cgColor
+        CATransaction.commit()
+    }
+}
 
-            thumbnailView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleTrailingConstraint,
-            missingFileIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            missingFileIndicator.centerYAnchor.constraint(
-                equalTo: titleLabel.centerYAnchor),
-            missingFileIndicator.widthAnchor.constraint(equalToConstant: 18),
-            missingFileIndicator.heightAnchor.constraint(equalToConstant: 18),
-            titleLabel.heightAnchor.constraint(equalToConstant: Theme.Size.rowIcon),
-        ])
-        standardConstraints = [
-            thumbnailView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            thumbnailView.widthAnchor.constraint(equalToConstant: Theme.Size.rowIcon),
-            thumbnailView.heightAnchor.constraint(equalToConstant: Theme.Size.rowIcon),
+/// Clockwise rounded-rectangle confirmation ring drawn cleanly over the steady blue selection
+/// border while holding a card to paste (never hides the selection ring, eliminating blink).
+private final class HoldProgressRingView: NSView {
+    private static let confirmColor = NSColor(srgbRed: 0.16, green: 0.80, blue: 0.38, alpha: 1)
+    private let progressLayer = CAShapeLayer()
 
-            titleLabel.leadingAnchor.constraint(
-                equalTo: thumbnailView.trailingAnchor, constant: Theme.Spacing.lg),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ]
-        imageConstraints = [
-            thumbnailView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            thumbnailView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            thumbnailView.heightAnchor.constraint(equalToConstant: 56),
-            titleLabel.leadingAnchor.constraint(equalTo: thumbnailView.leadingAnchor),
-            titleLabel.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: 4),
-        ]
-        NSLayoutConstraint.activate(standardConstraints)
-        setHighlightOpacity(0)
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        guard let layer else { return }
+
+        let strokeWidth: CGFloat = Theme.Size.cardSelectionStroke + 0.5
+        progressLayer.fillColor = nil
+        progressLayer.strokeColor = Self.confirmColor.cgColor
+        progressLayer.lineWidth = strokeWidth
+        progressLayer.lineCap = .round
+        progressLayer.strokeStart = 0
+        progressLayer.strokeEnd = 0
+        progressLayer.shadowColor = Self.confirmColor.cgColor
+        progressLayer.shadowOpacity = 0.38
+        progressLayer.shadowRadius = 4
+        progressLayer.shadowOffset = .zero
+
+        layer.addSublayer(progressLayer)
     }
 
     @available(*, unavailable)
@@ -201,614 +627,838 @@ final class ClipboardItemCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        renderTitle()
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        fileStatusTask?.cancel()
-        fileStatusTask = nil
-        setFileMissing(false)
-        onFileStatusChange = nil
-        representedID = nil
-        titleState = nil
-        selected = false
-        hovered = false
-        highlighted = false
-        setHighlightOpacity(0)
-        titleLabel.isHidden = false
-        fullTitle = NSAttributedString(string: "")
-        renderedTitleWidth = -1
-        thumbnailView.prepareForReuse()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        thumbnailView.refreshAppearance()
-    }
-
-    func configure(
-        item: ClipboardItem, selected: Bool, query: String, imageURL: URL?, locale: Locale,
-        store: ClipboardStore? = nil, fileMissing: Bool = false,
-        onFileStatusChange: ((Bool) -> Void)? = nil
-    ) {
-        if representedID != item.id {
-            // Reused cells must never carry a previous item's highlight or pending fade.
-            fileStatusTask?.cancel()
-            fileStatusTask = nil
-            setFileMissing(false)
-            representedID = item.id
-            self.selected = false
-            hovered = false
-            highlighted = false
-            setHighlightOpacity(0)
-        }
-        self.onFileStatusChange = onFileStatusChange
-        setFileMissing(fileMissing)
-        setSelected(selected)
-        updateTitle(item: item, query: query, locale: locale)
-        thumbnailView.configure(item: item, imageURL: imageURL, store: store)
-        refreshFileStatus(item: item, store: store)
-    }
-
-    func updateTitle(item: ClipboardItem, query: String, locale: Locale) {
-        let state = TitleState(item: item, query: query, locale: locale)
-        guard state != titleState else { return }
-        titleState = state
-        missingFileIndicator.setAccessibilityLabel(AppLocalization.string("File Not Found", locale: locale))
-        let customTitle = item.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasCustomTitle = customTitle?.isEmpty == false
-        let isImage = item.hasImagePreview
-        let showsImageTitle = isImage && (hasCustomTitle || item.isFileBacked)
-        usesImageLayout = isImage
-        updateRowLayout()
-        titleLabel.isHidden = isImage && !showsImageTitle
-        let title = Self.listTitle(for: item, customTitle: customTitle, locale: locale)
-        // Keep inline image rows identifiable to VoiceOver without a redundant visible label.
-        thumbnailView.setAccessibilityElement(isImage)
-        thumbnailView.setAccessibilityRole(isImage ? .image : .unknown)
-        thumbnailView.setAccessibilityLabel(isImage ? item.displayTitle(locale: locale) : nil)
-        truncatesFromHead = item.kind == .path && !hasCustomTitle
-        fullTitle = SearchHighlight.nsAttributed(
-            title, query: query, font: Self.titleFont)
-        renderedTitleWidth = -1
-        renderTitle()
-    }
-
-    func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore? = nil) {
-        guard item.isFileBacked else { return }
-        thumbnailView.configure(item: item, imageURL: imageURL, store: store)
-        refreshFileStatus(item: item, store: store)
-    }
-
-    isolated deinit { fileStatusTask?.cancel() }
-
-    private func setFileMissing(_ missing: Bool) {
-        guard missingFileIndicator.isHidden == missing else { return }
-        missingFileIndicator.isHidden = !missing
-        titleTrailingConstraint.constant = missing ? -46 : -16
-        updateRowLayout()
-        renderedTitleWidth = -1
-        needsLayout = true
-    }
-
-    private func updateRowLayout() {
-        let expanded = usesImageLayout && missingFileIndicator.isHidden
-        guard imageLayoutActive != expanded else { return }
-        imageLayoutActive = expanded
-        NSLayoutConstraint.deactivate(expanded ? standardConstraints : imageConstraints)
-        NSLayoutConstraint.activate(expanded ? imageConstraints : standardConstraints)
-    }
-
-    private func refreshFileStatus(item: ClipboardItem, store: ClipboardStore?) {
-        guard item.isFileBacked else {
-            setFileMissing(false)
-            return
-        }
-        guard fileStatusTask == nil else { return }
-        let bookmarks = store?.fileBookmarks(for: item.id) ?? [:]
-        fileStatusTask = Task { @MainActor [weak self] in
-            let worker = Task.detached(priority: .utility) {
-                ClipboardFileReference.prepare(
-                    urls: item.fileURLs, bookmarks: bookmarks, refreshCredentials: false)
-                    .states.contains(.missing)
-            }
-            let missing = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let self, representedID == item.id else { return }
-            fileStatusTask = nil
-            setFileMissing(missing)
-            onFileStatusChange?(missing)
-        }
-    }
-
-    static func rowHeight(for item: ClipboardItem, fileMissing: Bool = false) -> CGFloat {
-        guard item.hasImagePreview, !fileMissing else { return 36 }
-        let hasCustomTitle = item.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-            .isEmpty == false
-        return item.isFileBacked || hasCustomTitle ? 92 : 72
-    }
-
-    private func renderTitle() {
-        var width = titleLabel.bounds.width
-        if let clipView = enclosingScrollView?.contentView {
-            let visibleBounds = convert(clipView.bounds, from: clipView)
-            width = min(width, visibleBounds.maxX - titleLabel.frame.minX - 16)
-        }
-        guard width > 0, abs(width - renderedTitleWidth) > 0.5 else { return }
-        renderedTitleWidth = width
-        // The table can clip a cell before NSTextField gets a chance to draw its own ellipsis.
-        titleLabel.attributedStringValue = Self.truncatedTitle(
-            fullTitle, toFit: width - 3, fromHead: truncatesFromHead,
-            font: Self.titleFont)
-    }
-
-    private static let ellipsisText = NSAttributedString(
-        string: "…", attributes: [.font: titleFont, .foregroundColor: NSColor.labelColor])
-    private static let ellipsisWidth: CGFloat = {
-        let line = CTLineCreateWithAttributedString(ellipsisText)
-        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-    }()
-
-    private static func truncatedTitle(
-        _ full: NSAttributedString, toFit width: CGFloat, fromHead: Bool, font: NSFont
-    ) -> NSAttributedString {
-        guard full.length > 0 else { return full }
-        let line = CTLineCreateWithAttributedString(full)
-        let fullWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        guard fullWidth > width else { return full }
-
-        let available = max(0, width - ellipsisWidth)
-        guard available > 0 else { return ellipsisText }
-        let nsString = full.string as NSString
-        let length = full.length
-
-        if fromHead {
-            let dropX = fullWidth - available
-            var start = CTLineGetStringIndexForPosition(line, CGPoint(x: dropX, y: 0))
-            if start == kCFNotFound { start = length }
-            start = max(0, min(length, start))
-            if start < length {
-                let cluster = nsString.rangeOfComposedCharacterSequence(at: start)
-                if cluster.location < start { start = NSMaxRange(cluster) }
-            }
-            while start < length {
-                let offset = CTLineGetOffsetForStringIndex(line, start, nil)
-                if fullWidth - offset <= available + 0.25 { break }
-                start = NSMaxRange(nsString.rangeOfComposedCharacterSequence(at: start))
-            }
-            guard start < length else { return ellipsisText }
-            let result = NSMutableAttributedString(attributedString: ellipsisText)
-            result.append(full.attributedSubstring(from: NSRange(location: start, length: length - start)))
-            return result
-        } else {
-            var end = CTLineGetStringIndexForPosition(line, CGPoint(x: available, y: 0))
-            if end == kCFNotFound { end = 0 }
-            end = max(0, min(length, end))
-            if end > 0, end < length {
-                let cluster = nsString.rangeOfComposedCharacterSequence(at: end)
-                if cluster.location < end { end = cluster.location }
-            }
-            while end > 0 {
-                let offset = CTLineGetOffsetForStringIndex(line, end, nil)
-                if offset <= available + 0.25 { break }
-                end = nsString.rangeOfComposedCharacterSequence(at: end - 1).location
-            }
-            guard end > 0 else { return ellipsisText }
-            let result = NSMutableAttributedString(
-                attributedString: full.attributedSubstring(from: NSRange(location: 0, length: end)))
-            result.append(ellipsisText)
-            return result
-        }
-    }
-
-    private static func listTitle(
-        for item: ClipboardItem, customTitle: String?, locale: Locale
-    ) -> String {
-        if let customTitle, !customTitle.isEmpty { return boundedTitle(customTitle) }
-
-        switch item.kind {
-        case .image:
-            return item.defaultTitle(locale: locale)
-        case .path:
-            return item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        case .file:
-            return item.defaultTitle(locale: locale)
-        case .link:
-            let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let url = URL(string: text), let host = url.host else { return text }
-            var title = host.lowercased().hasPrefix("www.") ? String(host.dropFirst(4)) : host
-            if let port = url.port { title += ":\(port)" }
-            if url.path != "/" { title += url.path }
-            if let query = url.query, !query.isEmpty { title += "?\(query)" }
-            if let fragment = url.fragment, !fragment.isEmpty { title += "#\(fragment)" }
-            return boundedTitle(title)
-        case .text, .markdown:
-            let text = item.text ?? ""
-            let sample = text.prefix(201)
-            let lineEnd = sample.firstIndex(where: \.isNewline) ?? sample.endIndex
-            let line = String(sample[..<lineEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let visible = String(line.prefix(200))
-            let hasMore = lineEnd < sample.endIndex
-                ? text.index(after: lineEnd) < text.endIndex : sample.count > 200
-            return hasMore ? visible + "…" : visible
-        }
-    }
-
-    private static func boundedTitle(_ title: String) -> String {
-        let prefix = title.prefix(513)
-        return prefix.count > 512 ? String(prefix.prefix(512)) + "…" : title
-    }
-
-    func setSelected(_ selected: Bool) {
-        self.selected = selected
-        updateHighlight(animated: true)
-    }
-
-    func setHovered(_ hovered: Bool, animated: Bool = true) {
-        self.hovered = hovered
-        updateHighlight(animated: animated)
-    }
-
-    private func updateHighlight(animated: Bool) {
-        let highlighted = selected || hovered
-        // Offscreen preparation must produce a finished first frame, not enqueue a fade
-        // that starts only after the palette has already appeared.
-        guard window?.isVisible == true else {
-            self.highlighted = highlighted
-            setHighlightOpacity(highlighted ? 1 : 0)
-            return
-        }
-        guard self.highlighted != highlighted else { return }
-        guard animated else {
-            self.highlighted = highlighted
-            setHighlightOpacity(highlighted ? 1 : 0)
-            return
-        }
-        let briefVisit = !highlighted && (
-            entranceQueued
-                || selectionBeganAt.map {
-                    CACurrentMediaTime() - $0 < HighlightMotion.briefVisitThreshold
-                } == true
-        )
-        self.highlighted = highlighted
-        entranceQueued = highlighted
-        selectionBeganAt = highlighted ? CACurrentMediaTime() : nil
-        fadeToken += 1
-        let token = fadeToken
-        // The scroll view disables layer actions while scrolling. Start the explicit fade after
-        // that transaction, and ignore it if the cell has since been reused or changed again.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.fadeToken == token else { return }
-            self.entranceQueued = false
-            if briefVisit {
-                self.animateBriefVisit()
-            } else {
-                self.animateHighlight(to: self.highlighted ? 1 : 0)
-            }
-        }
-    }
-
-    func animateKindChange() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            let layer = thumbnailView.layer
-        else { return }
-        Theme.Motion.rise(layer, lift: 3, scale: 0.72, key: "kitKindPop")
-    }
-
-    private func setHighlightOpacity(_ opacity: Float) {
-        fadeToken += 1
-        entranceQueued = false
-        selectionBeganAt = nil
+        let path = Self.clockwiseRoundedRectPath(
+            in: bounds,
+            cornerRadius: Theme.Radius.card + 2,
+            lineWidth: Theme.Size.cardSelectionStroke)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        highlightView.layer?.removeAnimation(forKey: "hoverFade")
-        highlightView.layer?.removeAnimation(forKey: "hoverScale")
-        highlightView.layer?.transform = CATransform3DIdentity
-        highlightView.alphaValue = CGFloat(opacity)
+        progressLayer.frame = bounds
+        progressLayer.path = path
         CATransaction.commit()
     }
 
-    private func animateHighlight(to opacity: Float) {
-        guard let layer = highlightView.layer else { return }
-        let current = layer.presentation()?.opacity ?? layer.opacity
+    func start(duration: TimeInterval) {
+        layoutSubtreeIfNeeded()
+        isHidden = false
+        alphaValue = 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        highlightView.alphaValue = CGFloat(opacity)
-        layer.transform = CATransform3DIdentity
-        layer.removeAnimation(forKey: "hoverFade")
-        layer.removeAnimation(forKey: "hoverScale")
-        guard abs(current - opacity) > 0.01 else {
-            CATransaction.commit()
-            return
-        }
-        let entering = opacity > current
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = current
-        animation.toValue = opacity
-        animation.duration = entering
-            ? HighlightMotion.enterDuration : HighlightMotion.exitDuration
-        animation.timingFunction = entering
-            ? CAMediaTimingFunction(controlPoints: 0.17, 0.82, 0.25, 1)
-            : CAMediaTimingFunction(controlPoints: 0.32, 0, 0.68, 1)
-        layer.add(animation, forKey: "hoverFade")
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !layer.bounds.isEmpty {
-            if entering {
-                let start = current > 0.05
-                    ? (layer.presentation()?.transform ?? Theme.Motion.scaled(layer, by: 0.965))
-                    : Theme.Motion.scaled(layer, by: 0.965)
-                let scale = Theme.Motion.spring(
-                    "transform", from: NSValue(caTransform3D: start),
-                    to: NSValue(caTransform3D: CATransform3DIdentity))
-                layer.add(scale, forKey: "hoverScale")
-            } else {
-                let scale = CABasicAnimation(keyPath: "transform")
-                scale.fromValue = NSValue(
-                    caTransform3D: layer.presentation()?.transform ?? CATransform3DIdentity)
-                scale.toValue = NSValue(caTransform3D: Theme.Motion.scaled(layer, by: 0.985))
-                scale.duration = HighlightMotion.exitDuration
-                scale.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0, 0.68, 1)
-                layer.add(scale, forKey: "hoverScale")
+        layer?.removeAllAnimations()
+        layer?.opacity = 1
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 0
+        CATransaction.commit()
+
+        let anim = CABasicAnimation(keyPath: "strokeEnd")
+        anim.fromValue = 0.0
+        anim.toValue = 1.0
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.0, 0.25, 1.0)
+        progressLayer.strokeEnd = 1
+        progressLayer.add(anim, forKey: "kitHoldProgress")
+    }
+
+    func cancel() {
+        let currentStroke = progressLayer.presentation()?.strokeEnd ?? progressLayer.strokeEnd
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = currentStroke
+        CATransaction.commit()
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.alphaValue < 0.05 else { return }
+                self.resetImmediately()
             }
-        }
+        })
+    }
+
+    func finish() {
+        resetImmediately()
+    }
+
+    func flashFullRing() {
+        layoutSubtreeIfNeeded()
+        isHidden = false
+        alphaValue = 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.removeAllAnimations()
+        layer?.opacity = 1
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 1
+        CATransaction.commit()
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.22 : 0.42
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+            self.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.alphaValue < 0.05 else { return }
+                self.resetImmediately()
+            }
+        })
+    }
+
+    func resetImmediately() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.removeAllAnimations()
+        progressLayer.removeAllAnimations()
+        progressLayer.strokeEnd = 0
+        layer?.opacity = 1
+        CATransaction.commit()
+        alphaValue = 1
+        isHidden = true
+    }
+
+    /// Traces a continuous rounded rectangle clockwise starting from 12 o'clock (top center)
+    /// in flipped AppKit coordinates (`y` grows downward).
+    private static func clockwiseRoundedRectPath(
+        in bounds: CGRect, cornerRadius: CGFloat, lineWidth: CGFloat
+    ) -> CGPath {
+        let r = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+        guard r.width > 0, r.height > 0 else { return CGPath(rect: .zero, transform: nil) }
+        let cr = min(max(0, cornerRadius - lineWidth / 2), min(r.width, r.height) / 2)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: r.midX, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX - cr, y: r.minY))
+        path.addArc(
+            center: CGPoint(x: r.maxX - cr, y: r.minY + cr),
+            radius: cr, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - cr))
+        path.addArc(
+            center: CGPoint(x: r.maxX - cr, y: r.maxY - cr),
+            radius: cr, startAngle: 0, endAngle: .pi / 2, clockwise: false)
+        path.addLine(to: CGPoint(x: r.minX + cr, y: r.maxY))
+        path.addArc(
+            center: CGPoint(x: r.minX + cr, y: r.maxY - cr),
+            radius: cr, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+        path.addLine(to: CGPoint(x: r.minX, y: r.minY + cr))
+        path.addArc(
+            center: CGPoint(x: r.minX + cr, y: r.minY + cr),
+            radius: cr, startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private final class InstantGradientLayer: CAGradientLayer {
+    override func action(forKey event: String) -> (any CAAction)? { nil }
+}
+
+private final class HeaderBannerView: NSView {
+    private let gradientLayer = InstantGradientLayer()
+
+    var bannerColor: NSColor = NSColor(srgbRed: 0.36, green: 0.42, blue: 0.50, alpha: 1) {
+        didSet { updateColors() }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        gradientLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        layer?.addSublayer(gradientLayer)
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = bounds
         CATransaction.commit()
     }
 
-    /// A row crossed before its deferred fade begins still gets a soft, short-lived trace.
-    /// This keeps rapid pointer sweeps continuous without animating scroll-driven hover changes
-    private func animateBriefVisit() {
-        guard let layer = highlightView.layer else { return }
-        let current = layer.presentation()?.opacity ?? layer.opacity
+    private func updateColors() {
+        let base = bannerColor.usingColorSpace(.sRGB) ?? bannerColor
+        let top = base.blended(withFraction: 0.10, of: .white) ?? base
+        let bottom = base
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        highlightView.alphaValue = 0
-        layer.removeAnimation(forKey: "hoverFade")
-        let animation = CAKeyframeAnimation(keyPath: "opacity")
-        animation.values = [current, max(current, HighlightMotion.tracePeak), 0]
-        animation.keyTimes = [0, 0.18, 1]
-        animation.duration = HighlightMotion.traceDuration
-        animation.timingFunctions = [
-            CAMediaTimingFunction(controlPoints: 0.17, 0.82, 0.25, 1),
-            CAMediaTimingFunction(controlPoints: 0.32, 0, 0.68, 1),
-        ]
-        layer.add(animation, forKey: "hoverFade")
+        layer?.backgroundColor = base.cgColor
+        gradientLayer.colors = [top.cgColor, bottom.cgColor]
         CATransaction.commit()
     }
 }
 
-private final class ClipboardThumbnailView: NSView {
-    /// Covers a full-width preview on a 2× display, including wide screenshots.
-    private static let imageMaxPixel = ImageThumbnail.rowMaxPixel
+/// Bottom metadata label: displays a frosted capsule over image cards, or clean plain text on white cards.
+private final class CardMetaPillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private var showsCapsule = false
 
-    private let symbolView = NSImageView()
-    private var symbolWidthConstraint: NSLayoutConstraint!
-    private var symbolHeightConstraint: NSLayoutConstraint!
-    private struct State: Equatable {
-        let id: ClipboardItem.ID
-        let url: URL?
-        var version: UInt64?
-        let kind: ClipboardItem.Kind
-        let hasImagePreview: Bool
-        let isFileBacked: Bool
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 22),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
     }
 
-    private var state: State?
-    private var loadTask: Task<Void, Never>?
-    private var displayedImage: NSImage?
-    private var displayedFileIcon: NSImage?
-    private var finishedLoading = false
-    private var placeholderKind: ClipboardItem.Kind = .image
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    deinit { loadTask?.cancel() }
+    func configure(text: String, showCapsule: Bool) {
+        label.stringValue = text
+        if showsCapsule != showCapsule {
+            showsCapsule = showCapsule
+            needsDisplay = true
+        }
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if showsCapsule {
+            layer.cornerRadius = 11
+            layer.cornerCurve = .continuous
+            layer.backgroundColor = (isDark
+                ? NSColor(white: 0.18, alpha: 0.88)
+                : NSColor(white: 0.92, alpha: 0.92)).cgColor
+            layer.borderWidth = 0.5
+            layer.borderColor = (isDark
+                ? NSColor.white.withAlphaComponent(0.16)
+                : NSColor.black.withAlphaComponent(0.06)).cgColor
+            label.textColor = isDark
+                ? NSColor.white.withAlphaComponent(0.90)
+                : NSColor.black.withAlphaComponent(0.74)
+        } else {
+            layer.cornerRadius = 0
+            layer.backgroundColor = NSColor.clear.cgColor
+            layer.borderWidth = 0
+            label.textColor = isDark
+                ? NSColor.white.withAlphaComponent(0.74)
+                : .secondaryLabelColor
+        }
+        CATransaction.commit()
+    }
+}
+
+/// Circular pure-digit quick-paste badge (`1`–`9`), revealed only while Command is held.
+private final class CardIndexCircleView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        label.textColor = .labelColor
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(number: Int) {
+        label.stringValue = "\(number)"
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = 11
+        layer.backgroundColor = (isDark
+            ? NSColor(white: 0.26, alpha: 0.94)
+            : NSColor(white: 0.91, alpha: 0.95)).cgColor
+        CATransaction.commit()
+    }
+}
+
+// MARK: - Image Body (Checkerboard placeholder + crisp aspect-fit, never blurred/cropped)
+
+private final class CardImageBodyView: NSView {
+    private static let pixelSizeCache: NSCache<NSURL, NSValue> = {
+        let cache = NSCache<NSURL, NSValue>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    private static let lightCheckerboard = makeCheckerboard(light: 0.96, dark: 0.89)
+    private static let darkCheckerboard = makeCheckerboard(light: 0.20, dark: 0.16)
+
+    private let imageLayer = CALayer()
+    private let fallbackSymbol = NSImageView()
+    private var loadTask: Task<Void, Never>?
+    private var currentURL: URL?
+    private var currentImageSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        imageLayer.contentsGravity = .resizeAspect
+        imageLayer.masksToBounds = true
+        layer?.addSublayer(imageLayer)
+
+        fallbackSymbol.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 28, weight: .regular))
+        fallbackSymbol.contentTintColor = .tertiaryLabelColor
+        fallbackSymbol.translatesAutoresizingMaskIntoConstraints = false
+        fallbackSymbol.isHidden = true
+        addSubview(fallbackSymbol)
+        NSLayoutConstraint.activate([
+            fallbackSymbol.centerXAnchor.constraint(equalTo: centerXAnchor),
+            fallbackSymbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        updateCheckerboard()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        updateImageLayerFrame()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCheckerboard()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadTask?.cancel()
+        loadTask = nil
+        currentURL = nil
+        currentImageSize = .zero
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = nil
+        CATransaction.commit()
+        fallbackSymbol.isHidden = true
+    }
+
+    func configure(
+        item: ClipboardItem, imageURL: URL?, store: ClipboardStore?,
+        onDimensions: ((String?) -> Void)?
+    ) {
+        guard let imageURL else {
+            prepareForReuse()
+            fallbackSymbol.isHidden = false
+            return
+        }
+
+        if let cachedSize = Self.pixelSizeCache.object(forKey: imageURL as NSURL)?.sizeValue {
+            onDimensions?(Self.formatPixelSize(cachedSize))
+        }
+
+        if currentURL == imageURL, imageLayer.contents != nil {
+            return
+        }
+        loadTask?.cancel()
+        currentURL = imageURL
+        fallbackSymbol.isHidden = true
+
+        let needsDimensions = Self.pixelSizeCache.object(forKey: imageURL as NSURL) == nil
+        let cachedImage = ImageThumbnail.cached(imageURL, maxPixel: ImageThumbnail.rowMaxPixel)
+        if let cachedImage {
+            setImage(cachedImage)
+            if !needsDimensions { return }
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            imageLayer.contents = nil
+            CATransaction.commit()
+        }
+
+        let expectedURL = imageURL
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            async let pixelSizeResult: CGSize? = needsDimensions
+                ? Task.detached(priority: .utility) { Self.readPixelSize(at: expectedURL) }.value
+                : nil
+            let loaded: NSImage?
+            if let cachedImage {
+                loaded = cachedImage
+            } else {
+                loaded = await ImageThumbnail.loadAsync(
+                    expectedURL, maxPixel: ImageThumbnail.rowMaxPixel, priority: .visibleRow)
+            }
+            let pixelSize = await pixelSizeResult
+            guard !Task.isCancelled, self.currentURL == expectedURL else { return }
+            if let pixelSize {
+                Self.pixelSizeCache.setObject(NSValue(size: pixelSize), forKey: expectedURL as NSURL)
+                onDimensions?(Self.formatPixelSize(pixelSize))
+            }
+            if let loaded {
+                self.setImage(loaded)
+                self.fallbackSymbol.isHidden = true
+            } else {
+                self.fallbackSymbol.isHidden = false
+            }
+        }
+    }
+
+    private func setImage(_ image: NSImage) {
+        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        currentImageSize = cgImage.map { CGSize(width: $0.width, height: $0.height) } ?? image.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = cgImage ?? image
+        CATransaction.commit()
+        updateImageLayerFrame()
+    }
+
+    private func updateImageLayerFrame() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        guard currentImageSize.width > 0, currentImageSize.height > 0, !bounds.isEmpty else {
+            imageLayer.frame = bounds
+            CATransaction.commit()
+            return
+        }
+        // Keep tiny images crisp at 1x/Retina without upscaling them blurry, while scaling
+        // larger images down cleanly via aspect-fit over the checkerboard background.
+        let scaleFactor = window?.backingScaleFactor ?? 2
+        let naturalW = currentImageSize.width / scaleFactor
+        let naturalH = currentImageSize.height / scaleFactor
+        let fitScale = min(1, bounds.width / max(naturalW, 1), bounds.height / max(naturalH, 1))
+        let displayW = (naturalW * fitScale).rounded()
+        let displayH = (naturalH * fitScale).rounded()
+        imageLayer.frame = CGRect(
+            x: ((bounds.width - displayW) / 2).rounded(),
+            y: ((bounds.height - displayH) / 2).rounded(),
+            width: max(1, displayW),
+            height: max(1, displayH))
+        CATransaction.commit()
+    }
+
+    private func updateCheckerboard() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let pattern = isDark ? Self.darkCheckerboard : Self.lightCheckerboard
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = NSColor(patternImage: pattern).cgColor
+        CATransaction.commit()
+    }
+
+    private static func makeCheckerboard(light: CGFloat, dark: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            NSColor(white: light, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 16, height: 16))
+            NSColor(white: dark, alpha: 1).setFill()
+            NSBezierPath.fill(NSRect(x: 0, y: 0, width: 8, height: 8))
+            NSBezierPath.fill(NSRect(x: 8, y: 8, width: 8, height: 8))
+            return true
+        }
+    }
+
+    nonisolated private static func readPixelSize(at url: URL) -> CGSize? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+            let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+            let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+            width > 0, height > 0
+        else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    private static func formatPixelSize(_ size: CGSize) -> String {
+        "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+    }
+}
+
+// MARK: - Link Body (Async OpenGraph banner / website favicon + real page title)
+
+private final class CardLinkBodyView: NSView {
+    private let heroView = LinkHeroBackdropView()
+    private let heroImageView = NSImageView()
+    private let heroDivider = NSView()
+    private let tileView = LinkHeroTileView()
+    private let tileIconView = NSImageView()
+    private let monogramLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let urlLabel = NSTextField(labelWithString: "")
+
+    private var representedURL: String?
+    private var fetchTask: Task<Void, Never>?
+
+    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        symbolView.wantsLayer = true
-        symbolView.imageScaling = .scaleProportionallyDown
-        symbolView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(symbolView)
-        symbolWidthConstraint = symbolView.widthAnchor.constraint(equalToConstant: 16)
-        symbolHeightConstraint = symbolView.heightAnchor.constraint(equalToConstant: 16)
+        heroView.translatesAutoresizingMaskIntoConstraints = false
+        heroView.wantsLayer = true
+        heroView.layer?.masksToBounds = true
+
+        heroImageView.imageScaling = .scaleAxesIndependently
+        heroImageView.wantsLayer = true
+        heroImageView.layer?.contentsGravity = .resizeAspectFill
+        heroImageView.layer?.masksToBounds = true
+        heroImageView.isHidden = true
+        heroImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        heroDivider.wantsLayer = true
+        heroDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        heroDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        tileView.translatesAutoresizingMaskIntoConstraints = false
+
+        tileIconView.imageScaling = .scaleProportionallyUpOrDown
+        tileIconView.wantsLayer = true
+        tileIconView.layer?.cornerRadius = 6
+        tileIconView.layer?.cornerCurve = .continuous
+        tileIconView.layer?.masksToBounds = true
+        tileIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        monogramLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+        monogramLabel.textColor = NSColor.white.withAlphaComponent(0.95)
+        monogramLabel.alignment = .center
+        monogramLabel.isHidden = true
+        monogramLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        tileView.addSubview(tileIconView)
+        tileView.addSubview(monogramLabel)
+        heroView.addSubview(tileView)
+        heroView.addSubview(heroImageView)
+
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.cell?.wraps = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        urlLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        urlLabel.textColor = .secondaryLabelColor
+        urlLabel.lineBreakMode = .byTruncatingTail
+        urlLabel.maximumNumberOfLines = 1
+        urlLabel.isHidden = true
+        urlLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(heroView)
+        addSubview(heroDivider)
+        addSubview(titleLabel)
+        addSubview(urlLabel)
 
         NSLayoutConstraint.activate([
-            symbolView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            symbolView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            symbolWidthConstraint,
-            symbolHeightConstraint,
+            heroView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            heroView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heroView.topAnchor.constraint(equalTo: topAnchor),
+            heroView.heightAnchor.constraint(equalToConstant: 96),
+
+            heroImageView.leadingAnchor.constraint(equalTo: heroView.leadingAnchor),
+            heroImageView.trailingAnchor.constraint(equalTo: heroView.trailingAnchor),
+            heroImageView.topAnchor.constraint(equalTo: heroView.topAnchor),
+            heroImageView.bottomAnchor.constraint(equalTo: heroView.bottomAnchor),
+
+            heroDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            heroDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heroDivider.topAnchor.constraint(equalTo: heroView.bottomAnchor),
+            heroDivider.heightAnchor.constraint(equalToConstant: 0.5),
+
+            tileView.centerXAnchor.constraint(equalTo: heroView.centerXAnchor),
+            tileView.centerYAnchor.constraint(equalTo: heroView.centerYAnchor),
+            tileView.widthAnchor.constraint(equalToConstant: 46),
+            tileView.heightAnchor.constraint(equalToConstant: 46),
+
+            tileIconView.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
+            tileIconView.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
+            tileIconView.widthAnchor.constraint(equalToConstant: 28),
+            tileIconView.heightAnchor.constraint(equalToConstant: 28),
+
+            monogramLabel.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
+            monogramLabel.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            titleLabel.topAnchor.constraint(equalTo: heroDivider.bottomAnchor, constant: 9),
+
+            urlLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            urlLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+            urlLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private static let kindSymbols: [ClipboardItem.Kind: NSImage] = {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        var map: [ClipboardItem.Kind: NSImage] = [:]
-        for kind in [ClipboardItem.Kind.text, .markdown, .link, .path, .image, .file] {
-            if let img = NSImage(systemSymbolName: kind.symbolName, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config)
-            {
-                img.isTemplate = true
-                map[kind] = img
-            }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        fetchTask?.cancel()
+        fetchTask = nil
+        representedURL = nil
+        tileIconView.image = nil
+        heroImageView.layer?.contents = nil
+        heroImageView.isHidden = true
+        tileView.isHidden = false
+        monogramLabel.isHidden = true
+    }
+
+    func configure(
+        rawURL: String, accentColor: NSColor, query: String,
+        onFooterChange: @escaping (String?) -> Void
+    ) {
+        fetchTask?.cancel()
+        fetchTask = nil
+        representedURL = rawURL
+        heroView.accentColor = accentColor
+
+        let parsed = URL(string: rawURL)
+        let host: String = {
+            guard let h = parsed?.host, !h.isEmpty else { return "" }
+            let clean = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+            if let port = parsed?.port { return "\(clean):\(port)" }
+            return clean
+        }()
+        let rawPath = parsed?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
+        let decodedPath = rawPath.removingPercentEncoding ?? rawPath
+        let cleanDisplay = rawURL
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+        if let cached = LinkMetadataCache.cached(for: rawURL) {
+            apply(
+                metadata: cached, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+                query: query, onFooterChange: onFooterChange)
+            return
         }
-        return map
-    }()
 
-    private let imageLayer = CALayer()
+        apply(
+            metadata: nil, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+            query: query, onFooterChange: onFooterChange)
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        let scale = window?.backingScaleFactor ?? 2
-        layer?.contentsScale = scale
-        imageLayer.contentsScale = scale
-        refreshAppearance()
+        fetchTask = Task { [weak self] in
+            let loaded = await LinkMetadataCache.load(for: rawURL)
+            guard !Task.isCancelled, let self, self.representedURL == rawURL else { return }
+            self.apply(
+                metadata: loaded, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+                query: query, onFooterChange: onFooterChange)
+        }
     }
 
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        let scale = window?.backingScaleFactor ?? 2
-        layer?.contentsScale = scale
-        imageLayer.contentsScale = scale
-        layoutImageLayer()
+    private func apply(
+        metadata: LinkPreviewMetadata?, host: String, path: String, cleanDisplay: String,
+        query: String, onFooterChange: (String?) -> Void
+    ) {
+        let fetchedTitle = metadata?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasDistinctTitle: Bool = {
+            guard let t = fetchedTitle, !t.isEmpty else { return false }
+            return t.caseInsensitiveCompare(host) != .orderedSame
+                && t.caseInsensitiveCompare(cleanDisplay) != .orderedSame
+        }()
+
+        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        let urlFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+
+        if hasDistinctTitle, let title = fetchedTitle {
+            // Real webpage title in body; domain cleanly in bottom footer; optional path on line 2.
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                title, query: query, font: titleFont, foreground: .labelColor)
+            if !path.isEmpty {
+                let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let pathColor = isDark ? NSColor.white.withAlphaComponent(0.68) : .secondaryLabelColor
+                urlLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                    "/\(path)", query: query, font: urlFont, foreground: pathColor)
+                urlLabel.isHidden = false
+            } else {
+                urlLabel.isHidden = true
+            }
+            onFooterChange(host.isEmpty ? nil : host)
+        } else if !path.isEmpty {
+            // No page title yet, but URL has a meaningful path -> path in body, host in bottom footer.
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                "/\(path)", query: query, font: titleFont, foreground: .labelColor)
+            urlLabel.isHidden = true
+            onFooterChange(host.isEmpty ? nil : host)
+        } else {
+            // Bare domain only -> display once cleanly in body; omit redundant subtitle & footer.
+            let display = host.isEmpty ? cleanDisplay : host
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                display, query: query, font: titleFont, foreground: .labelColor)
+            urlLabel.isHidden = true
+            onFooterChange(nil)
+        }
+
+        if let hero = metadata?.heroImage,
+            let cg = hero.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        {
+            heroImageView.layer?.contents = cg
+            heroImageView.isHidden = false
+            tileView.isHidden = true
+            return
+        }
+
+        heroImageView.layer?.contents = nil
+        heroImageView.isHidden = true
+        tileView.isHidden = false
+
+        if let favicon = metadata?.favicon {
+            tileView.isSolidBackdrop = true
+            tileIconView.image = favicon
+            tileIconView.isHidden = false
+            monogramLabel.isHidden = true
+        } else if let initial = host.first(where: { $0.isLetter }) {
+            tileView.isSolidBackdrop = false
+            tileIconView.image = nil
+            tileIconView.isHidden = true
+            monogramLabel.stringValue = String(initial).uppercased()
+            monogramLabel.isHidden = false
+        } else {
+            tileView.isSolidBackdrop = false
+            tileIconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 20, weight: .medium)
+                    .applying(.init(hierarchicalColor: .white)))
+            tileIconView.isHidden = false
+            monogramLabel.isHidden = true
+        }
     }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        heroDivider.layer?.backgroundColor = (isDark
+            ? NSColor.white.withAlphaComponent(0.10)
+            : NSColor.black.withAlphaComponent(0.08)).cgColor
+        urlLabel.textColor = isDark
+            ? NSColor.white.withAlphaComponent(0.70)
+            : .secondaryLabelColor
+    }
+}
+
+private final class LinkHeroBackdropView: NSView {
+    private let gradientLayer = InstantGradientLayer()
+
+    var accentColor: NSColor = NSColor(srgbRed: 0.93, green: 0.29, blue: 0.24, alpha: 1) {
+        didSet { updateColors() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        layer?.addSublayer(gradientLayer)
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     override func layout() {
         super.layout()
-        layoutImageLayer()
-    }
-
-    private func layoutImageLayer() {
-        guard let image = displayedImage, image.size.width > 0, image.size.height > 0,
-            bounds.width > 0, bounds.height > 0
-        else {
-            imageLayer.isHidden = true
-            return
-        }
-        if imageLayer.superlayer == nil {
-            imageLayer.masksToBounds = true
-            imageLayer.contentsGravity = .resizeAspectFill
-            layer?.addSublayer(imageLayer)
-        }
-        let factor = min(bounds.width / image.size.width, bounds.height / image.size.height)
-        let size = NSSize(width: image.size.width * factor, height: image.size.height * factor)
-        let destination = NSRect(
-            x: bounds.minX, y: bounds.midY - size.height / 2,
-            width: size.width, height: size.height)
-        let radius = min(Theme.Radius.thumbnail, min(size.width, size.height) / 2)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.isHidden = false
-        imageLayer.frame = destination
-        imageLayer.cornerRadius = radius
-        imageLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
-        imageLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+        gradientLayer.frame = bounds
         CATransaction.commit()
     }
 
-    func configure(item: ClipboardItem, imageURL: URL?, store: ClipboardStore? = nil) {
-        let sourceURL = imageURL ?? item.fileURLs.first
-        let sourceVersion = sourceURL.map { ImageThumbnail.fileVersion(for: $0) }
-        let nextState = State(
-            id: item.id, url: sourceURL, version: sourceVersion, kind: item.kind,
-            hasImagePreview: item.hasImagePreview, isFileBacked: item.isFileBacked)
-        if state == nextState,
-            finishedLoading || loadTask != nil
-        { return }
-        loadTask?.cancel()
-        loadTask = nil
-        state = nextState
-        displayedImage = nil
-        displayedFileIcon = nil
-        finishedLoading = false
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
 
-        switch item.kind {
-        case .text, .markdown, .link, .path:
-            showKind(item.kind)
-            finishedLoading = true
-        case .image, .file:
-            showKind(item.hasImagePreview ? .image : .file)
-            guard let sourceURL else {
-                finishedLoading = true
-                return
-            }
-            if !item.isFileBacked, let cached = ImageThumbnail.cached(sourceURL, maxPixel: Self.imageMaxPixel) {
-                showImage(cached)
-                finishedLoading = true
-                return
-            }
-            let id = item.id
-            loadTask = Task { @MainActor [weak self] in
-                let access: FileAccessLease?
-                if item.isFileBacked, let store {
-                    access = await ClipboardFileAccess.acquire(item, store: store, interactive: false)
-                } else { access = nil }
-                defer { withExtendedLifetime(access) {} }
-                if item.isFileBacked {
-                    _ = await Task.detached(priority: .utility) { ImageThumbnail.refreshFile(at: sourceURL) }.value
-                }
-                guard !Task.isCancelled, let self, state?.id == id else { return }
-                let version = ImageThumbnail.fileVersion(for: sourceURL)
-                state?.version = version
-                let image: NSImage?
-                if item.hasImagePreview {
-                    image = await ImageThumbnail.loadAsync(sourceURL, maxPixel: Self.imageMaxPixel)
-                } else {
-                    let available = await Task.detached(priority: .utility) {
-                        ClipboardFileReference.availability(of: sourceURL) == .available
-                    }.value
-                    image = available ? await IconCache.loadAsync(forFile: sourceURL.path, version: version) : nil
-                }
-                guard !Task.isCancelled, state?.id == id,
-                    state?.version == version,
-                    version == ImageThumbnail.fileVersion(for: sourceURL) else { return }
-                loadTask = nil
-                finishedLoading = true
-                guard let image else { return }
-                if item.hasImagePreview { showImage(image) } else { showFileIcon(image) }
-            }
+    private func updateColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let base = accentColor.usingColorSpace(.sRGB) ?? accentColor
+        let warm = NSColor(srgbRed: 0.96, green: 0.85, blue: 0.76, alpha: 1)
+        let darkSlate = NSColor(srgbRed: 0.18, green: 0.18, blue: 0.21, alpha: 1)
+        let c1 = isDark
+            ? (darkSlate.blended(withFraction: 0.16, of: base) ?? darkSlate)
+            : (base.blended(withFraction: 0.72, of: warm) ?? base.withAlphaComponent(0.20))
+        let c2 = isDark
+            ? (darkSlate.blended(withFraction: 0.28, of: base) ?? darkSlate)
+            : (base.blended(withFraction: 0.56, of: .white) ?? base.withAlphaComponent(0.32))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.colors = [c1.cgColor, c2.cgColor]
+        CATransaction.commit()
+    }
+}
+
+private final class LinkHeroTileView: NSView {
+    var isSolidBackdrop = false {
+        didSet {
+            if isSolidBackdrop != oldValue { needsDisplay = true }
         }
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        loadTask?.cancel()
-        loadTask = nil
-        state = nil
-        displayedImage = nil
-        displayedFileIcon = nil
-        finishedLoading = false
-        showKind(.image)
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
     }
 
-    func refreshAppearance() {
-        if let displayedImage {
-            showImage(displayedImage)
-        } else if let displayedFileIcon {
-            showFileIcon(displayedFileIcon)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = 12
+        layer.cornerCurve = .continuous
+        if isSolidBackdrop {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.94 : 0.90).cgColor
+            layer.borderWidth = 0.5
+            layer.borderColor = (isDark
+                ? NSColor.white.withAlphaComponent(0.40)
+                : NSColor.black.withAlphaComponent(0.08)).cgColor
         } else {
-            showKind(placeholderKind)
+            layer.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.16 : 0.26).cgColor
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(isDark ? 0.26 : 0.38).cgColor
         }
-    }
-
-    private func showKind(_ kind: ClipboardItem.Kind) {
-        symbolWidthConstraint.constant = 16
-        symbolHeightConstraint.constant = 16
-        placeholderKind = kind
-        displayedImage = nil
-        displayedFileIcon = nil
-        imageLayer.isHidden = true
-        imageLayer.contents = nil
-        layer?.cornerRadius = Theme.Radius.thumbnail
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
-        symbolView.isHidden = false
-        symbolView.contentTintColor = .labelColor
-        symbolView.image = Self.kindSymbols[kind]
-    }
-
-    private func showImage(_ image: NSImage) {
-        displayedImage = image
-        displayedFileIcon = nil
-        symbolView.isHidden = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        layoutImageLayer()
-    }
-
-    private func showFileIcon(_ image: NSImage) {
-        symbolWidthConstraint.constant = Theme.Size.rowIcon
-        symbolHeightConstraint.constant = Theme.Size.rowIcon
-        displayedImage = nil
-        displayedFileIcon = image
-        imageLayer.isHidden = true
-        imageLayer.contents = nil
-        layer?.cornerRadius = Theme.Radius.thumbnail
-        layer?.backgroundColor = NSColor.clear.cgColor
-        symbolView.isHidden = false
-        symbolView.contentTintColor = nil
-        image.isTemplate = false
-        symbolView.image = image
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = isDark ? 0.28 : 0.14
+        layer.shadowRadius = 8
+        layer.shadowOffset = CGSize(width: 0, height: -2)
+        CATransaction.commit()
     }
 }

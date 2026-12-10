@@ -7,10 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		CB1300000000000000000001 /* ClipboardFileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1300000000000000000002 /* ClipboardFileAccess.swift */; };
-		CB1400000000000000000001 /* ClipboardFileReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1400000000000000000002 /* ClipboardFileReference.swift */; };
 		CB1200000000000000000001 /* PaletteSnapGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1200000000000000000002 /* PaletteSnapGeometry.swift */; };
-		CB1200000000000000000003 /* PaletteWindowDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1200000000000000000004 /* PaletteWindowDrag.swift */; };
 		CB1100000000000000000001 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CB1100000000000000000002 /* JetBrainsMono-Regular.ttf */; };
 		CB1100000000000000000003 /* JetBrainsMono-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CB1100000000000000000004 /* JetBrainsMono-LICENSE.txt */; };
 		CB1000000000000000000001 /* ClipboardRowThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1000000000000000000002 /* ClipboardRowThumbnailCache.swift */; };
@@ -37,6 +34,7 @@
 		5F74A5E6F4687BA1EDA15D8F /* NerdSymbolsFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 908045C0E8EF72DB68603149 /* NerdSymbolsFont.swift */; };
 		62F5E9E05B1CB111BC22F982 /* RootPaletteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0977782F9197A6D1FEF7AF /* RootPaletteView.swift */; };
 		683657868E94884E86EAD188 /* IconCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AAAC613C9193B707F079A76 /* IconCache.swift */; };
+		9C4E8A2F7B1D6053E2A94F18 /* LinkMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */; };
 		69136128B6F06843A9962FAF /* AttributedTextPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BA1300B2872471FA6010D4 /* AttributedTextPreview.swift */; };
 		6B1C7B8816B750407EFCB52C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E803D4959D800FE82F1EC0EA /* Theme.swift */; };
 		739ADE5F09C7B1A660B5BE9F /* ClipboardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B42062A9B167BB7DCD3E7129 /* ClipboardSettingsView.swift */; };
@@ -48,7 +46,6 @@
 		A9BFCCAECCC68D9444932887 /* ClipboardManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A08EBA3DF42E6A3D8518C909 /* ClipboardManager.swift */; };
 		AA1000000000000000000001 /* UpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000002 /* UpdateService.swift */; };
 		AA1000000000000000000003 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA1000000000000000000004 /* Sparkle */; };
-		AB2000000000000000000001 /* MacAppSettingsUI in Frameworks */ = {isa = PBXBuildFile; productRef = AB2000000000000000000002 /* MacAppSettingsUI */; };
 		ACA000000000000000000001 /* ApplicationMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA000000000000000000002 /* ApplicationMenu.swift */; };
 		ACA000000000000000000003 /* TextFieldPasteTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA000000000000000000004 /* TextFieldPasteTarget.swift */; };
 		B1C2D3E4F5061728394A5B6C /* PinnedImageWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* PinnedImageWindow.swift */; };
@@ -75,8 +72,6 @@
 		CA9000000000000000000001 /* ClipboardSQLite.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9000000000000000000002 /* ClipboardSQLite.swift */; };
 		CAC000000000000000000001 /* ClipboardImageOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAC000000000000000000002 /* ClipboardImageOCR.swift */; };
 		CAD000000000000000000001 /* ImageSearchHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD000000000000000000002 /* ImageSearchHighlight.swift */; };
-		CAE000000000000000000001 /* ClipboardDateSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAE000000000000000000002 /* ClipboardDateSection.swift */; };
-		CE1562B33E657CF448D04DDC /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = 40E3D8D2C77ADCC20CD390CC /* KeyboardShortcuts */; };
 		D1F4A37B85934AE6A943621C /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 36DB9A864D8D41DDA74C4DC7 /* Markdown */; };
 		D39624F103CC42692585154F /* NerdFontsSymbolsOnly-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = DB2357C425F1390F61CEB545 /* NerdFontsSymbolsOnly-LICENSE.txt */; };
 		DE8C16A33B168FD7F3AC2C5B /* SystemClipboardHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B34CA7CF3889D8A18413F77 /* SystemClipboardHistory.swift */; };
@@ -85,7 +80,6 @@
 		CB1500000000000000000001 /* ClipboardStackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1500000000000000000002 /* ClipboardStackStore.swift */; };
 		CB1600000000000000000001 /* ClipboardRetentionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1600000000000000000002 /* ClipboardRetentionEngine.swift */; };
 		CB1700000000000000000001 /* ClipboardOCRIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1700000000000000000002 /* ClipboardOCRIndexer.swift */; };
-		CB1800000000000000000001 /* ClipboardFileMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1800000000000000000002 /* ClipboardFileMonitor.swift */; };
 		F1E4B87385492A86C5F5CDFE /* ImageThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2FD6AB5017BBFF5EE420A4 /* ImageThumbnail.swift */; };
 		F2793D8EFF543BEDD5DF57C1 /* PaletteViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11927303CFC909AE918568B6 /* PaletteViewModel.swift */; };
 		F3C7ADFBEBBA4EF387C9A15F /* MarkdownAttributedRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81D51FA4C7914F68805A9D72 /* MarkdownAttributedRenderer.swift */; };
@@ -93,10 +87,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		CB1300000000000000000002 /* ClipboardFileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileAccess.swift; sourceTree = "<group>"; };
-		CB1400000000000000000002 /* ClipboardFileReference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileReference.swift; sourceTree = "<group>"; };
 		CB1200000000000000000002 /* PaletteSnapGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteSnapGeometry.swift; sourceTree = "<group>"; };
-		CB1200000000000000000004 /* PaletteWindowDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteWindowDrag.swift; sourceTree = "<group>"; };
 		CB1100000000000000000002 /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Regular.ttf"; sourceTree = "<group>"; };
 		CB1100000000000000000004 /* JetBrainsMono-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "JetBrainsMono-LICENSE.txt"; sourceTree = "<group>"; };
 		CB1000000000000000000002 /* ClipboardRowThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRowThumbnailCache.swift; sourceTree = "<group>"; };
@@ -107,6 +98,7 @@
 		1F3166EA8852EDBCC9A0D3DF /* ScrollIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollIntent.swift; sourceTree = "<group>"; };
 		27D1C525A6F1C83A87346D62 /* ThinScrollbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThinScrollbar.swift; sourceTree = "<group>"; };
 		2AAAC613C9193B707F079A76 /* IconCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconCache.swift; sourceTree = "<group>"; };
+		9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkMetadataCache.swift; sourceTree = "<group>"; };
 		2B0977782F9197A6D1FEF7AF /* RootPaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootPaletteView.swift; sourceTree = "<group>"; };
 		3187686D939660FFB703D911 /* SettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTab.swift; sourceTree = "<group>"; };
 		420946D50A22D4D3CDA26B77 /* CodeSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeSyntaxHighlighter.swift; sourceTree = "<group>"; };
@@ -158,7 +150,6 @@
 		CA9000000000000000000002 /* ClipboardSQLite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSQLite.swift; sourceTree = "<group>"; };
 		CAC000000000000000000002 /* ClipboardImageOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardImageOCR.swift; sourceTree = "<group>"; };
 		CAD000000000000000000002 /* ImageSearchHighlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSearchHighlight.swift; sourceTree = "<group>"; };
-		CAE000000000000000000002 /* ClipboardDateSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardDateSection.swift; sourceTree = "<group>"; };
 		CE39A396D47F5CC467AA9FA1 /* KitSettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitSettingsWindowController.swift; sourceTree = "<group>"; };
 		D3E59B58F324A9600EE4325C /* Kit.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Kit.entitlements; sourceTree = "<group>"; };
 		DB2357C425F1390F61CEB545 /* NerdFontsSymbolsOnly-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "NerdFontsSymbolsOnly-LICENSE.txt"; sourceTree = "<group>"; };
@@ -175,7 +166,6 @@
 		CB1500000000000000000002 /* ClipboardStackStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStackStore.swift; sourceTree = "<group>"; };
 		CB1600000000000000000002 /* ClipboardRetentionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRetentionEngine.swift; sourceTree = "<group>"; };
 		CB1700000000000000000002 /* ClipboardOCRIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardOCRIndexer.swift; sourceTree = "<group>"; };
-		CB1800000000000000000002 /* ClipboardFileMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileMonitor.swift; sourceTree = "<group>"; };
 		KK1000000000000000000002 /* Kit.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Kit.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -185,8 +175,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA1000000000000000000003 /* Sparkle in Frameworks */,
-				AB2000000000000000000001 /* MacAppSettingsUI in Frameworks */,
-				CE1562B33E657CF448D04DDC /* KeyboardShortcuts in Frameworks */,
 				D1F4A37B85934AE6A943621C /* Markdown in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -198,7 +186,6 @@
 			isa = PBXGroup;
 			children = (
 				657D8CF150E57314AE8665E3 /* ClipboardView.swift */,
-				CAE000000000000000000002 /* ClipboardDateSection.swift */,
 				CA4000000000000000000002 /* ClipboardTableCells.swift */,
 				CA5000000000000000000002 /* ClipboardPreview.swift */,
 				CC2000000000000000000002 /* ClipboardPreviewPayload.swift */,
@@ -228,7 +215,6 @@
 				CB1500000000000000000002 /* ClipboardStackStore.swift */,
 				CB1600000000000000000002 /* ClipboardRetentionEngine.swift */,
 				CB1700000000000000000002 /* ClipboardOCRIndexer.swift */,
-				CB1800000000000000000002 /* ClipboardFileMonitor.swift */,
 				CA3000000000000000000002 /* ClipboardTextClassifier.swift */,
 				C6853210949502E0C47D69B9 /* EdgeDissolve.swift */,
 				AF2FD6AB5017BBFF5EE420A4 /* ImageThumbnail.swift */,
@@ -239,13 +225,10 @@
 				F56E6A15E84064E62E40BD93 /* NotificationToken.swift */,
 				123A20E6FCB60D259A0CC145 /* PalettePanel.swift */,
 				CB1200000000000000000002 /* PaletteSnapGeometry.swift */,
-				CB1200000000000000000004 /* PaletteWindowDrag.swift */,
 				11927303CFC909AE918568B6 /* PaletteViewModel.swift */,
 				CA2000000000000000000002 /* Pinyin.swift */,
 				8738F70AF4AB873CA45EE200 /* PaletteWindowController.swift */,
 				FC678FC84A80AE731726D744 /* Paster.swift */,
-				CB1300000000000000000002 /* ClipboardFileAccess.swift */,
-				CB1400000000000000000002 /* ClipboardFileReference.swift */,
 				ACA000000000000000000004 /* TextFieldPasteTarget.swift */,
 				B83EBAE1FB329C0318507DFB /* PasteTransaction.swift */,
 				EA577CC2AE8EBDA99C731955 /* Permissions.swift */,
@@ -273,6 +256,7 @@
 				420946D50A22D4D3CDA26B77 /* CodeSyntaxHighlighter.swift */,
 				66BA1300B2872471FA6010D4 /* AttributedTextPreview.swift */,
 				2AAAC613C9193B707F079A76 /* IconCache.swift */,
+				9C4E8A2F7B1D6053E2A94F19 /* LinkMetadataCache.swift */,
 				81D51FA4C7914F68805A9D72 /* MarkdownAttributedRenderer.swift */,
 				CC3000000000000000000002 /* MarkdownDetection.swift */,
 				F94E5C69B11642BE89C7B40A /* MarkdownPreview.swift */,
@@ -388,8 +372,6 @@
 			);
 			name = Kit;
 			packageProductDependencies = (
-				AB2000000000000000000002 /* MacAppSettingsUI */,
-				40E3D8D2C77ADCC20CD390CC /* KeyboardShortcuts */,
 				36DB9A864D8D41DDA74C4DC7 /* Markdown */,
 				AA1000000000000000000004 /* Sparkle */,
 			);
@@ -423,8 +405,6 @@
 			mainGroup = 98E3C31A88659DC4B6B4D241;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				AB2000000000000000000003 /* XCRemoteSwiftPackageReference "MacAppSettingsUI" */,
-				AED5A052BAF777F41B977401 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */,
 				5C53B13C04F14755AD768A82 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 				AA1000000000000000000005 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
@@ -465,7 +445,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				CAD000000000000000000001 /* ImageSearchHighlight.swift in Sources */,
-				CAE000000000000000000001 /* ClipboardDateSection.swift in Sources */,
 				3967DE16A769A2E33CCD9692 /* ActivationPolicyCoordinator.swift in Sources */,
 				316668E91BB14E5E55142438 /* AppCore.swift in Sources */,
 				39845C7BA7BF8871C80EE1BE /* AppSettings.swift in Sources */,
@@ -480,7 +459,6 @@
 				CB1500000000000000000001 /* ClipboardStackStore.swift in Sources */,
 				CB1600000000000000000001 /* ClipboardRetentionEngine.swift in Sources */,
 				CB1700000000000000000001 /* ClipboardOCRIndexer.swift in Sources */,
-				CB1800000000000000000001 /* ClipboardFileMonitor.swift in Sources */,
 				CA3000000000000000000001 /* ClipboardTextClassifier.swift in Sources */,
 				1D9AA5ECC0F41C5EE2E43336 /* ClipboardView.swift in Sources */,
 				CA4000000000000000000001 /* ClipboardTableCells.swift in Sources */,
@@ -495,6 +473,7 @@
 				02CB1E90666F628DBF9C7C78 /* EdgeDissolve.swift in Sources */,
 				B9424F6046260D72728A48DD /* GeneralSettingsView.swift in Sources */,
 				683657868E94884E86EAD188 /* IconCache.swift in Sources */,
+				9C4E8A2F7B1D6053E2A94F18 /* LinkMetadataCache.swift in Sources */,
 				2E9B78A0D95CFE4179A41718 /* ImageQuickLook.swift in Sources */,
 				B1C2D3E4F5061728394A5B6C /* PinnedImageWindow.swift in Sources */,
 				CA7000000000000000000001 /* PinnedImageViews.swift in Sources */,
@@ -508,7 +487,6 @@
 				9D0896797DC58B6F1EFD765F /* NotificationToken.swift in Sources */,
 				07650D1993A6D4C0D5B7ACD8 /* PalettePanel.swift in Sources */,
 				CB1200000000000000000001 /* PaletteSnapGeometry.swift in Sources */,
-				CB1200000000000000000003 /* PaletteWindowDrag.swift in Sources */,
 				F2793D8EFF543BEDD5DF57C1 /* PaletteViewModel.swift in Sources */,
 				CA2000000000000000000001 /* Pinyin.swift in Sources */,
 				765DF848224FB5BC506F2CDC /* PaletteWindowController.swift in Sources */,
@@ -518,8 +496,6 @@
 				459F1FFE80691847187D0437 /* KitSettingsWindowController.swift in Sources */,
 				73C5E3F78FDD5E8837E47AC0 /* PasteTransaction.swift in Sources */,
 				1C45571908BB38D3FAD1095B /* Paster.swift in Sources */,
-				CB1300000000000000000001 /* ClipboardFileAccess.swift in Sources */,
-				CB1400000000000000000001 /* ClipboardFileReference.swift in Sources */,
 				4727BAB0DFB738C67703BC3B /* Permissions.swift in Sources */,
 				068B6C43C18DB6110AED985B /* PopoverMenu.swift in Sources */,
 				62F5E9E05B1CB111BC22F982 /* RootPaletteView.swift in Sources */,
@@ -763,14 +739,6 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		AB2000000000000000000003 /* XCRemoteSwiftPackageReference "MacAppSettingsUI" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/usagimaru/MacAppSettingsUI";
-			requirement = {
-				kind = exactVersion;
-				version = 2.1.0;
-			};
-		};
 		5C53B13C04F14755AD768A82 /* XCRemoteSwiftPackageReference "swift-markdown" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/swiftlang/swift-markdown";
@@ -787,31 +755,13 @@
 				version = 2.9.5;
 			};
 		};
-		AED5A052BAF777F41B977401 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/sindresorhus/KeyboardShortcuts";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.0.0;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		AB2000000000000000000002 /* MacAppSettingsUI */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = AB2000000000000000000003 /* XCRemoteSwiftPackageReference "MacAppSettingsUI" */;
-			productName = MacAppSettingsUI;
-		};
 		36DB9A864D8D41DDA74C4DC7 /* Markdown */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 5C53B13C04F14755AD768A82 /* XCRemoteSwiftPackageReference "swift-markdown" */;
 			productName = Markdown;
-		};
-		40E3D8D2C77ADCC20CD390CC /* KeyboardShortcuts */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = AED5A052BAF777F41B977401 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */;
-			productName = KeyboardShortcuts;
 		};
 		AA1000000000000000000004 /* Sparkle */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -2,7 +2,7 @@ import Foundation
 
 struct ClipboardItem: Identifiable, Hashable, Sendable {
     enum Kind: String, Sendable {
-        case text, markdown, link, path, image, file
+        case text, markdown, link, path, image
 
         var typeLabel: String {
             switch self {
@@ -11,7 +11,6 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
             case .link: "Link"
             case .path: "Path"
             case .image: "Image"
-            case .file: "File"
             }
         }
     }
@@ -23,9 +22,6 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
     let imagePath: String?
     /// SHA-256 of canonical visible pixels. Text rows leave it nil.
     let imageFingerprint: String?
-    /// Ordered source file URLs captured as one clipboard entry.
-    let fileURLs: [URL]
-    private(set) var fileIsImage: Bool
     let firstCopiedAt: Date
     private(set) var lastCopiedAt: Date
     private(set) var copyCount: Int
@@ -33,36 +29,34 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
     private(set) var sourceBundleID: String?
     /// User-assigned list title. Nil means the visible title is derived from the copied content.
     let customTitle: String?
-    /// OCR metadata belongs to either a stored image or an image-capable file reference
+    /// OCR metadata belonging to a stored image.
     private(set) var imageOCR: ClipboardImageOCR?
 
     init(text: String, kind: Kind, sourceBundleID: String?) {
         self.init(
             id: UUID(), kind: kind, text: text,
-            imagePath: nil, imageFingerprint: nil, fileURLs: [], lastCopiedAt: Date(),
+            imagePath: nil, imageFingerprint: nil, lastCopiedAt: Date(),
             sourceBundleID: sourceBundleID)
     }
 
     init(imagePath: String, imageFingerprint: String, sourceBundleID: String?) {
         self.init(
             id: UUID(), kind: .image, text: nil, imagePath: imagePath,
-            imageFingerprint: imageFingerprint, fileURLs: [], lastCopiedAt: Date(),
+            imageFingerprint: imageFingerprint, lastCopiedAt: Date(),
             sourceBundleID: sourceBundleID)
     }
 
     init(
         id: UUID, kind: Kind, text: String?, imagePath: String?, imageFingerprint: String?,
-        fileURLs: [URL] = [], fileIsImage: Bool = false, lastCopiedAt: Date, sourceBundleID: String?,
+        lastCopiedAt: Date, sourceBundleID: String?,
         customTitle: String? = nil, firstCopiedAt: Date? = nil, copyCount: Int = 1,
         imageOCR: ClipboardImageOCR? = nil
     ) {
         self.id = id
-        self.kind = fileURLs.isEmpty ? kind : .file
+        self.kind = kind
         self.text = text
         self.imagePath = imagePath
         self.imageFingerprint = imageFingerprint
-        self.fileURLs = fileURLs
-        self.fileIsImage = fileURLs.count == 1 && (fileIsImage || kind == .image)
         self.firstCopiedAt = firstCopiedAt ?? lastCopiedAt
         self.lastCopiedAt = lastCopiedAt
         self.copyCount = copyCount
@@ -71,21 +65,16 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
         self.customTitle = customTitle
     }
 
-    var isFileBacked: Bool { !fileURLs.isEmpty }
-
-    /// Preview capabilities do not determine the clipboard payload category
-    var hasImagePreview: Bool { kind == .image || (isFileBacked && fileIsImage) }
+    var hasImagePreview: Bool { kind == .image }
 
     var canPinToScreen: Bool {
         switch kind {
-        case .image, .file: hasImagePreview
+        case .image: true
         case .text, .markdown, .link, .path: text?.isEmpty == false
         }
     }
 
-    var typeLabel: String {
-        fileURLs.count > 1 ? "Files" : fileIsImage ? "Image File" : kind.typeLabel
-    }
+    var typeLabel: String { kind.typeLabel }
 
     /// An external recopy reuses the entry with a fresh copy time and source application.
     func recopied(at date: Date = Date(), sourceBundleID: String?) -> ClipboardItem {
@@ -98,13 +87,7 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
 
     func withKind(_ kind: Kind) -> ClipboardItem {
         var copy = self
-        copy.kind = isFileBacked ? .file : kind
-        return copy
-    }
-
-    func withFileImagePreview(_ enabled: Bool) -> ClipboardItem {
-        var copy = self
-        copy.fileIsImage = isFileBacked && fileURLs.count == 1 && enabled
+        copy.kind = kind
         return copy
     }
 
@@ -124,13 +107,10 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
     }
 
     func defaultTitle(locale: Locale) -> String {
-        if isFileBacked {
-            return fileURLs.map(\.lastPathComponent).joined(separator: ", ")
-        }
         switch kind {
         case .image:
             return AppLocalization.string("Image", locale: locale)
-        case .text, .markdown, .link, .path, .file:
+        case .text, .markdown, .link, .path:
             let text = String((text ?? "").prefix(200)).trimmingCharacters(
                 in: .whitespacesAndNewlines)
             let lineEnd = text.firstIndex(where: { $0.isNewline }) ?? text.endIndex
@@ -186,12 +166,53 @@ enum ClipboardRetention: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Curated accent colors for named stacks (Pinboards).
+enum ClipboardStackColor: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case coral
+    case orange
+    case amber
+    case green
+    case teal
+    case blue
+    case indigo
+    case purple
+    case pink
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .coral: "Red"
+        case .orange: "Orange"
+        case .amber: "Yellow"
+        case .green: "Green"
+        case .teal: "Teal"
+        case .blue: "Blue"
+        case .indigo: "Indigo"
+        case .purple: "Purple"
+        case .pink: "Pink"
+        }
+    }
+
+    static func defaultColor(for index: Int) -> ClipboardStackColor {
+        let palette: [ClipboardStackColor] = [.coral, .blue, .green, .orange, .purple, .teal, .pink, .indigo]
+        return palette[abs(index) % palette.count]
+    }
+}
+
 /// A named group. An item belongs to at most one stack.
 struct ClipboardStack: Identifiable, Equatable, Hashable, Sendable {
     static let favoritesID = UUID(uuidString: "06B436E3-A20C-4A35-BC75-CE46FC877F42")!
 
     let id: UUID
     var name: String
+    var color: ClipboardStackColor
+
+    init(id: UUID, name: String, color: ClipboardStackColor? = nil) {
+        self.id = id
+        self.name = name
+        self.color = color ?? (id == Self.favoritesID ? .amber : .coral)
+    }
 
     var isFavorites: Bool { id == Self.favoritesID }
 }

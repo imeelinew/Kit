@@ -1,24 +1,6 @@
 {
-  "originHash" : "ddc22eb95e4069ccdf7350dc77c1190ba93e59412d82bb9cffa5435f54f59f2b",
+  "originHash" : "7a27fcdecf838b675cfa59a978e85d5e4bfd7f5049a96f9d13bf2b9aa9cd6768",
   "pins" : [
-    {
-      "identity" : "keyboardshortcuts",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sindresorhus/KeyboardShortcuts",
-      "state" : {
-        "revision" : "1aef85578fdd4f9eaeeb8d53b7b4fc31bf08fe27",
-        "version" : "2.4.0"
-      }
-    },
-    {
-      "identity" : "macappsettingsui",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/usagimaru/MacAppSettingsUI",
-      "state" : {
-        "revision" : "cd6d53688a49903616ac518db1d67c151da50dc4",
-        "version" : "2.1.0"
-      }
-    },
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",

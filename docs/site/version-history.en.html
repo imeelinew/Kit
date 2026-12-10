@@ -6,6 +6,9 @@
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#ffffff">
 <title>Kit Version History</title>
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 <style>
   :root { color-scheme: light; }
 
@@ -93,6 +96,39 @@
 </head>
 <body>
 <main>
+
+<section>
+  <span class="tag">v0.7.0</span>
+  <p class="date">December 10, 2026</p>
+  <div class="group">
+    <h3>New</h3>
+    <ul>
+      <li>Redesigned Kit as a Paste-inspired bottom-docked Liquid Glass horizontal card shelf covering the Dock, with symmetrical vertical slide transitions and a centered search, filter, and Stack pill bar</li>
+      <li>Rebuilt Settings for macOS 27 Tahoe with a floating Liquid Glass sidebar, unified toolbar history navigation, live settings search, visual appearance previews, Liquid Glass segmented controls, and a General update status card with update options sheet</li>
+      <li>Added multi-selection (⌘ + Click for non-contiguous picks, ⇧ + Click or ⇧ + ← / → for contiguous ranges) with batch paste, copy, drag-out drop, stack moves, and deletion</li>
+      <li>Added drag-out-to-paste directly from cards (automatically retreating the shelf above its top edge) and a Hold to Paste setting with a clockwise green confirmation ring to prevent accidental pointer clicks</li>
+      <li>Added async rich link previews with local disk caching for webpage titles, OpenGraph hero images, and site favicons</li>
+      <li>Replaced third-party shortcut dependencies with a native Carbon global hotkey engine and custom shortcut recorder (default open shortcut updated to ⌥Space) with per-row hover reset buttons</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Aligned Stack behavior with Paste: items assigned to Favorites or any Stack move out of the main Clipboard tab and sort by the latest of added time and last-used time, surfacing newly added items first while keeping paste-to-top consistent</li>
+      <li>Completed shelf micro-interactions: curved glide-to-tab flights with target pill bounce and numeric unread badges when moving into or out of Stacks, crisp collapse-and-dissolve on card deletion, green confirmation halo on ⇧↩ keep-open paste, and spring Stack pill transitions</li>
+      <li>Polished card craft and Dark Mode legibility: oversized bleed-out source app icons, unified Quick Look and Pinned Preview sizing with click-outside dismissal, pixel-calibrated menu bar icon alignment, and higher-contrast Dark Mode favicon tiles and footer metadata</li>
+      <li>Simplified the codebase by removing the File clipboard kind, haptics, deletion undo, KeyboardShortcuts, MacAppSettingsUI, and legacy split-pane UI code</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed an AppKit display-cycle crash caused by NSTextView auto-resizing inside overflowing Quick Look popovers</li>
+      <li>Fixed lingering horizontal scrollbars, single-frame header color flashes during Stack switches, ghost glass capsules on canceled Stack creation, and accidental Spacebar search activation</li>
+      <li>Fixed native context menus folding near the bottom screen edge when right-clicking the upper half of a card</li>
+    </ul>
+  </div>
+</section>
 
 <section>
   <span class="tag">v0.6.0</span>
