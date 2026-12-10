@@ -99,6 +99,12 @@ final class PalettePanel: NSPanel {
                 paletteViewModel?.isCommandHeld = held
             }
         }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            if let vm = paletteViewModel, vm.quickLookOpen {
+                vm.quickLookOpen = false
+                return
+            }
+        }
         if event.type == .leftMouseDown {
             handleOutsideInlineControlClick(event)
         }

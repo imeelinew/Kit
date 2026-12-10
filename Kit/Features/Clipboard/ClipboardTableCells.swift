@@ -97,8 +97,9 @@ final class ClipboardCardView: NSView {
         textBodyLabel.isSelectable = false
         textBodyLabel.drawsBackground = false
         textBodyLabel.isBezeled = false
-        textBodyLabel.lineBreakMode = .byTruncatingTail
+        textBodyLabel.lineBreakMode = .byWordWrapping
         textBodyLabel.maximumNumberOfLines = 8
+        textBodyLabel.cell?.wraps = true
         textBodyLabel.cell?.truncatesLastVisibleLine = true
         textBodyLabel.translatesAutoresizingMaskIntoConstraints = false
         textBodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -205,6 +206,7 @@ final class ClipboardCardView: NSView {
         isHoveredCard = false
         isCommandHeld = false
         selectionRingView.isHidden = true
+        metaPillView.isHidden = false
         indexCircleView.alphaValue = 0
         imageBodyView.prepareForReuse()
         linkBodyView.prepareForReuse()
@@ -277,6 +279,7 @@ final class ClipboardCardView: NSView {
         linkBodyView.isHidden = true
 
         if item.hasImagePreview {
+            metaPillView.isHidden = false
             imageBodyView.isHidden = false
             metaPillView.configure(text: AppLocalization.string(item.typeLabel, locale: locale), showCapsule: true)
             imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
@@ -290,10 +293,19 @@ final class ClipboardCardView: NSView {
             linkBodyView.configure(
                 rawURL: raw,
                 accentColor: headerColor,
-                query: query
+                query: query,
+                onFooterChange: { [weak self] footerText in
+                    guard let self, self.representedID == item.id else { return }
+                    if let footerText, !footerText.isEmpty {
+                        self.metaPillView.isHidden = false
+                        self.metaPillView.configure(text: footerText, showCapsule: false)
+                    } else {
+                        self.metaPillView.isHidden = true
+                    }
+                }
             )
-            metaPillView.configure(text: Self.compactDomain(from: raw), showCapsule: false)
         } else {
+            metaPillView.isHidden = false
             textBodyLabel.isHidden = false
             let source = item.text ?? ""
             textBodyLabel.attributedStringValue = Self.formattedTextPreview(
@@ -390,16 +402,6 @@ final class ClipboardCardView: NSView {
         SearchHighlight.apply(to: attributed, query: query)
         NerdSymbolsFont.applyFallback(to: attributed, baseFont: font)
         return attributed
-    }
-
-    private static func compactDomain(from raw: String) -> String {
-        if let url = URL(string: raw), let host = url.host, !host.isEmpty {
-            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        }
-        return raw.replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .prefix(36)
-            .description
     }
 
     private static func relativeTimestamp(for date: Date, locale: Locale) -> String {
@@ -881,14 +883,17 @@ private final class CardLinkBodyView: NSView {
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.cell?.wraps = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         urlLabel.font = .systemFont(ofSize: 11, weight: .regular)
         urlLabel.textColor = .secondaryLabelColor
         urlLabel.lineBreakMode = .byTruncatingTail
         urlLabel.maximumNumberOfLines = 1
+        urlLabel.isHidden = true
         urlLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(heroView)
@@ -950,52 +955,89 @@ private final class CardLinkBodyView: NSView {
         monogramLabel.isHidden = true
     }
 
-    func configure(rawURL: String, accentColor: NSColor, query: String) {
+    func configure(
+        rawURL: String, accentColor: NSColor, query: String,
+        onFooterChange: @escaping (String?) -> Void
+    ) {
         fetchTask?.cancel()
         fetchTask = nil
         representedURL = rawURL
         heroView.accentColor = accentColor
 
         let parsed = URL(string: rawURL)
-        let host = (parsed?.host ?? "").replacingOccurrences(of: "www.", with: "")
+        let host: String = {
+            guard let h = parsed?.host, !h.isEmpty else { return "" }
+            let clean = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+            if let port = parsed?.port { return "\(clean):\(port)" }
+            return clean
+        }()
+        let rawPath = parsed?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
+        let decodedPath = rawPath.removingPercentEncoding ?? rawPath
         let cleanDisplay = rawURL
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
-        let pathComponent = parsed?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
-        let fallbackHeadline: String
-        if !pathComponent.isEmpty, let last = parsed?.lastPathComponent, !last.isEmpty, last != "/" {
-            fallbackHeadline = last.removingPercentEncoding ?? last
-        } else if !host.isEmpty {
-            fallbackHeadline = host
-        } else {
-            fallbackHeadline = cleanDisplay
-        }
-
-        let urlFont = NSFont.systemFont(ofSize: 11, weight: .regular)
-        urlLabel.attributedStringValue = SearchHighlight.nsAttributed(
-            cleanDisplay, query: query, font: urlFont, foreground: .secondaryLabelColor)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
         if let cached = LinkMetadataCache.cached(for: rawURL) {
-            apply(metadata: cached, fallbackHeadline: fallbackHeadline, host: host, query: query)
+            apply(
+                metadata: cached, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+                query: query, onFooterChange: onFooterChange)
             return
         }
 
-        apply(metadata: nil, fallbackHeadline: fallbackHeadline, host: host, query: query)
+        apply(
+            metadata: nil, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+            query: query, onFooterChange: onFooterChange)
 
         fetchTask = Task { [weak self] in
             let loaded = await LinkMetadataCache.load(for: rawURL)
             guard !Task.isCancelled, let self, self.representedURL == rawURL else { return }
-            self.apply(metadata: loaded, fallbackHeadline: fallbackHeadline, host: host, query: query)
+            self.apply(
+                metadata: loaded, host: host, path: decodedPath, cleanDisplay: cleanDisplay,
+                query: query, onFooterChange: onFooterChange)
         }
     }
 
     private func apply(
-        metadata: LinkPreviewMetadata?, fallbackHeadline: String, host: String, query: String
+        metadata: LinkPreviewMetadata?, host: String, path: String, cleanDisplay: String,
+        query: String, onFooterChange: (String?) -> Void
     ) {
-        let headline = (metadata?.title?.isEmpty == false) ? metadata!.title! : fallbackHeadline
+        let fetchedTitle = metadata?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasDistinctTitle: Bool = {
+            guard let t = fetchedTitle, !t.isEmpty else { return false }
+            return t.caseInsensitiveCompare(host) != .orderedSame
+                && t.caseInsensitiveCompare(cleanDisplay) != .orderedSame
+        }()
+
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
-        titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
-            headline, query: query, font: titleFont, foreground: .labelColor)
+        let urlFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+
+        if hasDistinctTitle, let title = fetchedTitle {
+            // Real webpage title in body; domain cleanly in bottom footer; optional path on line 2.
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                title, query: query, font: titleFont, foreground: .labelColor)
+            if !path.isEmpty {
+                urlLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                    "/\(path)", query: query, font: urlFont, foreground: .secondaryLabelColor)
+                urlLabel.isHidden = false
+            } else {
+                urlLabel.isHidden = true
+            }
+            onFooterChange(host.isEmpty ? nil : host)
+        } else if !path.isEmpty {
+            // No page title yet, but URL has a meaningful path -> path in body, host in bottom footer.
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                "/\(path)", query: query, font: titleFont, foreground: .labelColor)
+            urlLabel.isHidden = true
+            onFooterChange(host.isEmpty ? nil : host)
+        } else {
+            // Bare domain only -> display once cleanly in body; omit redundant subtitle & footer.
+            let display = host.isEmpty ? cleanDisplay : host
+            titleLabel.attributedStringValue = SearchHighlight.nsAttributed(
+                display, query: query, font: titleFont, foreground: .labelColor)
+            urlLabel.isHidden = true
+            onFooterChange(nil)
+        }
 
         if let hero = metadata?.heroImage,
             let cg = hero.cgImage(forProposedRect: nil, context: nil, hints: nil)
