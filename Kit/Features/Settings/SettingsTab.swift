@@ -10,7 +10,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
         case .general: return "General"
         case .shortcuts: return "Shortcuts"
         case .appearance: return "Appearance"
-        case .sound: return "Sound & Haptics"
+        case .sound: return "Sound"
         case .clipboard: return "Clipboard"
         case .about: return "About"
         }
@@ -75,9 +75,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
             ]
         case .sound:
             return [
-                "Sound & Haptics", "Sound Effects", "Enable Sound Effects",
-                "Universal Clipboard Sound", "Sound Effect",
-                "Haptics", "Haptic Feedback",
+                "Sound", "Sound Effects", "Enable Sound Effects", "Sound Effect",
             ]
         case .shortcuts:
             return [

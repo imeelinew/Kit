@@ -127,18 +127,6 @@ enum ClipboardKindFilter: Equatable, CaseIterable {
     }
 }
 
-/// Trackpad haptics for palette interactions. No-ops on hardware without a
-/// haptic trackpad (mice, older MacBooks).
-@MainActor
-enum PaletteHaptics {
-    /// One alignment tick when the pointer crosses a row, or a row crosses
-    /// the viewport edge during two-finger scrolling.
-    static func tick() {
-        guard AppCore.shared.settings.hapticFeedbackEnabled else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-    }
-}
-
 /// The palette's single interaction state machine. AppKit keyboard events and SwiftUI mouse
 /// actions both enter here, so commands do not depend on whichever embedded view is first responder.
 @MainActor

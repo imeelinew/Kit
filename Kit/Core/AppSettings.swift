@@ -177,9 +177,7 @@ final class AppSettings {
         static let showMenuBarIcon = "showMenuBarIcon"
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
-        static let universalClipboardSoundEnabled = "universalClipboardSoundEnabled"
         static let copySoundEffect = "copySoundEffect"
-        static let hapticFeedbackEnabled = "hapticFeedbackEnabled"
         static let palettePlacement = "palettePlacement"
     }
 
@@ -264,17 +262,8 @@ final class AppSettings {
         didSet { defaults.set(soundEffectsEnabled, forKey: Key.soundEffectsEnabled) }
     }
 
-    var universalClipboardSoundEnabled: Bool {
-        didSet { defaults.set(universalClipboardSoundEnabled, forKey: Key.universalClipboardSoundEnabled) }
-    }
-
     var copySoundEffect: CopySoundEffect {
         didSet { defaults.set(copySoundEffect.rawValue, forKey: Key.copySoundEffect) }
-    }
-
-    /// Trackpad ticks when the pointer crosses a list row or a row crosses the viewport edge.
-    var hapticFeedbackEnabled: Bool {
-        didSet { defaults.set(hapticFeedbackEnabled, forKey: Key.hapticFeedbackEnabled) }
     }
 
     var palettePlacement: PalettePlacement? {
@@ -358,13 +347,10 @@ final class AppSettings {
         animateMenuBarIconOnCopy =
             defaults.object(forKey: Key.animateMenuBarIconOnCopy) as? Bool ?? true
         soundEffectsEnabled = defaults.object(forKey: Key.soundEffectsEnabled) as? Bool ?? true
-        universalClipboardSoundEnabled = defaults.bool(forKey: Key.universalClipboardSoundEnabled)
         copySoundEffect =
             defaults.object(forKey: Key.copySoundEffect) == nil
             ? .woodTap
             : CopySoundEffect(rawValue: defaults.integer(forKey: Key.copySoundEffect)) ?? .woodTap
-        hapticFeedbackEnabled =
-            defaults.object(forKey: Key.hapticFeedbackEnabled) as? Bool ?? true
         palettePlacement =
             defaults.data(forKey: Key.palettePlacement)
             .flatMap { try? JSONDecoder().decode(PalettePlacement.self, from: $0) }

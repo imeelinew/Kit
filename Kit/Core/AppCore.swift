@@ -50,8 +50,8 @@ final class AppCore {
         updateService.start()
         clipboardStore.maxAge = settings.clipboardRetention.maxAge
         clipboardStore.load()
-        clipboardManager.onItemCaptured = { [weak self] isUniversalClipboard in
-            self?.handleCopySucceeded(isUniversalClipboard: isUniversalClipboard)
+        clipboardManager.onItemCaptured = { [weak self] in
+            self?.handleCopySucceeded()
         }
         clipboardManager.start()
         let savedPause = settings.savedClipboardPause
@@ -297,8 +297,8 @@ final class AppCore {
         }
     }
 
-    private func handleCopySucceeded(isUniversalClipboard: Bool = false) {
-        if settings.soundEffectsEnabled && (!isUniversalClipboard || settings.universalClipboardSoundEnabled) {
+    private func handleCopySucceeded() {
+        if settings.soundEffectsEnabled {
             copySoundPlayer.play(settings.copySoundEffect)
         }
         if settings.showMenuBarIcon && settings.animateMenuBarIconOnCopy {

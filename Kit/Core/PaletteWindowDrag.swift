@@ -43,7 +43,6 @@ final class PaletteWindowDrag {
         window.setFrame(result.frame, display: false)
         if !result.entered.isEmpty {
             guides?.pulse(result.entered)
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 

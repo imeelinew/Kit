@@ -348,7 +348,6 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     updateVisibleSelection(in: collectionView)
                     reportSelectedCardFrame(in: collectionView)
                 }
-                PaletteHaptics.tick()
                 onSelect?(item)
             }
         }

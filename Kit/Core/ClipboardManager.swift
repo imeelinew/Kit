@@ -8,7 +8,7 @@ final class ClipboardManager {
 
     private static let pollInterval: TimeInterval = 0.1
 
-    var onItemCaptured: ((_ isUniversalClipboard: Bool) -> Void)?
+    var onItemCaptured: (() -> Void)?
 
     private let store: ClipboardStore
     private let settings: AppSettings
@@ -81,8 +81,7 @@ final class ClipboardManager {
             guard !Task.isCancelled else { return nil }
             return await Self.readSnapshot(
                 changeCount: changeCount, sourceBundleID: sourceBundleID,
-                generation: generation, disabledApps: disabledApps,
-                initiallyRemote: types.contains(ClipboardCapturePolicy.remoteType))
+                generation: generation, disabledApps: disabledApps)
         }
         // Retain only completion, not the last snapshot and its potentially large image data
         readTail = Task { _ = await readTask.value }
@@ -114,16 +113,15 @@ final class ClipboardManager {
                     png, sourceBundleID: capture.sourceBundleID,
                     expectedGeneration: capture.generation) else { return }
             }
-            self.onItemCaptured?(snapshot.isUniversalClipboard)
+            self.onItemCaptured?()
         }
     }
 
     nonisolated static func readSnapshot(
         changeCount: Int, sourceBundleID: String?, generation: UInt64,
-        disabledApps: [String], initiallyRemote: Bool = false, pasteboardName: NSPasteboard.Name = .general
+        disabledApps: [String], pasteboardName: NSPasteboard.Name = .general
     ) async -> PasteboardSnapshot? {
         let deadline = ContinuousClock.now.advanced(by: .seconds(30))
-        var isRemote = initiallyRemote
         while !Task.isCancelled {
             let pasteboard = NSPasteboard(name: pasteboardName)
             guard pasteboard.changeCount == changeCount else { return nil }
@@ -132,8 +130,6 @@ final class ClipboardManager {
                 types: types, sourceBundleID: sourceBundleID, disabledApps: disabledApps
             ) else { return nil }
 
-            isRemote = isRemote || types.contains(ClipboardCapturePolicy.remoteType)
-
             // Promised images can become readable without changing the pasteboard generation
             // Refresh the types on every attempt, retaining the original source and store generation
             let preferredImageTypes = [NSPasteboard.PasteboardType.png, .tiff].filter(types.contains)
@@ -141,11 +137,10 @@ final class ClipboardManager {
                 !preferredImageTypes.contains($0)
                     && UTType($0.rawValue)?.conforms(to: .image) == true
             }
-            var snapshot = readAvailableSnapshot(
+            let snapshot = readAvailableSnapshot(
                 pasteboard: pasteboard, changeCount: changeCount, imageTypes: imageTypes,
                 sourceBundleID: sourceBundleID, generation: generation
             )
-            snapshot?.isUniversalClipboard = isRemote
             if let snapshot {
                 let waitingForImage = !imageTypes.isEmpty && snapshot.imageData == nil
                 if !waitingForImage && !types.isEmpty { return snapshot }

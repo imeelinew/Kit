@@ -91,9 +91,6 @@ struct SoundSettingsView: View {
             Section("Sound Effects") {
                 Toggle("Enable Sound Effects", isOn: $settings.soundEffectsEnabled)
 
-                Toggle("Universal Clipboard Sound", isOn: $settings.universalClipboardSoundEnabled)
-                    .disabled(!settings.soundEffectsEnabled)
-
                 Picker("Sound Effect", selection: $settings.copySoundEffect) {
                     ForEach(CopySoundEffect.allCases) { option in
                         Text(option.title(locale: locale)).tag(option)
@@ -101,10 +98,6 @@ struct SoundSettingsView: View {
                 }
                 .pickerStyle(.menu)
                 .disabled(!settings.soundEffectsEnabled)
-            }
-
-            Section("Haptics") {
-                Toggle("Haptic Feedback", isOn: $settings.hapticFeedbackEnabled)
             }
         }
         .onChange(of: settings.copySoundEffect) {
