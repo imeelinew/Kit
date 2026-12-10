@@ -615,9 +615,8 @@ final class PaletteViewModel {
         }
         switch edit {
         case .create:
-            guard let stack = core.clipboardStore.createStack(name: name, color: stackCreateColor) else { return }
+            guard core.clipboardStore.createStack(name: name, color: stackCreateColor) != nil else { return }
             cancelStackName()
-            applyStackFilter(stack.id)
         case .rename(let id):
             guard core.clipboardStore.renameStack(id, to: name) else { return }
             cancelStackName()
