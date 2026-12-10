@@ -104,10 +104,6 @@ extension ClipboardStore {
         if imageTextIndexState != state { imageTextIndexState = state }
     }
 
-    func waitForSearchMetadata() async {
-        await searchMetadataTask?.value
-    }
-
     func waitForImageOCR() async {
         while let task = imageOCRTask { await task.value }
     }

@@ -14,13 +14,6 @@ protocol PaletteHoverHandling: AnyObject {
 final class PalettePanel: NSPanel {
     weak var paletteViewModel: PaletteViewModel? {
         didSet {
-            paletteViewModel?.onMenuOpenChanged = { [weak self] open in
-                if open {
-                    self?.setSearchCaretHidden(true)
-                } else {
-                    self?.requestSearchFocus()
-                }
-            }
             paletteViewModel?.onSearchFocusRequested = { [weak self] in
                 self?.requestSearchFocus()
             }
@@ -197,18 +190,15 @@ final class PalettePanel: NSPanel {
             return handleOnce(.pasteKeepingOpen, event: event)
         }
         if modifiers == .shift, keyCode == kVK_Tab {
-            guard !paletteViewModel.menuOpen else { return true }
             return paletteViewModel.handle(.cycleStack(-1))
         }
 
         if modifiers == .command, keyCode == kVK_ANSI_Z {
             if event.isARepeat { return true }
-            if !paletteViewModel.menuOpen {
-                if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
-                    return false
-                }
-                if undoTextEdit() { return true }
+            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
+                return false
             }
+            _ = undoTextEdit()
             return true
         }
 
@@ -240,11 +230,9 @@ final class PalettePanel: NSPanel {
             return handleOnce(.focusSearch, event: event)
         }
         if KitShortcut.previousStack.matches(shortcut) {
-            guard !paletteViewModel.menuOpen else { return true }
             return paletteViewModel.handle(.cycleStack(-1))
         }
         if KitShortcut.nextStack.matches(shortcut) {
-            guard !paletteViewModel.menuOpen else { return true }
             return paletteViewModel.handle(.cycleStack(1))
         }
         if KitShortcut.showNextType.matches(shortcut) {
@@ -297,12 +285,9 @@ final class PalettePanel: NSPanel {
                 guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
                 return paletteViewModel.handle(.move(1))
             case kVK_Space:
-                guard !paletteViewModel.menuOpen,
-                    !paletteViewModel.isSearchExpanded
-                else { break }
+                guard !paletteViewModel.isSearchExpanded else { break }
                 return handleOnce(.toggleQuickLook, event: event)
             case kVK_Tab:
-                guard !paletteViewModel.menuOpen else { return true }
                 return paletteViewModel.handle(.cycleStack(1))
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 return handleOnce(.activate, event: event)
@@ -313,9 +298,7 @@ final class PalettePanel: NSPanel {
             }
         }
 
-        // An overlay menu is modal. Unsupported keys must not leak into the search editor or the
-        // read-only preview behind it.
-        return paletteViewModel.menuOpen
+        return false
     }
 
     /// `true` consumes the key, `false` lets the stack name field see it, `nil` is not naming.
@@ -363,7 +346,6 @@ final class PalettePanel: NSPanel {
     }
 
     private func canNavigateCardsHorizontally(viewModel: PaletteViewModel) -> Bool {
-        if viewModel.menuOpen { return false }
         if firstResponder is PreviewTextView { return false }
         // Let left/right move the search caret when actively editing a non-empty query
         if viewModel.isSearchExpanded, !viewModel.query.isEmpty,
@@ -422,20 +404,9 @@ final class PalettePanel: NSPanel {
         else { return false }
         guard makeFirstResponder(searchField) else { return false }
         pendingSearchFocusRequest = nil
-        setSearchCaretHidden(paletteViewModel?.menuOpen == true)
         return true
     }
 
-    private func setSearchCaretHidden(_ hidden: Bool) {
-        guard let editor = searchField?.currentEditor() as? NSTextView,
-            firstResponder === editor
-        else { return }
-        editor.insertionPointColor = hidden ? .clear : .textColor
-        editor.updateInsertionPointStateAndRestartTimer(!hidden)
-    }
-
-    /// Search edits take precedence after typing; a just-deleted entry takes precedence
-    /// even when it was deleted from filtered results with the search editor focused.
     private func undoTextEdit() -> Bool {
         guard let editor = firstResponder as? NSTextView, editor.isEditable,
             !editor.hasMarkedText(), let manager = editor.undoManager, manager.canUndo
@@ -444,11 +415,9 @@ final class PalettePanel: NSPanel {
         return true
     }
 
-    /// Keep palette editing behind its modal actions and identify copied text as Kit content
+    /// Keep palette editing clean and identify copied text as Kit content.
     private func handleEditingShortcut(_ keyCode: Int) -> Bool {
-        guard paletteViewModel?.menuOpen != true || paletteViewModel?.isNamingStack == true,
-            let editor = firstResponder as? NSTextView
-        else { return false }
+        guard let editor = firstResponder as? NSTextView else { return false }
 
         switch keyCode {
         case kVK_ANSI_C:
@@ -469,9 +438,8 @@ final class PalettePanel: NSPanel {
         }
     }
 
-    private func selectableEditor(menuOpen: Bool, namingStack: Bool) -> NSTextView? {
-        guard !menuOpen || namingStack,
-            let editor = firstResponder as? NSTextView,
+    private func selectableEditor() -> NSTextView? {
+        guard let editor = firstResponder as? NSTextView,
             (editor as? PreviewTextView)?.canCopyCurrentSelection != false,
             editor.selectedRange().length > 0
         else { return nil }
@@ -479,15 +447,12 @@ final class PalettePanel: NSPanel {
     }
 
     private func canCopySelectedText(viewModel: PaletteViewModel) -> Bool {
-        selectableEditor(menuOpen: viewModel.menuOpen, namingStack: viewModel.isNamingStack) != nil
+        selectableEditor() != nil
     }
 
     @discardableResult
     private func copySelectedText() -> Bool {
-        guard let editor = selectableEditor(
-            menuOpen: paletteViewModel?.menuOpen == true,
-            namingStack: paletteViewModel?.isNamingStack == true)
-        else { return false }
+        guard let editor = selectableEditor() else { return false }
         performMarkedPasteboardEdit { editor.copy(nil) }
         return true
     }
@@ -504,7 +469,6 @@ final class PalettePanel: NSPanel {
     private func moveSearchFocusForTyping(_ event: NSEvent) -> Bool {
         guard let paletteViewModel,
             paletteViewModel.isSearchExpanded,
-            !paletteViewModel.menuOpen,
             !paletteViewModel.isNamingStack,
             Int(event.keyCode) != kVK_Space,
             startsSearchTyping(event),
@@ -517,7 +481,6 @@ final class PalettePanel: NSPanel {
         }
         guard makeFirstResponder(searchField) else { return false }
         pendingSearchFocusRequest = nil
-        setSearchCaretHidden(false)
         return true
     }
 

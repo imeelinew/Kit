@@ -148,9 +148,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         presentationTask = nil
         isPresenting = false
         sharePicker?.close()
-        core.palette.imageQuickLookOpen = false
         core.palette.quickLookOpen = false
-        ImageQuickLook.close(immediately: true)
 
         if restoreFocus { restorePreviousFocus() }
 

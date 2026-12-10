@@ -43,11 +43,11 @@ struct RootPaletteView: View {
                         pasteFlashEvent: vm.pasteFlashEvent,
                         query: vm.query,
                         scroll: vm.scrollIntent,
-                        interactionEnabled: !vm.menuOpen && !vm.quickLookOpen && vm.searchReady,
+                        interactionEnabled: !vm.quickLookOpen && vm.searchReady,
                         store: store,
                         onSelect: { vm.select($0.id) },
                         onActivate: { item, keepingOpen in
-                            guard !vm.menuOpen, vm.searchReady else { return }
+                            guard vm.searchReady else { return }
                             vm.select(item.id)
                             vm.handle(keepingOpen ? .pasteKeepingOpen : .activate)
                         },
