@@ -241,7 +241,6 @@ struct RootPaletteView: View {
 
     private var typeFilterControl: some View {
         TypeFilterPillButton(
-            symbolName: vm.kindFilter.symbolName,
             title: vm.kindFilter.title,
             isActive: vm.kindFilter != .all,
             onPress: { anchor in
@@ -391,7 +390,6 @@ private struct StackTabPill<Leading: View>: View {
 }
 
 private struct TypeFilterPillButton: View {
-    let symbolName: String
     let title: LocalizedStringKey
     let isActive: Bool
     let onPress: (CGPoint) -> Void
@@ -399,9 +397,6 @@ private struct TypeFilterPillButton: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbolName)
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(Color.primary)
             Text(title)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(Color.primary)

@@ -68,10 +68,6 @@ enum ClipboardKindFilter: Equatable, CaseIterable {
         LocalizedStringKey(kind?.typeLabel ?? "All Types")
     }
 
-    var symbolName: String {
-        kind?.symbolName ?? "list.bullet"
-    }
-
     var kind: ClipboardItem.Kind? {
         switch self {
         case .all: nil

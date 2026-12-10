@@ -129,8 +129,7 @@ enum PaletteNativeMenu {
                 let title = filter.kind?.typeLabel ?? "All Types"
                 menu.addItem(makeItem(
                     title: title,
-                    checked: vm.kindFilter == filter,
-                    image: Self.menuSymbol(filter.symbolName)
+                    checked: vm.kindFilter == filter
                 ) {
                     vm.selectKindFilter(filter)
                 })
@@ -531,13 +530,6 @@ enum PaletteNativeMenu {
         return NSPoint(
             x: min(max(8, point.x), max(8, view.bounds.width - 8)),
             y: min(max(8, y), max(8, view.bounds.height - 8)))
-    }
-
-    private static let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-
-    private static func menuSymbol(_ name: String) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(symbolConfig)
     }
 
     private static func shareableItems(for items: [ClipboardItem], store: ClipboardStore) -> [Any]? {
