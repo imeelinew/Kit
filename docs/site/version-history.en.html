@@ -103,29 +103,29 @@
   <div class="group">
     <h3>New</h3>
     <ul>
-      <li>Redesigned Kit as a Paste-inspired bottom-docked Liquid Glass horizontal card shelf covering the Dock, with symmetrical vertical slide transitions and a centered search, filter, and Stack pill bar</li>
-      <li>Rebuilt Settings for macOS 27 Tahoe with a floating Liquid Glass sidebar, unified toolbar history navigation, live settings search, visual appearance previews, Liquid Glass segmented controls, and a General update status card with update options sheet</li>
-      <li>Added multi-selection (⌘ + Click for non-contiguous picks, ⇧ + Click or ⇧ + ← / → for contiguous ranges) with batch paste, copy, drag-out drop, stack moves, and deletion</li>
-      <li>Added drag-out-to-paste directly from cards (automatically retreating the shelf above its top edge) and a Hold to Paste setting with a clockwise green confirmation ring to prevent accidental pointer clicks</li>
-      <li>Added async rich link previews with local disk caching for webpage titles, OpenGraph hero images, and site favicons</li>
-      <li>Replaced third-party shortcut dependencies with a native Carbon global hotkey engine and custom shortcut recorder (default open shortcut updated to ⌥Space) with per-row hover reset buttons</li>
+      <li>Redesigned the palette as a bottom-docked Liquid Glass horizontal card shelf with centered search and stack pills</li>
+      <li>Rebuilt Settings with a native split sidebar, history navigation, live search, appearance previews, and an update status card</li>
+      <li>Added ⌘-click and ⇧-range multi-selection for batch paste, copy, drag-out, stack moves, and deletion</li>
+      <li>Added drag-out-to-paste from cards and a Hold to Paste setting to prevent accidental clicks</li>
+      <li>Added async link previews with local caching for page titles, preview images, and site favicons</li>
     </ul>
   </div>
   <div class="group">
     <h3>Improvements</h3>
     <ul>
-      <li>Aligned Stack behavior with Paste: items assigned to Favorites or any Stack move out of the main Clipboard tab and sort by the latest of added time and last-used time, surfacing newly added items first while keeping paste-to-top consistent</li>
-      <li>Completed shelf micro-interactions: curved glide-to-tab flights with target pill bounce and numeric unread badges when moving into or out of Stacks, crisp collapse-and-dissolve on card deletion, green confirmation halo on ⇧↩ keep-open paste, and spring Stack pill transitions</li>
-      <li>Polished card craft and Dark Mode legibility: oversized bleed-out source app icons, unified Quick Look and Pinned Preview sizing with click-outside dismissal, pixel-calibrated menu bar icon alignment, and higher-contrast Dark Mode favicon tiles and footer metadata</li>
-      <li>Simplified the codebase by removing the File clipboard kind, haptics, deletion undo, KeyboardShortcuts, MacAppSettingsUI, and legacy split-pane UI code</li>
+      <li>Replaced third-party shortcut handling with a native hotkey engine and recorder (defaulting to ⌥Space) with per-row hover reset</li>
+      <li>Aligned stack exclusivity so items moved to Favorites or a stack leave the main list and sort by added or last-used time</li>
+      <li>Added glide transitions with numeric unread badges for stack moves, shrink-dissolve on delete, and a green glow on ⇧↩ keep-open paste</li>
+      <li>Matched Quick Look sizing to pinned previews with click-outside dismissal, and refined menu bar alignment and Dark Mode contrast</li>
+      <li>Removed the File category, haptic feedback, and deletion undo</li>
     </ul>
   </div>
   <div class="group">
     <h3>Fixes</h3>
     <ul>
-      <li>Fixed an AppKit display-cycle crash caused by NSTextView auto-resizing inside overflowing Quick Look popovers</li>
-      <li>Fixed lingering horizontal scrollbars, single-frame header color flashes during Stack switches, ghost glass capsules on canceled Stack creation, and accidental Spacebar search activation</li>
-      <li>Fixed native context menus folding near the bottom screen edge when right-clicking the upper half of a card</li>
+      <li>Fixed a layout crash when opening Quick Look on very long text items</li>
+      <li>Fixed header color flashes on stack switches, ghost pills after canceling stack creation, lingering horizontal scrollbars, and accidental Spacebar search</li>
+      <li>Fixed context menus folding near the bottom edge when right-clicking the upper half of a card</li>
     </ul>
   </div>
 </section>
