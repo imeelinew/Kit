@@ -260,13 +260,8 @@ final class ClipboardCardView: NSView {
         // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
         let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
         headerContainer.bannerColor = headerColor
-        let useDarkHeaderInk = Self.perceivedLuminance(of: headerColor) > 0.64
-        headerTitleLabel.textColor = useDarkHeaderInk
-            ? NSColor(white: 0.11, alpha: 0.94)
-            : .white
-        headerSubtitleLabel.textColor = useDarkHeaderInk
-            ? NSColor(white: 0.11, alpha: 0.72)
-            : NSColor.white.withAlphaComponent(0.86)
+        headerTitleLabel.textColor = .white
+        headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.86)
 
         // Header title + relative timestamp
         if let custom = item.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
@@ -283,12 +278,9 @@ final class ClipboardCardView: NSView {
             headerIconView.image = appIcon
             headerIconView.isHidden = false
         } else {
-            let symbolColor = useDarkHeaderInk
-                ? NSColor(white: 0.11, alpha: 0.78)
-                : NSColor.white.withAlphaComponent(0.88)
             let symbol = NSImage(systemSymbolName: item.kind.symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
-                    .applying(.init(hierarchicalColor: symbolColor)))
+                    .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.88))))
             headerIconView.image = symbol
             headerIconView.isHidden = symbol == nil
         }
@@ -496,11 +488,6 @@ final class ClipboardCardView: NSView {
             layer.shadowRadius = 6
             layer.shadowOffset = CGSize(width: 0, height: -2)
         }
-    }
-
-    private static func perceivedLuminance(of color: NSColor) -> CGFloat {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return 0.4 }
-        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
     }
 
     private static func formattedTextPreview(
