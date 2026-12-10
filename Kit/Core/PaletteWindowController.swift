@@ -100,29 +100,27 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 panel.makeKeyAndOrderFront(nil)
                 panel.orderFrontRegardless()
             } else {
-                let startFrame = finalFrame.offsetBy(dx: 0, dy: -64)
+                let startFrame = finalFrame.offsetBy(dx: 0, dy: -finalFrame.height)
                 panel.setFrame(startFrame, display: false)
-                panel.alphaValue = 0
+                panel.alphaValue = 1
                 // Commit the complete selection, cards and top bar while still offscreen.
                 panel.contentView?.layoutSubtreeIfNeeded()
                 panel.displayIfNeeded()
                 panel.makeKeyAndOrderFront(nil)
                 panel.orderFrontRegardless()
-                // Run on the next turn so WindowServer commits startFrame before animating upward.
+                // Run on the next turn so WindowServer commits startFrame before sliding upward.
                 DispatchQueue.main.async { [weak self, weak panel] in
                     guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
                     NSAnimationContext.runAnimationGroup({ context in
                         context.duration = 0.24
                         context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
                         panel.animator().setFrame(finalFrame, display: true)
-                        panel.animator().alphaValue = 1
                     }, completionHandler: { [weak self, weak panel] in
                         MainActor.assumeIsolated {
                             guard let self, self.presentationID == request, let panel, panel.isVisible else { return }
                             if panel.frame != finalFrame {
                                 panel.setFrame(finalFrame, display: true)
                             }
-                            panel.alphaValue = 1
                         }
                     })
                 }
@@ -168,12 +166,11 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
         isDismissing = true
         panel.ignoresMouseEvents = true
-        let endFrame = panel.frame.offsetBy(dx: 0, dy: -64)
+        let endFrame = panel.frame.offsetBy(dx: 0, dy: -panel.frame.height)
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
+            context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
             panel.animator().setFrame(endFrame, display: true)
-            panel.animator().alphaValue = 0
         }, completionHandler: { [weak self, weak panel] in
             MainActor.assumeIsolated {
                 guard let self, self.presentationID == request else { return }
