@@ -7,8 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		CB1300000000000000000001 /* ClipboardFileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1300000000000000000002 /* ClipboardFileAccess.swift */; };
-		CB1400000000000000000001 /* ClipboardFileReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1400000000000000000002 /* ClipboardFileReference.swift */; };
 		CB1200000000000000000001 /* PaletteSnapGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1200000000000000000002 /* PaletteSnapGeometry.swift */; };
 		CB1200000000000000000003 /* PaletteWindowDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1200000000000000000004 /* PaletteWindowDrag.swift */; };
 		CB1100000000000000000001 /* JetBrainsMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CB1100000000000000000002 /* JetBrainsMono-Regular.ttf */; };
@@ -85,7 +83,6 @@
 		CB1500000000000000000001 /* ClipboardStackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1500000000000000000002 /* ClipboardStackStore.swift */; };
 		CB1600000000000000000001 /* ClipboardRetentionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1600000000000000000002 /* ClipboardRetentionEngine.swift */; };
 		CB1700000000000000000001 /* ClipboardOCRIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1700000000000000000002 /* ClipboardOCRIndexer.swift */; };
-		CB1800000000000000000001 /* ClipboardFileMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1800000000000000000002 /* ClipboardFileMonitor.swift */; };
 		F1E4B87385492A86C5F5CDFE /* ImageThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2FD6AB5017BBFF5EE420A4 /* ImageThumbnail.swift */; };
 		F2793D8EFF543BEDD5DF57C1 /* PaletteViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11927303CFC909AE918568B6 /* PaletteViewModel.swift */; };
 		F3C7ADFBEBBA4EF387C9A15F /* MarkdownAttributedRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81D51FA4C7914F68805A9D72 /* MarkdownAttributedRenderer.swift */; };
@@ -93,8 +90,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		CB1300000000000000000002 /* ClipboardFileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileAccess.swift; sourceTree = "<group>"; };
-		CB1400000000000000000002 /* ClipboardFileReference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileReference.swift; sourceTree = "<group>"; };
 		CB1200000000000000000002 /* PaletteSnapGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteSnapGeometry.swift; sourceTree = "<group>"; };
 		CB1200000000000000000004 /* PaletteWindowDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteWindowDrag.swift; sourceTree = "<group>"; };
 		CB1100000000000000000002 /* JetBrainsMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMono-Regular.ttf"; sourceTree = "<group>"; };
@@ -175,7 +170,6 @@
 		CB1500000000000000000002 /* ClipboardStackStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStackStore.swift; sourceTree = "<group>"; };
 		CB1600000000000000000002 /* ClipboardRetentionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRetentionEngine.swift; sourceTree = "<group>"; };
 		CB1700000000000000000002 /* ClipboardOCRIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardOCRIndexer.swift; sourceTree = "<group>"; };
-		CB1800000000000000000002 /* ClipboardFileMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardFileMonitor.swift; sourceTree = "<group>"; };
 		KK1000000000000000000002 /* Kit.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Kit.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -228,7 +222,6 @@
 				CB1500000000000000000002 /* ClipboardStackStore.swift */,
 				CB1600000000000000000002 /* ClipboardRetentionEngine.swift */,
 				CB1700000000000000000002 /* ClipboardOCRIndexer.swift */,
-				CB1800000000000000000002 /* ClipboardFileMonitor.swift */,
 				CA3000000000000000000002 /* ClipboardTextClassifier.swift */,
 				C6853210949502E0C47D69B9 /* EdgeDissolve.swift */,
 				AF2FD6AB5017BBFF5EE420A4 /* ImageThumbnail.swift */,
@@ -244,8 +237,6 @@
 				CA2000000000000000000002 /* Pinyin.swift */,
 				8738F70AF4AB873CA45EE200 /* PaletteWindowController.swift */,
 				FC678FC84A80AE731726D744 /* Paster.swift */,
-				CB1300000000000000000002 /* ClipboardFileAccess.swift */,
-				CB1400000000000000000002 /* ClipboardFileReference.swift */,
 				ACA000000000000000000004 /* TextFieldPasteTarget.swift */,
 				B83EBAE1FB329C0318507DFB /* PasteTransaction.swift */,
 				EA577CC2AE8EBDA99C731955 /* Permissions.swift */,
@@ -480,7 +471,6 @@
 				CB1500000000000000000001 /* ClipboardStackStore.swift in Sources */,
 				CB1600000000000000000001 /* ClipboardRetentionEngine.swift in Sources */,
 				CB1700000000000000000001 /* ClipboardOCRIndexer.swift in Sources */,
-				CB1800000000000000000001 /* ClipboardFileMonitor.swift in Sources */,
 				CA3000000000000000000001 /* ClipboardTextClassifier.swift in Sources */,
 				1D9AA5ECC0F41C5EE2E43336 /* ClipboardView.swift in Sources */,
 				CA4000000000000000000001 /* ClipboardTableCells.swift in Sources */,
@@ -518,8 +508,6 @@
 				459F1FFE80691847187D0437 /* KitSettingsWindowController.swift in Sources */,
 				73C5E3F78FDD5E8837E47AC0 /* PasteTransaction.swift in Sources */,
 				1C45571908BB38D3FAD1095B /* Paster.swift in Sources */,
-				CB1300000000000000000001 /* ClipboardFileAccess.swift in Sources */,
-				CB1400000000000000000001 /* ClipboardFileReference.swift in Sources */,
 				4727BAB0DFB738C67703BC3B /* Permissions.swift in Sources */,
 				068B6C43C18DB6110AED985B /* PopoverMenu.swift in Sources */,
 				62F5E9E05B1CB111BC22F982 /* RootPaletteView.swift in Sources */,

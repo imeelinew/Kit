@@ -126,7 +126,9 @@ struct ClipboardCardShelf: NSViewRepresentable {
             scrollView.drawsBackground = false
             scrollView.hasVerticalScroller = false
             scrollView.hasHorizontalScroller = false
-            scrollView.autohidesScrollers = true
+            scrollView.verticalScroller = nil
+            scrollView.horizontalScroller = nil
+            scrollView.autohidesScrollers = false
             scrollView.verticalScrollElasticity = .none
             scrollView.horizontalScrollElasticity = .allowed
             scrollView.documentView = collectionView

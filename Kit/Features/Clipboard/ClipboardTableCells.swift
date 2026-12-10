@@ -36,7 +36,6 @@ final class ClipboardCardView: NSView {
     private let textBodyLabel = NSTextField(wrappingLabelWithString: "")
     private let imageBodyView = CardImageBodyView()
     private let linkBodyView = CardLinkBodyView()
-    private let fileBodyView = CardFileBodyView()
 
     // Zone 3: Floating bottom centered metadata capsule & independent Command-only circular digit badge
     private let metaPillView = CardMetaPillView()
@@ -107,12 +106,10 @@ final class ClipboardCardView: NSView {
 
         imageBodyView.translatesAutoresizingMaskIntoConstraints = false
         linkBodyView.translatesAutoresizingMaskIntoConstraints = false
-        fileBodyView.translatesAutoresizingMaskIntoConstraints = false
 
         bodyContainer.addSubview(textBodyLabel)
         bodyContainer.addSubview(imageBodyView)
         bodyContainer.addSubview(linkBodyView)
-        bodyContainer.addSubview(fileBodyView)
 
         metaPillView.translatesAutoresizingMaskIntoConstraints = false
         indexCircleView.translatesAutoresizingMaskIntoConstraints = false
@@ -185,12 +182,7 @@ final class ClipboardCardView: NSView {
             linkBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
             linkBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
-            fileBodyView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
-            fileBodyView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
-            fileBodyView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
-            fileBodyView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
-
-            // Perfectly centered bottom metadata capsule (independent of right Command circle)
+            // Perfectly centered bottom metadata capsule/label (independent of right Command circle)
             metaPillView.centerXAnchor.constraint(equalTo: cardSurface.centerXAnchor),
             metaPillView.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -10),
             metaPillView.widthAnchor.constraint(lessThanOrEqualTo: cardSurface.widthAnchor, constant: -76),
@@ -216,7 +208,6 @@ final class ClipboardCardView: NSView {
         indexCircleView.alphaValue = 0
         imageBodyView.prepareForReuse()
         linkBodyView.prepareForReuse()
-        fileBodyView.prepareForReuse()
         headerIconView.image = nil
         updateShadow()
     }
@@ -280,18 +271,17 @@ final class ClipboardCardView: NSView {
 
         updateIndexBadge(index: index, commandHeld: commandHeld, animated: false)
 
-        // Content body & floating centered metadata capsule
+        // Content body & bottom metadata (capsule only over images; plain centered text on white cards)
         textBodyLabel.isHidden = true
         imageBodyView.isHidden = true
         linkBodyView.isHidden = true
-        fileBodyView.isHidden = true
 
         if item.hasImagePreview {
             imageBodyView.isHidden = false
-            metaPillView.configure(text: AppLocalization.string(item.typeLabel, locale: locale))
+            metaPillView.configure(text: AppLocalization.string(item.typeLabel, locale: locale), showCapsule: true)
             imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
                 guard let self, self.representedID == item.id, let sizeText else { return }
-                self.metaPillView.configure(text: sizeText)
+                self.metaPillView.configure(text: sizeText, showCapsule: true)
             }
         } else if item.kind == .link, let raw = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
@@ -303,19 +293,17 @@ final class ClipboardCardView: NSView {
                 sourceAppIcon: item.sourceBundleID.flatMap { IconCache.appIcon(forBundleIdentifier: $0, size: 48) },
                 query: query
             )
-            metaPillView.configure(text: Self.compactDomain(from: raw))
-        } else if item.kind == .file {
-            fileBodyView.isHidden = false
-            fileBodyView.configure(urls: item.fileURLs, locale: locale)
-            metaPillView.configure(text: Self.fileFooterText(urls: item.fileURLs, locale: locale))
+            metaPillView.configure(text: Self.compactDomain(from: raw), showCapsule: false)
         } else {
             textBodyLabel.isHidden = false
             let source = item.text ?? ""
             textBodyLabel.attributedStringValue = Self.formattedTextPreview(
                 source, kind: item.kind, query: query)
-            metaPillView.configure(text: String(
-                format: AppLocalization.string("%lld Characters", locale: locale),
-                Int64(source.count)))
+            metaPillView.configure(
+                text: String(
+                    format: AppLocalization.string("%lld Characters", locale: locale),
+                    Int64(source.count)),
+                showCapsule: false)
         }
     }
 
@@ -358,7 +346,7 @@ final class ClipboardCardView: NSView {
         guard representedID == item.id, item.hasImagePreview else { return }
         imageBodyView.configure(item: item, imageURL: imageURL, store: store) { [weak self] sizeText in
             guard let self, self.representedID == item.id, let sizeText else { return }
-            self.metaPillView.configure(text: sizeText)
+            self.metaPillView.configure(text: sizeText, showCapsule: true)
         }
     }
 
@@ -413,20 +401,6 @@ final class ClipboardCardView: NSView {
             .replacingOccurrences(of: "http://", with: "")
             .prefix(36)
             .description
-    }
-
-    private static func fileFooterText(urls: [URL], locale: Locale) -> String {
-        if urls.count > 1 {
-            let fmt = AppLocalization.string("%@ Files", locale: locale)
-            if fmt != "%@ Files" {
-                return String(format: fmt, urls.count.formatted(.number.locale(locale)))
-            }
-            return locale.identifier.hasPrefix("zh") ? "\(urls.count) 个文件" : "\(urls.count) Files"
-        }
-        if let ext = urls.first?.pathExtension, !ext.isEmpty {
-            return ext.uppercased()
-        }
-        return AppLocalization.string("File", locale: locale)
     }
 
     private static func relativeTimestamp(for date: Date, locale: Locale) -> String {
@@ -555,9 +529,10 @@ private final class HeaderBannerView: NSView {
     }
 }
 
-/// Floating centered bottom capsule matching Paste (`273 × 47` / `62 个字符`).
+/// Bottom metadata label: displays a frosted capsule over image cards, or clean plain text on white cards.
 private final class CardMetaPillView: NSView {
     private let label = NSTextField(labelWithString: "")
+    private var showsCapsule = false
 
     override var wantsUpdateLayer: Bool { true }
 
@@ -583,8 +558,12 @@ private final class CardMetaPillView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(text: String) {
+    func configure(text: String, showCapsule: Bool) {
         label.stringValue = text
+        if showsCapsule != showCapsule {
+            showsCapsule = showCapsule
+            needsDisplay = true
+        }
     }
 
     override func updateLayer() {
@@ -592,11 +571,16 @@ private final class CardMetaPillView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.cornerRadius = 11
-        layer.cornerCurve = .continuous
-        layer.backgroundColor = (isDark
-            ? NSColor(white: 0.22, alpha: 0.90)
-            : NSColor(white: 0.92, alpha: 0.92)).cgColor
+        if showsCapsule {
+            layer.cornerRadius = 11
+            layer.cornerCurve = .continuous
+            layer.backgroundColor = (isDark
+                ? NSColor(white: 0.22, alpha: 0.90)
+                : NSColor(white: 0.92, alpha: 0.92)).cgColor
+        } else {
+            layer.cornerRadius = 0
+            layer.backgroundColor = NSColor.clear.cgColor
+        }
         CATransaction.commit()
     }
 }
@@ -1022,81 +1006,5 @@ private final class LinkHeroTileView: NSView {
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: -2)
         CATransaction.commit()
-    }
-}
-
-// MARK: - File Body
-
-private final class CardFileBodyView: NSView {
-    private let iconView = NSImageView()
-    private let nameLabel = NSTextField(wrappingLabelWithString: "")
-    private let pathLabel = NSTextField(labelWithString: "")
-
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-
-        nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        nameLabel.textColor = .labelColor
-        nameLabel.alignment = .center
-        nameLabel.lineBreakMode = .byTruncatingMiddle
-        nameLabel.maximumNumberOfLines = 2
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        pathLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
-        pathLabel.textColor = .secondaryLabelColor
-        pathLabel.alignment = .center
-        pathLabel.lineBreakMode = .byTruncatingMiddle
-        pathLabel.maximumNumberOfLines = 1
-        pathLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(iconView)
-        addSubview(nameLabel)
-        addSubview(pathLabel)
-
-        NSLayoutConstraint.activate([
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-            iconView.widthAnchor.constraint(equalToConstant: 52),
-            iconView.heightAnchor.constraint(equalToConstant: 52),
-
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 8),
-
-            pathLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            pathLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        iconView.image = nil
-    }
-
-    func configure(urls: [URL], locale: Locale) {
-        guard let first = urls.first else { return }
-        if FileManager.default.fileExists(atPath: first.path) {
-            iconView.image = IconCache.icon(forFile: first.path, size: 64)
-            pathLabel.stringValue = first.deletingLastPathComponent().path
-                .replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        } else {
-            iconView.image = NSImage(systemSymbolName: "doc.questionmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 34, weight: .regular))
-            iconView.contentTintColor = .secondaryLabelColor
-            pathLabel.stringValue = AppLocalization.string("File Not Found", locale: locale)
-        }
-        if urls.count == 1 {
-            nameLabel.stringValue = first.lastPathComponent
-        } else {
-            nameLabel.stringValue = urls.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-        }
     }
 }

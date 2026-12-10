@@ -67,7 +67,6 @@ final class ClipboardStore {
         let item: ClipboardItem
         let stackID: ClipboardStack.ID?
         let imageBackup: URL?
-        let fileBookmarks: [String: Data]
     }
     // A successful deletion replaces this slot; a successful restore consumes it.
     @ObservationIgnored var deletedEntry: DeletedEntry?
@@ -90,7 +89,6 @@ final class ClipboardStore {
     @ObservationIgnored var deleteStaleStmt: OpaquePointer?
     @ObservationIgnored var imageByFingerprintStmt: OpaquePointer?
     @ObservationIgnored var textByContentStmt: OpaquePointer?
-    @ObservationIgnored var fileByContentStmt: OpaquePointer?
     @ObservationIgnored var itemByIDStmt: OpaquePointer?
     @ObservationIgnored var insertStackStmt: OpaquePointer?
     @ObservationIgnored var upsertMembershipStmt: OpaquePointer?
@@ -102,7 +100,6 @@ final class ClipboardStore {
     @ObservationIgnored var loadedDataVersion: Int32 = -1
     @ObservationIgnored var searchMetadataTask: Task<Void, Never>?
     @ObservationIgnored var imageOCRTask: Task<Void, Never>?
-    @ObservationIgnored var fileRefreshTask: Task<Void, Never>?
     @ObservationIgnored var thumbnailWarmTask: Task<Void, Never>?
     /// A snapshot of historical IDs; new captures never join a manual rebuild while search is off.
     @ObservationIgnored var imageOCRRebuildIDs: [ClipboardItem.ID]?
@@ -143,7 +140,6 @@ final class ClipboardStore {
 
     // Isolated so teardown may touch the main-actor statement/db pointers; AppCore only ever releases the store on the main actor, so no hop.
     isolated deinit {
-        fileRefreshTask?.cancel()
         maintenanceTask?.cancel()
         blobDeletionTask?.cancel()
         imageOCRTask?.cancel()
@@ -176,7 +172,7 @@ final class ClipboardStore {
         while status == SQLITE_ROW {
             if let item = ClipboardSQLite.row(stmt) {
                 loaded.append(item)
-                rowIDs[item.id] = sqlite3_column_int64(stmt, 16)
+                rowIDs[item.id] = sqlite3_column_int64(stmt, 14)
             }
             status = sqlite3_step(stmt)
         }
@@ -189,7 +185,6 @@ final class ClipboardStore {
         // Age passes while the app isn't running; insert-time pruning alone can't catch that.
         enforceLimits()
         startMaintenanceIfNeeded()
-        startFileRefreshIfNeeded()
         startImageOCRWorkerIfNeeded()
     }
 
@@ -205,41 +200,6 @@ final class ClipboardStore {
         }
         let item = ClipboardItem(text: text, kind: kind, sourceBundleID: sourceBundleID)
         return insert(item) ? item : nil
-    }
-
-    @discardableResult
-    func addFiles(
-        _ fileURLs: [URL], sourceBundleID: String?, expectedGeneration: UInt64? = nil,
-        fileIsImage: Bool? = nil
-    ) -> ClipboardItem? {
-        if let expectedGeneration, expectedGeneration != captureGeneration { return nil }
-        guard fileURLs.allSatisfy(\.isFileURL) else { return nil }
-        let normalizedURLs = fileURLs.map(\.standardizedFileURL)
-        guard !normalizedURLs.isEmpty else { return nil }
-        for url in normalizedURLs {
-            ImageThumbnail.invalidateFile(at: url)
-        }
-        let supportsImage = fileIsImage ?? Self.fileSupportsImagePreview(normalizedURLs)
-        startFileRefreshIfNeeded()
-        if let existing = fileItem(matching: normalizedURLs, sourceBundleID: sourceBundleID) {
-            let resetImageOCR = existing.hasImagePreview || supportsImage
-            var updated = existing.recopied(sourceBundleID: sourceBundleID).withFileImagePreview(supportsImage)
-            if resetImageOCR { updated = updated.withImageOCR(nil) }
-            guard refresh(updated, resetImageOCR: resetImageOCR) else { return nil }
-            if supportsImage {
-                if let url = imageURL(for: updated) { warmImageRow(url) }
-                startImageOCRWorkerIfNeeded()
-                refreshImageTextIndexState()
-            }
-            return updated
-        }
-        let item = ClipboardItem(
-            id: UUID(), kind: .file,
-            text: normalizedURLs.map(\.path).joined(separator: "\n"),
-            imagePath: nil, imageFingerprint: nil, fileURLs: normalizedURLs, fileIsImage: supportsImage,
-            lastCopiedAt: Date(), sourceBundleID: sourceBundleID)
-        guard insert(item) else { return nil }
-        return item
     }
 
     @discardableResult
@@ -330,8 +290,7 @@ final class ClipboardStore {
             }
         }
         let entry = DeletedEntry(
-            item: item, stackID: stackMembership[item.id], imageBackup: backup,
-            fileBookmarks: fileBookmarks(for: item.id))
+            item: item, stackID: stackMembership[item.id], imageBackup: backup)
         let deleted = transaction {
             ClipboardSQLite.bindText(item.id.uuidString, to: stmt, at: 1)
             return stepAndReset(stmt) && sqlite3_changes(db) == 1 && deleteMembership(item.id)
@@ -359,13 +318,9 @@ final class ClipboardStore {
         }
         guard let entry = deletedEntry, let stmt = insertStmt else { return nil }
         let existing = item(id: entry.item.id)
-            ?? (!entry.item.fileURLs.isEmpty
-                ? fileItem(
-                    matching: entry.item.fileURLs,
-                    sourceBundleID: entry.item.sourceBundleID)
-                : entry.item.text.flatMap {
-                    textItem(matching: $0, sourceBundleID: entry.item.sourceBundleID)
-                })
+            ?? entry.item.text.flatMap {
+                textItem(matching: $0, sourceBundleID: entry.item.sourceBundleID)
+            }
             ?? entry.item.imageFingerprint.flatMap { image(matching: $0) }
         let restored = existing ?? entry.item
         let stackID = stackMembership[restored.id]
@@ -385,9 +340,6 @@ final class ClipboardStore {
         }
         guard transaction({
             if existing == nil, !bindAndInsert(stmt, restored) { return false }
-            if existing == nil, !entry.fileBookmarks.isEmpty,
-                !rememberFileBookmarks(entry.fileBookmarks, for: restored.id)
-            { return false }
             if let stackID, !writeMembership(restored.id, stackID: stackID) { return false }
             return true
         }) else {
@@ -449,9 +401,6 @@ final class ClipboardStore {
     }
 
     func imageURL(for item: ClipboardItem) -> URL? {
-        if item.fileIsImage, item.fileURLs.count == 1 {
-            return item.fileURLs[0]
-        }
         guard let path = item.imagePath else { return nil }
         return managedBlobURL(for: path)
     }
@@ -557,7 +506,6 @@ final class ClipboardStore {
         ClipboardSQLite.bindText(updated.id.uuidString, to: stmt, at: 3)
         ClipboardSQLite.bindText(updated.kind.rawValue, to: stmt, at: 4)
         ClipboardSQLite.bindInt64(Int64(updated.copyCount), to: stmt, at: 5)
-        ClipboardSQLite.bindInt(updated.fileIsImage ? 1 : 0, to: stmt, at: 8)
         if resetImageOCR {
             let forms = Self.searchForms(for: updated, imageOCRText: updated.imageOCR?.text)
             ClipboardSQLite.bindText(forms.full, to: stmt, at: 6)
@@ -612,13 +560,6 @@ final class ClipboardStore {
         ClipboardSQLite.bindText(forms.full, to: stmt, at: 14)
         ClipboardSQLite.bindText(forms.initials, to: stmt, at: 15)
         ClipboardSQLite.bindInt64(Int64(item.copyCount), to: stmt, at: 16)
-        if item.isFileBacked {
-            ClipboardSQLite.bindText(
-                ClipboardSQLite.encodedFileURLs(item.fileURLs), to: stmt, at: 17)
-        } else {
-            ClipboardSQLite.bindNull(to: stmt, at: 17)
-        }
-        ClipboardSQLite.bindInt(item.fileIsImage ? 1 : 0, to: stmt, at: 18)
         return stepAndReset(stmt)
     }
 
@@ -632,13 +573,6 @@ final class ClipboardStore {
 
     private func textItem(matching text: String, sourceBundleID: String?) -> ClipboardItem? {
         findItem(using: textByContentStmt, matching: text, sourceBundleID)
-    }
-
-    private func fileItem(
-        matching fileURLs: [URL], sourceBundleID: String?
-    ) -> ClipboardItem? {
-        guard let encodedURLs = ClipboardSQLite.encodedFileURLs(fileURLs) else { return nil }
-        return findItem(using: fileByContentStmt, matching: encodedURLs, sourceBundleID)
     }
 
     private func findItem(
@@ -668,8 +602,8 @@ final class ClipboardStore {
             INSERT INTO items(
               id, kind, text, image_path, created_at, source_app, image_fingerprint,
               custom_title, first_copied_at, ocr_text, ocr_status, ocr_version, ocr_attempts,
-              pinyin, pinyin_initials, copy_count, file_urls, file_is_image
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              pinyin, pinyin_initials, copy_count
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """
         )
         loadStmt = prepare(
@@ -677,12 +611,12 @@ final class ClipboardStore {
             \(ClipboardSQLite.itemSelectionWithRowID) ORDER BY created_at DESC, rowid DESC LIMIT ?
             """)
         refreshStmt = prepare(
-            "UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5, file_is_image = ?8 WHERE id = ?3")
+            "UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5 WHERE id = ?3")
         refreshImageOCRStmt = prepare(
             """
             UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5,
                              ocr_text = NULL, ocr_status = NULL, ocr_version = NULL,
-                             ocr_attempts = 0, pinyin = ?6, pinyin_initials = ?7, file_is_image = ?8
+                             ocr_attempts = 0, pinyin = ?6, pinyin_initials = ?7
             WHERE id = ?3
             """)
         deleteByIDStmt = prepare("DELETE FROM items WHERE id = ?")
@@ -700,12 +634,7 @@ final class ClipboardStore {
         textByContentStmt = prepare(
             """
             \(ClipboardSQLite.itemSelection) WHERE kind != 'image'
-              AND file_urls IS NULL AND text = ? COLLATE BINARY AND source_app IS ?
-            ORDER BY created_at DESC, rowid DESC LIMIT 1
-            """)
-        fileByContentStmt = prepare(
-            """
-            \(ClipboardSQLite.itemSelection) WHERE file_urls = ? AND source_app IS ?
+              AND text = ? COLLATE BINARY AND source_app IS ?
             ORDER BY created_at DESC, rowid DESC LIMIT 1
             """)
         itemByIDStmt = prepare(
@@ -736,7 +665,7 @@ final class ClipboardStore {
         [
             insertStmt, loadStmt, refreshStmt, refreshImageOCRStmt, deleteByIDStmt,
             staleImagesStmt, deleteStaleStmt, imageByFingerprintStmt, textByContentStmt,
-            fileByContentStmt, itemByIDStmt,
+            itemByIDStmt,
             insertStackStmt, upsertMembershipStmt, deleteMembershipStmt,
         ].forEach { sqlite3_finalize($0) }
         sqlite3_close_v2(db)

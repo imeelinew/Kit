@@ -100,13 +100,12 @@ extension ClipboardItem.Kind {
         case .link: "link"
         case .path: "point.topleft.down.to.point.bottomright.curvepath"
         case .image: "photo"
-        case .file: "doc"
         }
     }
 }
 
 enum ClipboardKindFilter: Equatable, CaseIterable {
-    case all, text, markdown, link, path, image, file
+    case all, text, markdown, link, path, image
 
     var title: LocalizedStringKey {
         LocalizedStringKey(kind?.typeLabel ?? "All Types")
@@ -124,7 +123,6 @@ enum ClipboardKindFilter: Equatable, CaseIterable {
         case .link: .link
         case .path: .path
         case .image: .image
-        case .file: .file
         }
     }
 }
@@ -310,19 +308,11 @@ final class PaletteViewModel {
         return ClipboardPreviewPayload.cached(for: item)
     }
 
-    func copyableFileCount(for item: ClipboardItem) -> Int? {
-        guard item.isFileBacked, let payload = currentPreview(for: item),
-            !payload.requiresFilePermission, !payload.details.fileAvailability.contains(.unavailable)
-        else { return nil }
-        return payload.availableFileCount
-    }
-
     func canCopy(_ item: ClipboardItem) -> Bool {
         if item.hasImagePreview,
             currentPreview(for: item)?.details.contentState == .notFound
         { return false }
-        guard let count = copyableFileCount(for: item) else { return true }
-        return count > 0
+        return true
     }
 
     var canPaste: Bool {
@@ -349,7 +339,7 @@ final class PaletteViewModel {
             if item.hasImagePreview {
                 actions.append(.shareImage(item))
             }
-            if item.hasImagePreview || item.kind == .file || item.kind == .path {
+            if item.hasImagePreview || item.kind == .path {
                 actions.append(.revealInFinder(item))
             }
             let currentStack = core.clipboardStore.stackID(for: item.id)
@@ -707,7 +697,7 @@ final class PaletteViewModel {
             perform(.pinToScreen(item))
         case .revealInFinder:
             guard searchReady, let item = actionTarget,
-                item.hasImagePreview || item.kind == .file || item.kind == .path else { return true }
+                item.hasImagePreview || item.kind == .path else { return true }
             perform(.revealInFinder(item))
         case .cycleStack(let delta):
             guard !isNamingStack else { return true }

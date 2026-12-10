@@ -21,12 +21,13 @@ enum ClipboardPreviewFont {
 struct TerminalTextPreview: View, Equatable {
     let layout: TerminalTextLayout
     var query = ""
+    var wrapsLines = false
 
     var body: some View {
         let text = layout.attributedText
         AttributedTextPreview(
             nsAttributed: query.isEmpty ? text : SearchHighlight.applying(to: text, query: query),
-            contentID: PreviewContentID(source: text.string, query: query), wrapsLines: false)
+            contentID: PreviewContentID(source: text.string, query: query), wrapsLines: wrapsLines)
     }
 }
 

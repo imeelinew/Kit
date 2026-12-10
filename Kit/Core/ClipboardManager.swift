@@ -113,17 +113,6 @@ final class ClipboardManager {
                 guard await self.store.addImage(
                     png, sourceBundleID: capture.sourceBundleID,
                     expectedGeneration: capture.generation) else { return }
-            case .files(let urls):
-                let supportsImage = await Task.detached(priority: .utility) {
-                    ClipboardStore.fileSupportsImagePreview(urls)
-                }.value
-                guard !Task.isCancelled else { return }
-                guard
-                    let item = self.store.addFiles(
-                        urls, sourceBundleID: capture.sourceBundleID,
-                        expectedGeneration: capture.generation, fileIsImage: supportsImage)
-                else { return }
-                self.store.rememberFileBookmarks(capture.fileBookmarks, for: item.id)
             }
             self.onItemCaptured?(snapshot.isUniversalClipboard)
         }
@@ -159,7 +148,6 @@ final class ClipboardManager {
             snapshot?.isUniversalClipboard = isRemote
             if let snapshot {
                 let waitingForImage = !imageTypes.isEmpty && snapshot.imageData == nil
-                    && snapshot.fileURLs.isEmpty
                 if !waitingForImage && !types.isEmpty { return snapshot }
             }
             guard ContinuousClock.now < deadline else { return snapshot }
@@ -178,34 +166,11 @@ final class ClipboardManager {
     ) -> PasteboardSnapshot? {
         guard !Task.isCancelled else { return nil }
         guard pasteboard.changeCount == changeCount else { return nil }
-        var fileURLs: [URL] = []
-        var fileBookmarks: [String: Data] = [:]
         let legacyFileURLsType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
         let types = pasteboard.types ?? []
-        // Object coercion can turn a path string into an NSURL, so require a file representation.
+        // Ignore Finder file copies completely; Kit does not track file entries.
         if types.contains(.fileURL) || types.contains(legacyFileURLsType) {
-            let originalURLs =
-                (pasteboard.readObjects(
-                    forClasses: [NSURL.self],
-                    options: [.urlReadingFileURLsOnly: true]
-                ) as? [NSURL]) ?? []
-            fileBookmarks = ClipboardFileAccess.capture(originalURLs)
-            fileURLs = originalURLs.map { $0 as URL }
-            if fileURLs.isEmpty,
-                let paths = pasteboard.propertyList(forType: legacyFileURLsType) as? [String]
-            {
-                let legacyURLs = paths.map { NSURL(fileURLWithPath: $0) }
-                fileBookmarks = ClipboardFileAccess.capture(legacyURLs)
-                fileURLs = legacyURLs.map { $0 as URL }
-            }
-            guard !fileURLs.isEmpty else { return nil }
-        }
-        if !fileURLs.isEmpty {
-            guard !Task.isCancelled, pasteboard.changeCount == changeCount else { return nil }
-            return PasteboardSnapshot(
-                text: nil, imageData: nil, imageIsPNG: false, fileURLs: fileURLs,
-                sourceBundleID: sourceBundleID, generation: generation,
-                fileBookmarks: fileBookmarks)
+            return nil
         }
 
         let text = pasteboard.string(forType: .string)
@@ -231,7 +196,7 @@ final class ClipboardManager {
         }
         guard !Task.isCancelled, pasteboard.changeCount == changeCount else { return nil }
         return PasteboardSnapshot(
-            text: text, imageData: imageData, imageIsPNG: imageIsPNG, fileURLs: fileURLs,
+            text: text, imageData: imageData, imageIsPNG: imageIsPNG,
             sourceBundleID: sourceBundleID, generation: generation)
     }
 }

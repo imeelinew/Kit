@@ -12,20 +12,19 @@ enum ClipboardSQLite {
         clipboardDatabaseLogger.error("\(operation, privacy: .public) failed: \(detail, privacy: .public)")
     }
 
-    static let imageBackedPredicate =
-        "((kind = 'image' AND image_path IS NOT NULL) OR (kind = 'file' AND file_is_image = 1 AND file_urls IS NOT NULL))"
+    static let imageBackedPredicate = "(kind = 'image' AND image_path IS NOT NULL)"
 
     static let itemSelection = """
         SELECT id, kind, text, image_path, created_at, source_app,
                image_fingerprint, custom_title, first_copied_at,
-               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count, file_urls, file_is_image
+               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count
         FROM items
         """
 
     static let itemSelectionWithRowID = """
         SELECT id, kind, text, image_path, created_at, source_app,
                image_fingerprint, custom_title, first_copied_at,
-               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count, file_urls, file_is_image, rowid
+               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count, rowid
         FROM items
         """
 
@@ -101,9 +100,6 @@ enum ClipboardSQLite {
             let storedKind = ClipboardItem.Kind(rawValue: kindString)
         else { return nil }
         let imagePath = columnString(stmt, 3)
-        guard let fileURLs = decodeFileURLs(
-            columnString(stmt, 14), kind: storedKind, imagePath: imagePath)
-        else { return nil }
         let imageOCR: ClipboardImageOCR?
         if let status = columnString(stmt, 10).flatMap(ClipboardImageOCR.Status.init(rawValue:)) {
             imageOCR = ClipboardImageOCR(
@@ -116,37 +112,11 @@ enum ClipboardSQLite {
         return ClipboardItem(
             id: id, kind: storedKind, text: columnString(stmt, 2), imagePath: imagePath,
             imageFingerprint: columnString(stmt, 6),
-            fileURLs: fileURLs, fileIsImage: sqlite3_column_int(stmt, 15) != 0,
             lastCopiedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
             sourceBundleID: columnString(stmt, 5), customTitle: columnString(stmt, 7),
             firstCopiedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8)),
             copyCount: Int(sqlite3_column_int64(stmt, 13)),
             imageOCR: imageOCR)
-    }
-
-    static func encodedFileURLs(_ urls: [URL]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: urls.map(\.absoluteString)) else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private static func decodeFileURLs(
-        _ raw: String?, kind: ClipboardItem.Kind, imagePath: String?
-    ) -> [URL]? {
-        guard let raw else { return kind == .file ? nil : [] }
-        guard let data = raw.data(using: .utf8),
-            let values = (try? JSONSerialization.jsonObject(with: data)) as? [String]
-        else { return nil }
-        var urls: [URL] = []
-        urls.reserveCapacity(values.count)
-        for value in values {
-            guard let url = URL(string: value), url.isFileURL else { return nil }
-            urls.append(url.standardizedFileURL)
-        }
-        if kind == .file { return urls.isEmpty ? nil : urls }
-        if kind == .image, imagePath == nil { return urls.count == 1 ? urls : nil }
-        return urls.isEmpty ? urls : nil
     }
 
     static func columnString(_ stmt: OpaquePointer?, _ index: Int32) -> String? {
@@ -161,7 +131,7 @@ extension ClipboardSQLite {
         let database: OpaquePointer
 
         private static var currentUserVersion: Int32 {
-            Int32(310 + ClipboardImageTextRecognition.version)
+            Int32(320 + ClipboardImageTextRecognition.version)
         }
 
         func prepare() -> Bool {
@@ -178,19 +148,14 @@ extension ClipboardSQLite {
                 }
                 let definitions = [
                     ("first_copied_at", "REAL"), ("copy_count", "INTEGER NOT NULL DEFAULT 1"),
-                    ("file_urls", "TEXT"), ("file_bookmarks", "BLOB"), ("file_signature", "TEXT"),
-                    ("file_is_image", "INTEGER NOT NULL DEFAULT 0"),
                     ("ocr_text", "TEXT"), ("ocr_status", "TEXT"), ("ocr_version", "INTEGER"),
                     ("ocr_attempts", "INTEGER NOT NULL DEFAULT 0"),
                 ]
                 for (name, type) in definitions where !tableInfo.columns.contains(name) {
                     guard execute("ALTER TABLE items ADD COLUMN \(name) \(type)") else { return false }
                 }
-                // Preserve copy history and searchable text while upgrading legacy rows
                 guard execute("""
                     UPDATE items SET first_copied_at = created_at WHERE first_copied_at IS NULL;
-                    UPDATE items SET file_is_image = 1, kind = 'file'
-                    WHERE kind = 'image' AND file_urls IS NOT NULL AND image_path IS NULL;
                     UPDATE items SET ocr_status = NULL, ocr_version = NULL, ocr_attempts = 0
                     WHERE \(ClipboardSQLite.imageBackedPredicate)
                       AND ocr_version IS NOT NULL
@@ -204,7 +169,6 @@ extension ClipboardSQLite {
                 }
 
                 guard execute(Self.coreIndexes),
-                    execute(Self.fileURLsSchema),
                     execute(Self.searchSchema),
                     execute(Self.imageSearchSchema)
                 else { return false }
@@ -316,23 +280,17 @@ extension ClipboardSQLite {
                   ocr_text TEXT,
                   ocr_status TEXT,
                   ocr_version INTEGER,
-                  ocr_attempts INTEGER NOT NULL DEFAULT 0,
-                  file_urls TEXT,
-                  file_bookmarks BLOB,
-                  file_signature TEXT,
-                  file_is_image INTEGER NOT NULL DEFAULT 0
+                  ocr_attempts INTEGER NOT NULL DEFAULT 0
                 );
                 INSERT INTO items_migrated(
                   seq, id, kind, text, image_path, created_at, source_app, image_fingerprint,
                   custom_title, first_copied_at, copy_count, pinyin, pinyin_initials,
-                  ocr_text, ocr_status, ocr_version, ocr_attempts,
-                  file_urls, file_bookmarks, file_signature, file_is_image
+                  ocr_text, ocr_status, ocr_version, ocr_attempts
                 )
                 SELECT
                   rowid, id, kind, text, image_path, created_at, source_app, image_fingerprint,
                   custom_title, first_copied_at, copy_count, pinyin, pinyin_initials,
-                  ocr_text, ocr_status, ocr_version, ocr_attempts,
-                  file_urls, file_bookmarks, file_signature, file_is_image
+                  ocr_text, ocr_status, ocr_version, ocr_attempts
                 FROM items;
                 DROP TABLE items;
                 ALTER TABLE items_migrated RENAME TO items;
@@ -363,11 +321,7 @@ extension ClipboardSQLite {
               ocr_text TEXT,
               ocr_status TEXT,
               ocr_version INTEGER,
-              ocr_attempts INTEGER NOT NULL DEFAULT 0,
-              file_urls TEXT,
-              file_bookmarks BLOB,
-              file_signature TEXT,
-              file_is_image INTEGER NOT NULL DEFAULT 0
+              ocr_attempts INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS stacks(
               id TEXT NOT NULL UNIQUE,
@@ -398,14 +352,10 @@ extension ClipboardSQLite {
               ON items(image_fingerprint) WHERE image_fingerprint IS NOT NULL;
             CREATE INDEX IF NOT EXISTS items_image_path
               ON items(image_path) WHERE image_path IS NOT NULL;
-            """
-
-        private static let fileURLsSchema = """
             CREATE INDEX IF NOT EXISTS items_text_source
               ON items(text, source_app)
-              WHERE text IS NOT NULL AND kind != 'image' AND file_urls IS NULL;
-            CREATE INDEX IF NOT EXISTS items_file_source
-              ON items(file_urls, source_app) WHERE file_urls IS NOT NULL;
+              WHERE text IS NOT NULL AND kind != 'image';
+            DROP INDEX IF EXISTS items_file_source;
             DROP INDEX IF EXISTS items_owned_image;
             """
 

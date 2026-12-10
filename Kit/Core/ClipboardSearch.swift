@@ -173,12 +173,11 @@ enum ClipboardSearch {
         sqlite3_progress_handler(reader.db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
 
         let predicate = textPredicate(query: query, includesImageText: includesImageText)
-        let validatesFileImageText = !includesImageText && !query.isEmpty
         let sql = """
             SELECT i.id, i.kind, i.text, i.image_path, i.created_at, i.source_app,
                    i.image_fingerprint, i.custom_title, i.first_copied_at,
                    i.ocr_text, i.ocr_status, i.ocr_version, i.ocr_attempts, i.copy_count,
-                   i.file_urls, i.file_is_image, i.rowid
+                   i.rowid
             FROM items i
             \(stackID == nil ? "" : "JOIN stack_items si ON si.item_id = i.id")
             WHERE \(predicate.sql)\(kind == nil ? "" : " AND i.kind = ?")\(stackID == nil ? "" : " AND si.stack_id = ?")\(cursor == nil ? "" : " AND (i.created_at < ? OR (i.created_at = ? AND i.rowid < ?))")
@@ -211,23 +210,18 @@ enum ClipboardSearch {
             ClipboardSQLite.bindInt64(cursor.rowID, to: statement, at: parameter + 2)
             parameter += 3
         }
-        // OCR pinyin shares this index with paths, so disabled OCR needs candidate validation
-        // Apply the page limit after validation to avoid truncating later genuine matches
-        ClipboardSQLite.bindInt64(validatesFileImageText ? -1 : Int64(limit + 1), to: statement, at: parameter)
+        ClipboardSQLite.bindInt64(Int64(limit + 1), to: statement, at: parameter)
 
         var results: [(item: ClipboardItem, cursor: ClipboardSearchCursor)] = []
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
             if Task.isCancelled { return nil }
-            if let item = ClipboardSQLite.row(statement),
-                !validatesFileImageText || !item.fileIsImage
-                    || item.matches(query, includeImageText: false)
-            {
+            if let item = ClipboardSQLite.row(statement) {
                 results.append((
                     item: item,
                     cursor: ClipboardSearchCursor(
                         lastCopiedAt: item.lastCopiedAt,
-                        rowID: sqlite3_column_int64(statement, 16))))
+                        rowID: sqlite3_column_int64(statement, 14))))
                 if results.count > limit { break }
             }
             status = sqlite3_step(statement)

@@ -6,24 +6,20 @@ struct PasteboardSnapshot: Sendable {
     let text: String?
     let imageData: Data?
     let imageIsPNG: Bool
-    let fileURLs: [URL]
     let sourceBundleID: String?
     let generation: UInt64
     var isUniversalClipboard = false
-    var fileBookmarks: [String: Data] = [:]
 }
 
 enum CapturedClipboardContent: Sendable, Equatable {
     case text(String)
     case image(Data)
-    case files([URL])
 }
 
 struct ClipboardCapture: Sendable, Equatable {
     let content: CapturedClipboardContent
     let sourceBundleID: String?
     let generation: UInt64
-    var fileBookmarks: [String: Data] = [:]
 }
 
 /// Serial normalization boundary for pasteboard snapshots. Conversion order now matches observed
@@ -32,14 +28,6 @@ actor ClipboardCapturePipeline {
     static let maxTextBytes = 8 * 1024 * 1024
 
     func process(_ snapshot: PasteboardSnapshot) -> ClipboardCapture? {
-        if !snapshot.fileURLs.isEmpty {
-            guard snapshot.fileURLs.allSatisfy(\.isFileURL) else { return nil }
-            return ClipboardCapture(
-                content: .files(snapshot.fileURLs.map(\.standardizedFileURL)),
-                sourceBundleID: snapshot.sourceBundleID, generation: snapshot.generation,
-                fileBookmarks: snapshot.fileBookmarks)
-        }
-
         if let data = snapshot.imageData,
             let png = snapshot.imageIsPNG ? data : Self.normalizedImageData(data)
         {

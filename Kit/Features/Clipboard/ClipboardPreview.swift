@@ -18,30 +18,18 @@ struct ClipboardQuickLookContent: View {
             case .text, .path, .link, .markdown:
                 let source = item.text ?? ""
                 if let terminalText = payload?.terminalText {
-                    TerminalTextPreview(layout: terminalText, query: query).equatable()
+                    TerminalTextPreview(layout: terminalText, query: query, wrapsLines: true).equatable()
                 } else if item.kind == .markdown, settings.renderMarkdown {
                     MarkdownPreview(source: source, query: query).equatable()
                 } else {
                     ClipboardTextPreview(text: source, query: query).equatable()
-                }
-            case .file:
-                if let state = payload?.details.contentState, state == .ready {
-                    if item.fileURLs.count == 1 {
-                        ClipboardFilePreview(url: item.fileURLs[0])
-                    } else {
-                        ClipboardFileCollectionPreview(
-                            urls: item.fileURLs, availability: payload?.details.fileAvailability ?? [])
-                    }
-                } else {
-                    ClipboardUnavailablePreview(
-                        symbol: "doc", state: payload?.details.contentState ?? .loading)
                 }
             case .image:
                 EmptyView()
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: item.id) {
             let loaded = await ClipboardPreviewPayload.load(
                 for: item, imageURL: store.imageURL(for: item), store: store)
@@ -96,31 +84,10 @@ struct ClipboardPreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: vm.isPreviewActive ? loadID : nil) {
             guard vm.isPreviewActive, let item else { return }
-            while !Task.isCancelled {
-                let payload = await ClipboardPreviewPayload.load(
-                    for: item, imageURL: store.imageURL(for: item), store: store)
-                guard !Task.isCancelled else { return }
-                vm.acceptPreview(payload)
-                guard item.isFileBacked else { return }
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    let changed = await Task.detached(priority: .utility) {
-                        var changed = false
-                        for url in item.fileURLs {
-                            changed = ImageThumbnail.refreshFile(at: url) || changed
-                        }
-                        return changed
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    if changed || !payload.matches(item) {
-                        if changed {
-                            NotificationCenter.default.post(
-                                name: ImageThumbnail.fileDidChange, object: nil)
-                        }
-                        break
-                    }
-                }
-            }
+            let payload = await ClipboardPreviewPayload.load(
+                for: item, imageURL: store.imageURL(for: item), store: store)
+            guard !Task.isCancelled else { return }
+            vm.acceptPreview(payload)
         }
         .task(id: imageHighlightURL.map {
             HighlightLoadID(url: $0, version: ImageThumbnail.fileVersion(for: $0))
@@ -181,18 +148,6 @@ struct ClipboardPreview: View {
             switch item.kind {
             case .text, .path, .link, .markdown:
                 textContent(for: item, payload: payload)
-            case .file:
-                if let state = payload?.details.contentState, state == .ready {
-                    if item.fileURLs.count == 1 {
-                        ClipboardFilePreview(url: item.fileURLs[0])
-                    } else {
-                        ClipboardFileCollectionPreview(
-                            urls: item.fileURLs, availability: payload?.details.fileAvailability ?? [])
-                    }
-                } else {
-                    ClipboardUnavailablePreview(
-                        symbol: "doc", state: payload?.details.contentState ?? .loading)
-                }
             case .image:
                 EmptyView()
             }
@@ -240,111 +195,6 @@ private struct ClipboardUnavailablePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .id(state)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct ClipboardFilePreview: View {
-    let url: URL
-
-    var body: some View {
-        VStack(spacing: Theme.Spacing.lg) {
-            ClipboardFileIcon(url: url, size: 72)
-            Text(url.lastPathComponent)
-                .font(.system(size: 13, weight: .medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .truncationMode(.middle)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Theme.Spacing.xl)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct ClipboardFileCollectionPreview: View {
-    let urls: [URL]
-    let availability: [ClipboardFileAccess.Availability]
-    @Environment(\.locale) private var locale
-
-    private var availableCount: Int? {
-        guard availability.count == urls.count, !availability.contains(.needsPermission) else { return nil }
-        return availability.filter { $0 == .available }.count
-    }
-
-    private var height: CGFloat {
-        min(320, CGFloat(urls.count) * 50)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            if let count = availableCount, count < urls.count {
-                Text(String(
-                    format: AppLocalization.string("%@ Files, %@ Available", locale: locale),
-                    urls.count.formatted(.number.locale(locale)), count.formatted(.number.locale(locale))))
-                    .font(.system(size: 13, weight: .medium))
-            }
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
-                        HStack(spacing: Theme.Spacing.md) {
-                            ClipboardFileIcon(url: url, size: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(url.lastPathComponent)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(availability.indices.contains(index) && availability[index] == .missing
-                                    ? AppLocalization.string("File Not Found", locale: locale) : url.path)
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, Theme.Spacing.sm)
-                        .frame(height: 50)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                .background(DisableScrollBounce().allowsHitTesting(false))
-            }
-            .frame(minHeight: 0, idealHeight: height, maxHeight: height)
-            .background(Color.primary.opacity(0.025))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        }
-    }
-}
-
-private struct ClipboardFileIcon: View {
-    let url: URL
-    let size: CGFloat
-
-    @State private var image: NSImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            } else {
-                Image(systemName: url.hasDirectoryPath ? "folder" : "doc")
-                    .resizable()
-                    .symbolRenderingMode(.hierarchical)
-                    .aspectRatio(contentMode: .fit)
-                    .foregroundStyle(.secondary)
-                    .padding(size / 7)
-            }
-        }
-        .frame(width: size, height: size)
-        .task(id: "\(url.absoluteString)#\(ImageThumbnail.fileVersion(for: url))") {
-            let version = ImageThumbnail.fileVersion(for: url)
-            image = nil
-            let loaded = await IconCache.loadAsync(forFile: url.path, version: version, size: max(size, 48))
-            guard !Task.isCancelled, version == ImageThumbnail.fileVersion(for: url) else { return }
-            image = loaded
-        }
     }
 }
 
@@ -751,7 +601,6 @@ private struct ClipboardInfoSection: View {
         {
             rows.append(InfoRow(label: "Stack", value: stack.displayName(locale: locale)))
         }
-        let filePathRow = InfoRow(label: "Path", value: item.fileURLs.map(\.path).joined(separator: ", "))
         let sizeRow = InfoRow(label: "Size", value: details.fileBytes.map {
             Int64($0).formatted(.byteCount(style: .file).locale(locale))
         } ?? "—")
@@ -764,23 +613,11 @@ private struct ClipboardInfoSection: View {
                 $0.formatted(.number.locale(locale))
             } ?? "—"))
         case .image:
-            if item.isFileBacked { rows.append(filePathRow) }
             if details.contentState == .loading || details.pixelSize != nil {
                 rows.append(InfoRow(label: "Dimensions", value: details.pixelSize.map {
                     "\(Int($0.width))×\(Int($0.height))"
                 } ?? "—"))
             }
-            if details.contentState == .loading || details.fileBytes != nil { rows.append(sizeRow) }
-        case .file:
-            if item.fileIsImage, details.contentState == .loading || details.pixelSize != nil {
-                rows.append(InfoRow(label: "Dimensions", value: details.pixelSize.map {
-                    "\(Int($0.width))×\(Int($0.height))"
-                } ?? "—"))
-            }
-            if item.fileURLs.count > 1 {
-                rows.append(InfoRow(label: "Count", value: item.fileURLs.count.formatted(.number.locale(locale))))
-            }
-            rows.append(filePathRow)
             if details.contentState == .loading || details.fileBytes != nil { rows.append(sizeRow) }
         }
         Self.timestampFormatter.locale = locale

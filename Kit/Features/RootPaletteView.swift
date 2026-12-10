@@ -236,7 +236,7 @@ struct RootPaletteView: View {
                 leading: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(vm.stackFilter == nil ? Color.primary : Color.secondary)
+                        .foregroundStyle(Color.primary)
                 },
                 onTap: { vm.selectStackTab(nil) },
                 onRightClick: nil
@@ -251,7 +251,7 @@ struct RootPaletteView: View {
                         text: $vm.stackNameDraft,
                         selectAllOnMount: true
                     )
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(.identity)
                 } else {
                     StackTabPill(
                         title: stack.displayName(locale: settings.language.locale),
@@ -272,23 +272,14 @@ struct RootPaletteView: View {
                 }
             }
 
-            // Inline creation pill or `+` button
-            if vm.stackNameEdit == .create {
-                InlineStackNamePill(
-                    color: ClipboardStackColor.defaultColor(for: store.stacks.count),
-                    isFavorites: false,
-                    text: $vm.stackNameDraft,
-                    selectAllOnMount: false
-                )
-                .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .opacity.combined(with: .scale(scale: 0.86, anchor: .leading)),
-                    removal: .opacity.combined(with: .scale(scale: 0.90, anchor: .leading))))
-            } else {
-                AddStackButton {
-                    vm.beginInlineStackCreate()
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
-            }
+            // Unified single-identity slot: morphs cleanly between `+` and the Liquid Glass creation pill
+            // without leaving a detached outgoing glass capsule on cancel.
+            NewStackSlot(
+                isCreating: vm.stackNameEdit == .create,
+                color: ClipboardStackColor.defaultColor(for: store.stacks.count),
+                text: $vm.stackNameDraft,
+                onBeginCreate: { vm.beginInlineStackCreate() }
+            )
         }
     }
 }
@@ -310,7 +301,7 @@ private struct StackTabPill<Leading: View>: View {
                 leading()
                 Text(title)
                     .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.75))
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .overlay(alignment: .topTrailing) {
                         if hasUnread {
@@ -514,22 +505,47 @@ private struct InlineStackTextField: NSViewRepresentable {
     }
 }
 
-private struct AddStackButton: View {
-    let action: () -> Void
+private struct NewStackSlot: View {
+    let isCreating: Bool
+    let color: ClipboardStackColor
+    @Binding var text: String
+    let onBeginCreate: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "plus")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(hovered ? Color.primary : Color.secondary)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
-                .contentShape(Circle())
+        HStack(spacing: isCreating ? 6 : 0) {
+            if isCreating {
+                Circle()
+                    .fill(color.swiftUIColor)
+                    .frame(width: 8.5, height: 8.5)
+                    .transition(.identity)
+                InlineStackTextField(text: $text, selectAllOnMount: false)
+                    .frame(width: 112, height: 20)
+                    .transition(.identity)
+            } else {
+                Button(action: onBeginCreate) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(hovered ? Color.primary : Color.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+                .accessibilityLabel(Text("New Stack"))
+                .transition(.identity)
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel(Text("New Stack"))
+        .padding(.horizontal, isCreating ? 12 : 1)
+        .frame(height: 30)
+        .glassEffect(isCreating ? .regular.interactive() : .identity, in: Capsule())
+        .contentShape(Capsule())
+        .background(AnchorResolver { view in
+            if isCreating {
+                (view.window as? PalettePanel)?.registerStackNamePillView(view)
+            }
+        })
     }
 }
 
@@ -651,7 +667,10 @@ private struct CardQuickLookHost: NSViewRepresentable {
                     .environment(\.locale, settings.language.locale)
                 )
             } else {
-                popoverSize = NSSize(width: min(500, maxWidth), height: min(380, roomAbove))
+                let width = min(540, maxWidth)
+                let height = Self.textQuickLookHeight(
+                    for: item, width: width, maxHeight: min(420, roomAbove))
+                popoverSize = NSSize(width: width, height: height)
                 root = AnyView(
                     ClipboardQuickLookContent(
                         item: item, query: query, vm: vm, store: store, settings: settings
@@ -712,6 +731,26 @@ private struct CardQuickLookHost: NSViewRepresentable {
             if let window = hostView?.window, window.isVisible {
                 window.makeKey()
             }
+        }
+
+        private static func textQuickLookHeight(
+            for item: ClipboardItem, width: CGFloat, maxHeight: CGFloat
+        ) -> CGFloat {
+            let source = item.text ?? ""
+            guard !source.isEmpty else { return min(120, maxHeight) }
+            guard source.count <= 4_000 else { return maxHeight }
+            let fontSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+            let font = ClipboardPreviewFont.regular(ofSize: fontSize)
+            let style = NSMutableParagraphStyle()
+            style.minimumLineHeight = TerminalTextLayout.lineHeight(for: font)
+            let measureWidth = max(120, width - 32 - PreviewTextView.trailingGutter)
+            let rect = NSString(string: source).boundingRect(
+                with: NSSize(width: measureWidth, height: maxHeight),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font, .paragraphStyle: style]
+            )
+            let verticalPadding: CGFloat = item.kind == .markdown ? 64 : 44
+            return min(maxHeight, max(96, ceil(rect.height) + verticalPadding))
         }
 
         private static func imagePixelSize(at url: URL) -> CGSize? {

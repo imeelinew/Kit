@@ -169,18 +169,10 @@ enum PaletteNativeMenu {
             let canCopy = vm.canCopy(item)
             let canPaste = vm.canPaste && canCopy
             let pasteIcon = Self.pasteTargetIcon(vm.pasteTarget)
-            let partialCount = vm.copyableFileCount(for: item).flatMap { count in
-                count > 0 && count < item.fileURLs.count ? count : nil
-            }
 
             let pasteTitle: String
             let isVerbatimPaste: Bool
-            if let count = partialCount {
-                pasteTitle = String(
-                    format: AppLocalization.string("Paste %@ Available Files", locale: locale),
-                    count.formatted(.number.locale(locale)))
-                isVerbatimPaste = true
-            } else if let target = vm.pasteTarget {
+            if let target = vm.pasteTarget {
                 pasteTitle = String(
                     format: AppLocalization.string("Paste to %@", locale: locale), target.name)
                 isVerbatimPaste = true
@@ -204,19 +196,8 @@ enum PaletteNativeMenu {
                 core.pasteKeepingWindowOpen(item)
             })
 
-            let copyTitle: String
-            let isVerbatimCopy: Bool
-            if let count = partialCount {
-                copyTitle = String(
-                    format: AppLocalization.string("Copy %@ Available Files", locale: locale),
-                    count.formatted(.number.locale(locale)))
-                isVerbatimCopy = true
-            } else {
-                copyTitle = "Copy to Clipboard"
-                isVerbatimCopy = false
-            }
             menu.addItem(makeItem(
-                title: copyTitle, verbatim: isVerbatimCopy,
+                title: "Copy to Clipboard",
                 enabled: canCopy,
                 image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
             ) {
@@ -249,7 +230,7 @@ enum PaletteNativeMenu {
                     core.shareImage(item)
                 })
             }
-            if item.hasImagePreview || item.kind == .file || item.kind == .path {
+            if item.hasImagePreview || item.kind == .path {
                 menu.addItem(makeItem(
                     title: "Show in Finder",
                     image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
@@ -332,8 +313,14 @@ enum PaletteNativeMenu {
             }
         }
 
+        // macOS Tahoe Liquid Glass menus have taller rows and glass chrome than legacy NSMenu.size reports.
+        let nonSeparatorCount = menu.items.filter { !$0.isSeparatorItem }.count
+        let separatorCount = menu.items.count - nonSeparatorCount
+        let estimatedHeight = max(
+            menu.size.height + 90,
+            CGFloat(nonSeparatorCount) * 34 + CGFloat(separatorCount) * 14 + 36)
         let adjustedAnchor = unclampedAboveScreenBottom(
-            anchorPoint, menuHeight: menu.size.height, in: contentView, panel: panel)
+            anchorPoint, menuHeight: estimatedHeight, in: contentView, panel: panel)
 
         core.performWithNativeMenu {
             _ = withExtendedLifetime(retainedTargets) {
@@ -354,8 +341,10 @@ enum PaletteNativeMenu {
         guard menuHeight > 0 else { return point }
         let inWindow = view.convert(point, to: nil)
         let inScreen = panel.convertPoint(toScreen: inWindow)
-        let screenMinY = (panel.screen ?? NSScreen.main)?.frame.minY ?? 0
-        let requiredTopY = screenMinY + menuHeight + 16
+        let screen = panel.screen ?? NSScreen.main
+        let screenMinY = screen?.frame.minY ?? 0
+        let screenMaxY = (screen?.visibleFrame.maxY ?? (screenMinY + 900)) - 16
+        let requiredTopY = min(screenMaxY, screenMinY + menuHeight + 24)
         guard inScreen.y < requiredTopY else { return point }
         let raisedScreen = NSPoint(x: inScreen.x, y: requiredTopY)
         let raisedWindow = panel.convertPoint(fromScreen: raisedScreen)

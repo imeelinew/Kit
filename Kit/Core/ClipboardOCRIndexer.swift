@@ -32,40 +32,11 @@ extension ClipboardStore {
     @discardableResult
     func clearImageTextIndex() -> Bool {
         guard transaction({
-            guard let select = prepare("""
-                SELECT id, text FROM items
-                WHERE \(ClipboardSQLite.imageBackedPredicate) AND ocr_text IS NOT NULL
-                  AND file_urls IS NOT NULL
-                """)
-            else { return false }
-            defer { sqlite3_finalize(select) }
-            var rows: [(id: String, text: String)] = []
-            var status = sqlite3_step(select)
-            while status == SQLITE_ROW {
-                guard let id = ClipboardSQLite.columnString(select, 0) else { return false }
-                rows.append((id, ClipboardSQLite.columnString(select, 1) ?? ""))
-                status = sqlite3_step(select)
-            }
-            guard status == SQLITE_DONE, let update = prepare("""
-                UPDATE items SET ocr_text = NULL, ocr_status = 'complete',
-                                 ocr_version = \(ClipboardImageTextRecognition.version),
-                                 pinyin = ?, pinyin_initials = ? WHERE id = ?
-                """)
-            else { return false }
-            defer { sqlite3_finalize(update) }
-            for row in rows {
-                let forms = Pinyin.searchForms(for: row.text)
-                ClipboardSQLite.bindText(forms.full.isEmpty ? nil : forms.full, to: update, at: 1)
-                ClipboardSQLite.bindText(forms.initials.isEmpty ? nil : forms.initials, to: update, at: 2)
-                ClipboardSQLite.bindText(row.id, to: update, at: 3)
-                guard stepAndReset(update) else { return false }
-            }
-            return ClipboardSQLite.execute("""
+            ClipboardSQLite.execute("""
                 UPDATE items SET ocr_text = NULL, ocr_status = 'complete',
                                  ocr_version = \(ClipboardImageTextRecognition.version),
                                  pinyin = NULL, pinyin_initials = NULL
                 WHERE \(ClipboardSQLite.imageBackedPredicate) AND ocr_text IS NOT NULL
-                  AND file_urls IS NULL
                 """, in: db)
         }) else { return false }
         imageTextSearchGeneration &+= 1
@@ -85,8 +56,7 @@ extension ClipboardStore {
         // Update the resident overlay and undo snapshot before publishing a search revision.
         if let entry = deletedEntry {
             deletedEntry = DeletedEntry(
-                item: cleared(entry.item), stackID: entry.stackID, imageBackup: entry.imageBackup,
-                fileBookmarks: entry.fileBookmarks)
+                item: cleared(entry.item), stackID: entry.stackID, imageBackup: entry.imageBackup)
         }
         items = items.map(cleared)
         refreshImageTextIndexState()
@@ -186,46 +156,14 @@ extension ClipboardStore {
                 self?.refreshImageTextIndexState()
                 if Task.isCancelled || completedRebuild { self?.startImageOCRWorkerIfNeeded() }
             }
-            while !Task.isCancelled, var item = self?.nextImageOCRItem() {
+            while !Task.isCancelled, let item = self?.nextImageOCRItem() {
                 guard let generation = self?.captureGeneration else { return }
                 let result: ClipboardImageOCRResult
-                var sourceSignature: String?
-                var access: FileAccessLease?
                 if let url = self?.imageURL(for: item) {
-                    if item.isFileBacked {
-                        let bookmarks = self?.fileBookmarks(for: item.id) ?? [:]
-                        let source = item
-                        let snapshot = await Task.detached(priority: .utility) {
-                            let prepared = ClipboardFileReference.prepare(
-                                urls: source.fileURLs, bookmarks: bookmarks, refreshCredentials: false)
-                            return (prepared.lease, ImageThumbnail.sourceSignature(for: url))
-                        }.value
-                        guard !Task.isCancelled, self?.captureGeneration == generation else { return }
-                        access = snapshot.0
-                        sourceSignature = snapshot.1
-                        self?.reconcileFileSource(item, signature: snapshot.1)
-                        guard let current = self?.loadItem(id: item.id), self?.hasSameOCRSource(current, as: item) == true
-                        else { continue }
-                        item = current
-                    }
-                    if !item.isFileBacked || access != nil {
-                        result = await recognize(url)
-                    } else { result = .failed }
-                    if let sourceSignature {
-                        let currentSignature = await Task.detached(priority: .utility) {
-                            ImageThumbnail.sourceSignature(for: url)
-                        }.value
-                        guard !Task.isCancelled else { return }
-                        if currentSignature != sourceSignature {
-                            self?.reconcileFileSource(item, signature: currentSignature)
-                            try? await Task.sleep(for: .milliseconds(25))
-                            continue
-                        }
-                    }
+                    result = await recognize(url)
                 } else {
                     result = .failed
                 }
-                defer { withExtendedLifetime(access) {} }
                 guard !Task.isCancelled else { return }
                 let recognizedItem = item
                 let metadata = await Task.detached(priority: .utility) {
@@ -248,15 +186,13 @@ extension ClipboardStore {
                         Self.searchForms(for: recognizedItem, imageOCRText: text))
                 }.value
                 guard !Task.isCancelled else { return }
-                if self?.saveImageOCR(metadata.0, forms: metadata.1, for: item,
-                                      generation: generation, sourceSignature: sourceSignature) != true {
+                if self?.saveImageOCR(metadata.0, forms: metadata.1, for: item, generation: generation) != true {
                     guard let self, let current = self.item(id: item.id) else { continue }
                     guard self.hasSameOCRSource(current, as: item) else { continue }
                     // Retry a transient database lock once, without running recognition again.
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled else { return }
-                    guard self.saveImageOCR(metadata.0, forms: metadata.1, for: item,
-                                           generation: generation, sourceSignature: sourceSignature) == true
+                    guard self.saveImageOCR(metadata.0, forms: metadata.1, for: item, generation: generation) == true
                     else {
                         guard let current = self.item(id: item.id) else { continue }
                         guard self.hasSameOCRSource(current, as: item) else { continue }
@@ -273,15 +209,14 @@ extension ClipboardStore {
 
     private func saveImageOCR(
         _ metadata: ClipboardImageOCR, forms: Pinyin.SearchForms,
-        for item: ClipboardItem, generation: UInt64, sourceSignature: String? = nil
+        for item: ClipboardItem, generation: UInt64
     ) -> Bool {
         guard generation == captureGeneration, let stmt = prepare("""
             UPDATE items SET ocr_text = ?, ocr_status = ?, ocr_version = ?, ocr_attempts = ?,
                              pinyin = ?, pinyin_initials = ?
             WHERE id = ? AND \(ClipboardSQLite.imageBackedPredicate)
               AND created_at = ? AND copy_count = ?
-              AND image_path IS ? AND image_fingerprint IS ? AND file_urls IS ?
-              AND file_signature IS ?
+              AND image_path IS ? AND image_fingerprint IS ?
             """)
         else { return false }
         defer { sqlite3_finalize(stmt) }
@@ -296,10 +231,6 @@ extension ClipboardStore {
         ClipboardSQLite.bindInt64(Int64(item.copyCount), to: stmt, at: 9)
         ClipboardSQLite.bindText(item.imagePath, to: stmt, at: 10)
         ClipboardSQLite.bindText(item.imageFingerprint, to: stmt, at: 11)
-        ClipboardSQLite.bindText(
-            item.isFileBacked ? ClipboardSQLite.encodedFileURLs(item.fileURLs) : nil,
-            to: stmt, at: 12)
-        ClipboardSQLite.bindText(sourceSignature, to: stmt, at: 13)
         guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else { return false }
         if let index = items.firstIndex(where: { $0.id == item.id }),
             let updated = loadItem(id: item.id)
@@ -319,11 +250,10 @@ extension ClipboardStore {
             && current.copyCount == captured.copyCount
             && current.imagePath == captured.imagePath
             && current.imageFingerprint == captured.imageFingerprint
-            && current.fileURLs == captured.fileURLs
     }
 
     func scheduleSearchMetadataUpdate(for item: ClipboardItem) {
-        guard item.kind != .image, !item.isFileBacked,
+        guard item.kind != .image,
             let text = item.text, Pinyin.containsHan(text)
         else { return }
         pendingSearchMetadata.append(
@@ -334,13 +264,7 @@ extension ClipboardStore {
     nonisolated static func searchForms(
         for item: ClipboardItem, imageOCRText: String?
     ) -> Pinyin.SearchForms {
-        let text: String
-        if item.hasImagePreview {
-            text = [item.text, imageOCRText].compactMap { $0 }.joined(separator: "\n")
-        } else {
-            // Large text entries build their pinyin metadata on the background queue
-            text = item.isFileBacked ? (item.text ?? "") : ""
-        }
+        let text = item.hasImagePreview ? (imageOCRText ?? "") : ""
         return Pinyin.searchForms(for: text)
     }
 

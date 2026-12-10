@@ -14,9 +14,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var modalAlertDepth = 0
     var isTrackingNativeMenu = false
     private var sharePicker: NSSharingServicePicker?
-    private var sharePickerFileAccess: FileAccessLease?
-    // Keep security scopes open after the picker hands the file to a service
-    private var activeShareFileAccess: [NSSharingService: FileAccessLease] = [:]
     private(set) var previousApp: NSRunningApplication?
     private var previousTextField: TextFieldPasteTarget?
 
@@ -167,9 +164,10 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         isDismissing = true
         panel.ignoresMouseEvents = true
         let endFrame = panel.frame.offsetBy(dx: 0, dy: -panel.frame.height)
+        // Symmetrical ease-in-out pace so the full downward glide reads at the same cadence as opening.
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            context.duration = 0.24
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.2, 1)
             panel.animator().setFrame(endFrame, display: true)
         }, completionHandler: { [weak self, weak panel] in
             MainActor.assumeIsolated {
@@ -231,12 +229,11 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         core.hidePalette(restoreFocus: false)
     }
 
-    func showImageSharePicker(for url: NSURL, fileAccess: FileAccessLease? = nil) {
+    func showImageSharePicker(for url: NSURL) {
         guard let panel, panel.isVisible, let view = panel.contentView else { return }
         sharePicker?.close()
         let picker = NSSharingServicePicker(items: [url])
         picker.delegate = self
-        sharePickerFileAccess = fileAccess
         sharePicker = picker
         let anchor = NSRect(
             x: view.bounds.midX,
@@ -254,19 +251,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
         }
         return response
-    }
-
-    func runFileAccessPanel(_ panel: NSOpenPanel) -> NSApplication.ModalResponse {
-        modalAlertDepth += 1
-        defer {
-            modalAlertDepth = max(0, modalAlertDepth - 1)
-            if let palettePanel = self.panel,
-                palettePanel.isVisible, !hiding
-            {
-                palettePanel.makeKeyAndOrderFront(nil)
-            }
-        }
-        return panel.runModal()
     }
 
     private func ensurePanel() -> PalettePanel {
@@ -305,20 +289,6 @@ extension PaletteWindowController: @preconcurrency NSSharingServicePickerDelegat
         _ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?
     ) {
         guard sharePicker === sharingServicePicker else { return }
-        if let service, let access = sharePickerFileAccess {
-            activeShareFileAccess[service] = access
-        }
-        sharePickerFileAccess = nil
         sharePicker = nil
-    }
-
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-        activeShareFileAccess[sharingService] = nil
-    }
-
-    func sharingService(
-        _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error
-    ) {
-        activeShareFileAccess[sharingService] = nil
     }
 }
