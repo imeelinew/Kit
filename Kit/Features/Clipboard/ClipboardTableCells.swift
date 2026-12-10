@@ -348,9 +348,7 @@ final class ClipboardCardView: NSView {
     }
 
     func setHovered(_ hovered: Bool) {
-        guard isHoveredCard != hovered else { return }
         isHoveredCard = hovered
-        updateShadow()
     }
 
     func refreshThumbnail(item: ClipboardItem, imageURL: URL?, store: ClipboardStore?) {
@@ -369,10 +367,6 @@ final class ClipboardCardView: NSView {
             layer.shadowOpacity = isDark ? 0.36 : 0.16
             layer.shadowRadius = 10
             layer.shadowOffset = CGSize(width: 0, height: -3)
-        } else if isHoveredCard {
-            layer.shadowOpacity = isDark ? 0.28 : 0.13
-            layer.shadowRadius = 8
-            layer.shadowOffset = CGSize(width: 0, height: -2)
         } else {
             layer.shadowOpacity = isDark ? 0.22 : 0.08
             layer.shadowRadius = 6

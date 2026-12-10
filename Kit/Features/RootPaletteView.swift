@@ -701,10 +701,11 @@ private struct CardQuickLookHost: NSViewRepresentable {
                     .environment(\.locale, settings.language.locale)
                 )
             } else {
-                let width = min(540, maxWidth)
-                let height = Self.textQuickLookHeight(
-                    for: item, width: width, maxHeight: min(420, roomAbove))
-                popoverSize = NSSize(width: width, height: height)
+                let payload = (vm.preparedPreview?.matches(item) == true ? vm.preparedPreview : nil)
+                    ?? ClipboardPreviewPayload.cached(for: item)
+                popoverSize = Self.textQuickLookSize(
+                    for: item, terminalText: payload?.terminalText,
+                    visibleFrame: visible, maxWidth: maxWidth, maxHeight: roomAbove)
                 root = AnyView(
                     ClipboardQuickLookContent(
                         item: item, query: query, vm: vm, store: store, settings: settings
@@ -767,24 +768,28 @@ private struct CardQuickLookHost: NSViewRepresentable {
             }
         }
 
-        private static func textQuickLookHeight(
-            for item: ClipboardItem, width: CGFloat, maxHeight: CGFloat
-        ) -> CGFloat {
+        /// Mirrors `PinnedTextContent.initialFrame` so Quick Look and Pinned Preview render
+        /// the same text / terminal layout with identical line widths and formatting.
+        private static func textQuickLookSize(
+            for item: ClipboardItem, terminalText: TerminalTextLayout?,
+            visibleFrame: CGRect, maxWidth: CGFloat, maxHeight: CGFloat
+        ) -> NSSize {
             let source = item.text ?? ""
-            guard !source.isEmpty else { return min(120, maxHeight) }
-            guard source.count <= 4_000 else { return maxHeight }
-            let fontSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
-            let font = ClipboardPreviewFont.regular(ofSize: fontSize)
-            let style = NSMutableParagraphStyle()
-            style.minimumLineHeight = TerminalTextLayout.lineHeight(for: font)
-            let measureWidth = max(120, width - 32 - PreviewTextView.trailingGutter)
-            let rect = NSString(string: source).boundingRect(
-                with: NSSize(width: measureWidth, height: maxHeight),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: font, .paragraphStyle: style]
-            )
-            let verticalPadding: CGFloat = item.kind == .markdown ? 64 : 44
-            return min(maxHeight, max(96, ceil(rect.height) + verticalPadding))
+            let effectiveTerminal: TerminalTextLayout?
+            if let terminalText {
+                effectiveTerminal = terminalText
+            } else if ClipboardTextClassifier.preservesTerminalLayout(for: item, text: source) {
+                effectiveTerminal = TerminalTextLayout(source)
+            } else {
+                effectiveTerminal = nil
+            }
+            let pinned = PinnedTextContent.initialFrame(
+                text: source, kind: item.kind, terminalText: effectiveTerminal,
+                visibleFrame: visibleFrame)
+            // Quick Look has symmetric 16pt top/bottom padding vs PinnedTextContent's 42pt top header + 14pt bottom.
+            let width = min(max(pinned.width + 4, 200), maxWidth)
+            let height = min(max(pinned.height - 24, 84), maxHeight)
+            return NSSize(width: width, height: height)
         }
 
         private static func imagePixelSize(at url: URL) -> CGSize? {

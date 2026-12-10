@@ -18,7 +18,7 @@ struct ClipboardQuickLookContent: View {
             case .text, .path, .link, .markdown:
                 let source = item.text ?? ""
                 if let terminalText = payload?.terminalText {
-                    TerminalTextPreview(layout: terminalText, query: query, wrapsLines: true).equatable()
+                    TerminalTextPreview(layout: terminalText, query: query).equatable()
                 } else if item.kind == .markdown, settings.renderMarkdown {
                     MarkdownPreview(source: source, query: query).equatable()
                 } else {
