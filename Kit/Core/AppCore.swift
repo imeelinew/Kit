@@ -1,5 +1,4 @@
 import AppKit
-import KeyboardShortcuts
 
 @MainActor
 final class AppCore {
@@ -65,9 +64,9 @@ final class AppCore {
         menuBarController.start()
         windowController.prewarm()
 
-        KeyboardShortcuts.onKeyDown(for: .toggleClipboard) { [weak self] in
+        GlobalHotkeyManager.shared.start(shortcut: KitShortcut.toggleClipboard.shortcut) { [weak self] in
             guard let self, Self.shouldHandleToggleHotkey(event: NSApp.currentEvent) else { return }
-            togglePalette()
+            self.togglePalette()
         }
     }
 

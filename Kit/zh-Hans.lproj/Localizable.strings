@@ -219,3 +219,7 @@
 "Color Scheme" = "配色方案";
 "Hold to Paste" = "长按卡片粘贴";
 "Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected." = "鼠标或触控板需长按卡片触发粘贴，键盘回车与快捷键不受影响。";
+"Previous Stack" = "上一个 Stack";
+"Next Stack" = "下一个 Stack";
+"Toggle Favorites" = "收藏 / 取消收藏";
+"Reset to Defaults" = "恢复默认快捷键";

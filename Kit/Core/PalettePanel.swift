@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
 import SwiftUI
 
 @MainActor
@@ -167,7 +166,7 @@ final class PalettePanel: NSPanel {
         {
             return handled
         }
-        let shortcut = KeyboardShortcuts.Shortcut(event: event)
+        let shortcut = AppShortcut(event: event)
 
         if modifiers == .shift, keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
             return handleOnce(.pasteKeepingOpen, event: event)
@@ -193,32 +192,15 @@ final class PalettePanel: NSPanel {
                 return handleOnce(.quickPaste(cardIndex), event: event)
             }
             switch keyCode {
-            case kVK_ANSI_F:
-                return handleOnce(.focusSearch, event: event)
-            case kVK_ANSI_Y:
-                return handleOnce(.toggleQuickLook, event: event)
-            case kVK_ANSI_LeftBracket:
-                guard !paletteViewModel.menuOpen else { return true }
-                return paletteViewModel.handle(.cycleStack(-1))
-            case kVK_ANSI_RightBracket:
-                guard !paletteViewModel.menuOpen else { return true }
-                return paletteViewModel.handle(.cycleStack(1))
             case kVK_ANSI_Comma:
                 return handleOnce(.settings, event: event)
             case kVK_ANSI_Q:
                 return handleOnce(.quit, event: event)
+            case kVK_Delete:
+                return paletteViewModel.handle(.clearQuery)
             default:
                 break
             }
-        }
-
-        if modifiers == .command, keyCode == kVK_Delete {
-            return paletteViewModel.handle(.clearQuery)
-        }
-
-        // The action menu's Delete row: fixed at Control-Backspace, not user-recordable.
-        if modifiers == .control, keyCode == kVK_Delete {
-            return handleOnce(.delete, event: event)
         }
 
         if modifiers == .command, keyCode == kVK_ANSI_C,
@@ -228,23 +210,44 @@ final class PalettePanel: NSPanel {
             return true
         }
 
-        if PaletteShortcut.actions.matches(shortcut) {
-            return handleOnce(.toggleActions, event: event)
+        // User-customizable palette & action shortcuts
+        if KitShortcut.focusSearch.matches(shortcut) {
+            return handleOnce(.focusSearch, event: event)
         }
-        if PaletteShortcut.copyToClipboard.matches(shortcut) {
-            return handleOnce(.copy, event: event)
+        if KitShortcut.previousStack.matches(shortcut) {
+            guard !paletteViewModel.menuOpen else { return true }
+            return paletteViewModel.handle(.cycleStack(-1))
         }
-        if PaletteShortcut.pinToScreen.matches(shortcut) {
-            return handleOnce(.pinToScreen, event: event)
+        if KitShortcut.nextStack.matches(shortcut) {
+            guard !paletteViewModel.menuOpen else { return true }
+            return paletteViewModel.handle(.cycleStack(1))
         }
-        if PaletteShortcut.showInFinder.matches(shortcut) {
-            return handleOnce(.revealInFinder, event: event)
-        }
-        if PaletteShortcut.showNextType.matches(shortcut) {
+        if KitShortcut.showNextType.matches(shortcut) {
             return paletteViewModel.handle(.cycleType(1))
         }
-        if PaletteShortcut.showPreviousType.matches(shortcut) {
+        if KitShortcut.showPreviousType.matches(shortcut) {
             return paletteViewModel.handle(.cycleType(-1))
+        }
+        if KitShortcut.actions.matches(shortcut) {
+            return handleOnce(.toggleActions, event: event)
+        }
+        if KitShortcut.quickLook.matches(shortcut) {
+            return handleOnce(.toggleQuickLook, event: event)
+        }
+        if KitShortcut.copyToClipboard.matches(shortcut) {
+            return handleOnce(.copy, event: event)
+        }
+        if KitShortcut.pinToScreen.matches(shortcut) {
+            return handleOnce(.pinToScreen, event: event)
+        }
+        if KitShortcut.showInFinder.matches(shortcut) {
+            return handleOnce(.revealInFinder, event: event)
+        }
+        if KitShortcut.toggleFavorite.matches(shortcut) {
+            return handleOnce(.toggleFavorite, event: event)
+        }
+        if KitShortcut.deleteEntry.matches(shortcut) {
+            return handleOnce(.delete, event: event)
         }
 
         if modifiers == .command {

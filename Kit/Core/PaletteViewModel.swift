@@ -56,6 +56,7 @@ enum PaletteCommand: Equatable {
     case focusSearch
     case pinToScreen
     case revealInFinder
+    case toggleFavorite
     case cycleStack(Int)
     case selectStack(Int)
     case cycleType(Int)
@@ -149,6 +150,7 @@ final class PaletteViewModel {
     }
     var stackNameEdit: StackNameEdit?
     var stackNameDraft = ""
+    var stackCreateColor: ClipboardStackColor = .coral
     /// Anchor coordinates in window space (top-left flipped) for card/tab-aligned menus and Quick Look.
     var selectedCardFrame: CGRect = .zero
     var contextAnchorPoint: CGPoint? = nil
@@ -429,7 +431,18 @@ final class PaletteViewModel {
         closeMenu()
         quickLookOpen = false
         stackNameDraft = ""
+        stackCreateColor = core.clipboardStore.nextStackColor()
         stackNameEdit = .create
+    }
+
+    func openStackCreateColorPicker(anchor: CGPoint) {
+        PaletteNativeMenu.present(
+            .stackColorPicker(current: stackCreateColor, anchor: anchor) { [weak self] color in
+                self?.stackCreateColor = color
+            },
+            core: core,
+            vm: self
+        )
     }
 
     func toggleQuickLook() {
@@ -687,6 +700,14 @@ final class PaletteViewModel {
             guard searchReady, let item = actionTarget,
                 item.hasImagePreview || item.kind == .path else { return true }
             perform(.revealInFinder(item))
+        case .toggleFavorite:
+            guard searchReady, let item = actionTarget else { return true }
+            let currentStack = core.clipboardStore.stackID(for: item.id)
+            if currentStack == ClipboardStack.favoritesID {
+                if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
+            } else {
+                core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
+            }
         case .cycleStack(let delta):
             guard !isNamingStack else { return true }
             cycleStack(by: delta)
@@ -878,6 +899,7 @@ final class PaletteViewModel {
 
     func beginStackName() {
         guard overlay == .stackFilter else { return }
+        stackCreateColor = core.clipboardStore.nextStackColor()
         stackNameEdit = .create
         stackNameDraft = ""
     }
@@ -903,7 +925,7 @@ final class PaletteViewModel {
         }
         switch edit {
         case .create:
-            guard let stack = core.clipboardStore.createStack(name: name) else { return }
+            guard let stack = core.clipboardStore.createStack(name: name, color: stackCreateColor) else { return }
             cancelStackName()
             applyStackFilter(stack.id)
         case .rename(let id):

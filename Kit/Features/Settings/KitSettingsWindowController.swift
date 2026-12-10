@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
 import Observation
 import SwiftUI
 
@@ -329,17 +328,12 @@ private struct SidebarTabRow: View {
 
 private final class KitSettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Never intercept key equivalents while a shortcut recorder is actively capturing keys.
+        if ShortcutRecorderControl.activeRecorder != nil {
+            return false
+        }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, event.keyCode == UInt16(kVK_ANSI_W) {
-            var responder: NSResponder? = firstResponder
-            while let current = responder {
-                if current is KeyboardShortcuts.RecorderCocoa
-                    || current is LocalShortcutRecorderCocoa
-                {
-                    return false
-                }
-                responder = current.nextResponder
-            }
             performClose(nil)
             return true
         }

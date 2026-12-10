@@ -39,7 +39,7 @@ extension ClipboardStore {
         return stack
     }
 
-    private func nextStackColor() -> ClipboardStackColor {
+    func nextStackColor() -> ClipboardStackColor {
         let used = Set(stacks.filter { !$0.isFavorites }.map(\.color))
         let preferred: [ClipboardStackColor] = [.coral, .blue, .green, .orange, .purple, .teal, .pink, .indigo]
         if let unused = preferred.first(where: { !used.contains($0) }) { return unused }

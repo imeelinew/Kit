@@ -60,6 +60,9 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
             Capsule(style: .continuous)
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.065))
         )
+        .fixedSize()
+        .pointerStyle(.default)
+        .overlay(ArrowCursorOverlay().allowsHitTesting(false))
         .coordinateSpace(name: "lgSegmentTrack")
         .onPreferenceChange(SegmentFrameKey<Option>.self) { frames in
             segmentFrames = frames
@@ -94,10 +97,10 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
     private func segmentItem(for option: Option) -> some View {
         let isSelected = selection == option
         return Text(label(option))
-            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
             .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
-            .padding(.horizontal, 14)
-            .frame(height: 26)
+            .padding(.horizontal, 12)
+            .frame(height: 22)
             .background {
                 if isSelected {
                     selectedPillBackground
@@ -121,7 +124,7 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
             Capsule(style: .continuous)
                 .fill(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35))
                 .glassEffect(.regular.interactive(), in: Capsule())
-                .scaleEffect(x: 1.08, y: 1.16)
+                .scaleEffect(x: 1.06, y: 1.12)
         } else {
             Capsule(style: .continuous)
                 .fill(colorScheme == .dark ? Color.white.opacity(0.20) : Color.white)
@@ -147,6 +150,18 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
             let rx = segmentFrames[rhs]?.midX ?? 0
             return abs(lx - x) < abs(rx - x)
         }
+    }
+}
+
+private struct ArrowCursorOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> ArrowCursorView { ArrowCursorView() }
+    func updateNSView(_ nsView: ArrowCursorView, context: Context) {}
+}
+
+private final class ArrowCursorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
     }
 }
 

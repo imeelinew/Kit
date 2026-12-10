@@ -219,3 +219,7 @@
 "Color Scheme" = "Color Scheme";
 "Hold to Paste" = "Hold to Paste";
 "Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected." = "Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected.";
+"Previous Stack" = "Previous Stack";
+"Next Stack" = "Next Stack";
+"Toggle Favorites" = "Toggle Favorites";
+"Reset to Defaults" = "Reset to Defaults";

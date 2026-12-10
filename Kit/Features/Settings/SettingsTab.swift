@@ -80,8 +80,10 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
         case .shortcuts:
             return [
                 "Shortcuts", "Activation", "Show Kit",
-                "Palette", "Show Next Type", "Show Previous Type",
-                "Actions", "Copy to Clipboard", "Pin to Screen", "Show in Finder",
+                "Palette", "Search", "Previous Stack", "Next Stack",
+                "Show Next Type", "Show Previous Type",
+                "Actions", "Quick Look", "Copy to Clipboard", "Pin to Screen",
+                "Show in Finder", "Toggle Favorites", "Delete Entry", "Reset to Defaults",
             ]
         case .about:
             return [

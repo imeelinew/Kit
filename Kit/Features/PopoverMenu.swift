@@ -8,6 +8,9 @@ enum PaletteNativeMenu {
         case appMenu(anchor: CGPoint?)
         case typeFilter(anchor: CGPoint?)
         case stackActions(ClipboardStack, anchor: CGPoint?)
+        case stackColorPicker(
+            current: ClipboardStackColor, anchor: CGPoint?,
+            onPick: @MainActor (ClipboardStackColor) -> Void)
         case cardActions(ClipboardItem, anchor: CGPoint?)
     }
 
@@ -166,6 +169,22 @@ enum PaletteNativeMenu {
                 anchorPoint = NSPoint(x: contentView.bounds.midX, y: topBarY)
             }
 
+        case .stackColorPicker(let current, let anchor, let onPick):
+            for color in ClipboardStackColor.allCases {
+                menu.addItem(makeItem(
+                    title: color.title,
+                    checked: current == color,
+                    image: Self.colorDotImage(color.nsColor)
+                ) {
+                    onPick(color)
+                })
+            }
+            if let anchor {
+                anchorPoint = appKitPoint(fromFlipped: anchor, in: contentView)
+            } else {
+                anchorPoint = NSPoint(x: contentView.bounds.midX, y: topBarY)
+            }
+
         case .cardActions(let item, let anchor):
             let canCopy = vm.canCopy(item)
             let canPaste = vm.canPaste && canCopy
@@ -197,8 +216,11 @@ enum PaletteNativeMenu {
                 core.pasteKeepingWindowOpen(item)
             })
 
+            let copyShortcut = KitShortcut.copyToClipboard.shortcut
             menu.addItem(makeItem(
                 title: "Copy to Clipboard",
+                keyEquivalent: copyShortcut?.menuKeyEquivalent ?? "",
+                modifiers: copyShortcut?.modifierFlags ?? [],
                 enabled: canCopy,
                 image: Self.menuSymbol("doc.on.doc")
             ) {
@@ -207,17 +229,22 @@ enum PaletteNativeMenu {
 
             menu.addItem(.separator())
 
+            let quickLookShortcut = KitShortcut.quickLook.shortcut
             menu.addItem(makeItem(
                 title: "Quick Look",
-                keyEquivalent: "y", modifiers: [.command],
+                keyEquivalent: quickLookShortcut?.menuKeyEquivalent ?? "",
+                modifiers: quickLookShortcut?.modifierFlags ?? [],
                 image: Self.menuSymbol("eye")
             ) {
                 vm.select(item.id, follow: true)
                 vm.quickLookOpen = true
             })
             if item.canPinToScreen {
+                let pinShortcut = KitShortcut.pinToScreen.shortcut
                 menu.addItem(makeItem(
                     title: "Pin to Screen",
+                    keyEquivalent: pinShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: pinShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("pin")
                 ) {
                     core.pinToScreen(item)
@@ -232,8 +259,11 @@ enum PaletteNativeMenu {
                 })
             }
             if item.hasImagePreview || item.kind == .path {
+                let finderShortcut = KitShortcut.showInFinder.shortcut
                 menu.addItem(makeItem(
                     title: "Show in Finder",
+                    keyEquivalent: finderShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: finderShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("folder")
                 ) {
                     core.revealClipboardItem(item)
@@ -242,10 +272,13 @@ enum PaletteNativeMenu {
 
             menu.addItem(.separator())
 
+            let favoriteShortcut = KitShortcut.toggleFavorite.shortcut
             let currentStack = core.clipboardStore.stackID(for: item.id)
             if currentStack == ClipboardStack.favoritesID {
                 menu.addItem(makeItem(
                     title: "Remove from Favorites",
+                    keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: favoriteShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("star.slash")
                 ) {
                     if !core.clipboardStore.removeFromStack(item.id) { NSSound.beep() }
@@ -253,6 +286,8 @@ enum PaletteNativeMenu {
             } else {
                 menu.addItem(makeItem(
                     title: "Add to Favorites",
+                    keyEquivalent: favoriteShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: favoriteShortcut?.modifierFlags ?? [],
                     image: Self.menuSymbol("star")
                 ) {
                     core.clipboardStore.assign(item.id, to: ClipboardStack.favoritesID)
@@ -294,9 +329,11 @@ enum PaletteNativeMenu {
 
             menu.addItem(.separator())
 
+            let deleteShortcut = KitShortcut.deleteEntry.shortcut
             menu.addItem(makeItem(
                 title: "Delete Entry",
-                keyEquivalent: "\u{8}", modifiers: [.control],
+                keyEquivalent: deleteShortcut?.menuKeyEquivalent ?? "",
+                modifiers: deleteShortcut?.modifierFlags ?? [],
                 image: Self.menuSymbol("trash")
             ) {
                 vm.deleteEntry(item)
@@ -333,7 +370,7 @@ enum PaletteNativeMenu {
             }
         }
 
-        if panel.isVisible && !vm.isNamingStack {
+        if panel.isVisible {
             panel.makeKey()
         }
     }

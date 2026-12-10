@@ -109,7 +109,6 @@ struct AboutSettingsView: View {
     private static let acknowledgments: [(name: String, url: URL)] = [
         ("Raycast", URL(string: "https://www.raycast.com")!),
         ("TinyCast", URL(string: "https://github.com/abue-ammar/tinycast")!),
-        ("KeyboardShortcuts", URL(string: "https://github.com/sindresorhus/KeyboardShortcuts")!),
         ("Sparkle", URL(string: "https://github.com/sparkle-project/Sparkle")!),
         ("swift-cmark", URL(string: "https://github.com/apple/swift-cmark")!),
         ("swift-markdown", URL(string: "https://github.com/apple/swift-markdown")!),

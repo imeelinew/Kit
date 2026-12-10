@@ -269,9 +269,10 @@ struct RootPaletteView: View {
             // without leaving a detached outgoing glass capsule on cancel.
             NewStackSlot(
                 isCreating: vm.stackNameEdit == .create,
-                color: ClipboardStackColor.defaultColor(for: store.stacks.count),
+                color: vm.stackCreateColor,
                 text: $vm.stackNameDraft,
-                onBeginCreate: { vm.beginInlineStackCreate() }
+                onBeginCreate: { vm.beginInlineStackCreate() },
+                onPickColor: { anchor in vm.openStackCreateColorPicker(anchor: anchor) }
             )
         }
     }
@@ -554,15 +555,30 @@ private struct NewStackSlot: View {
     let color: ClipboardStackColor
     @Binding var text: String
     let onBeginCreate: () -> Void
+    let onPickColor: (CGPoint) -> Void
     @State private var hovered = false
+    @State private var dotHovered = false
 
     var body: some View {
-        HStack(spacing: isCreating ? 6 : 0) {
+        HStack(spacing: isCreating ? 5 : 0) {
             if isCreating {
-                Circle()
-                    .fill(color.swiftUIColor)
-                    .frame(width: 8.5, height: 8.5)
-                    .transition(.identity)
+                ZStack {
+                    Circle()
+                        .fill(dotHovered ? color.swiftUIColor.opacity(0.22) : Color.clear)
+                        .frame(width: 18, height: 18)
+                    Circle()
+                        .fill(color.swiftUIColor)
+                        .frame(width: 9, height: 9)
+                }
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+                .onHover { dotHovered = $0 }
+                .overlay {
+                    MenuMouseDownTrigger(alignTrailing: false, verticalGap: 6, onPress: onPickColor)
+                }
+                .help(Text("Color"))
+                .transition(.identity)
+
                 InlineStackTextField(text: $text, selectAllOnMount: false)
                     .frame(width: 112, height: 20)
                     .transition(.identity)
@@ -581,7 +597,8 @@ private struct NewStackSlot: View {
                 .transition(.identity)
             }
         }
-        .padding(.horizontal, isCreating ? 12 : 1)
+        .padding(.leading, isCreating ? 8 : 1)
+        .padding(.trailing, isCreating ? 12 : 1)
         .frame(height: 30)
         .glassEffect(isCreating ? .regular.interactive() : .identity, in: Capsule())
         .contentShape(Capsule())
