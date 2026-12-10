@@ -117,8 +117,6 @@
 "Settings…" = "设置…";
 "Shortcut" = "快捷键";
 "Shortcuts" = "快捷键";
-"Show Next Type" = "显示下一个类型";
-"Show Previous Type" = "显示上一个类型";
 "Show Menu Bar Icon" = "显示菜单栏图标";
 "Simplified Chinese" = "简体中文";
 "Size" = "大小";
@@ -275,8 +273,6 @@
 "Global" = "全局呼出";
 "Press this shortcut from any app to show or hide Kit." = "在任意应用中按下此快捷键即可呼出或收起 Kit。";
 "Navigation" = "浏览与筛选";
-"Previous Type" = "上一个类型";
-"Next Type" = "下一个类型";
 "Card Actions" = "卡片操作";
 "Action Menu" = "操作菜单";
 "Hover over any customized shortcut to reset it to its default." = "悬停已修改的快捷键行，点击右侧圆箭头可恢复默认。";

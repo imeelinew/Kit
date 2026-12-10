@@ -303,8 +303,6 @@ enum KitShortcut: String, CaseIterable, Identifiable {
     case focusSearch = "focusSearch"
     case previousStack = "previousStack"
     case nextStack = "nextStack"
-    case showPreviousType = "showPreviousType"
-    case showNextType = "showNextType"
 
     // Item actions inside the palette
     case actions = "actions"
@@ -350,8 +348,6 @@ enum KitShortcut: String, CaseIterable, Identifiable {
         case .focusSearch: AppShortcut(keyCode: kVK_ANSI_F, modifiers: [.command])
         case .previousStack: AppShortcut(keyCode: kVK_Tab, modifiers: [.shift])
         case .nextStack: AppShortcut(keyCode: kVK_Tab, modifiers: [])
-        case .showPreviousType: AppShortcut(keyCode: kVK_UpArrow, modifiers: [.option, .command])
-        case .showNextType: AppShortcut(keyCode: kVK_DownArrow, modifiers: [.option, .command])
         case .actions: AppShortcut(keyCode: kVK_ANSI_K, modifiers: [.command])
         case .quickLook: AppShortcut(keyCode: kVK_Space, modifiers: [])
         case .copyToClipboard: AppShortcut(keyCode: kVK_Return, modifiers: [.command])
@@ -813,8 +809,6 @@ struct ShortcutsSettingsView: View {
                 ShortcutSettingRow(label: "Search", shortcut: .focusSearch)
                 ShortcutSettingRow(label: "Previous Stack", shortcut: .previousStack)
                 ShortcutSettingRow(label: "Next Stack", shortcut: .nextStack)
-                ShortcutSettingRow(label: "Previous Type", shortcut: .showPreviousType)
-                ShortcutSettingRow(label: "Next Type", shortcut: .showNextType)
             }
 
             Section {

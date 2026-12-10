@@ -44,7 +44,6 @@ enum PaletteCommand: Equatable {
     case toggleFavorite
     case cycleStack(Int)
     case selectStack(Int)
-    case cycleType(Int)
     case clearQuery
     case settings
     case quit
@@ -556,7 +555,9 @@ final class PaletteViewModel {
     }
 
     func selectKindFilter(_ filter: ClipboardKindFilter) {
-        applyKindFilter(filter)
+        guard kindFilter != filter else { return }
+        kindFilter = filter
+        searchCriteriaChanged()
     }
 
     func selectStackTab(_ stackID: ClipboardStack.ID?) {
@@ -781,8 +782,6 @@ final class PaletteViewModel {
         case .selectStack(let index):
             guard !isNamingStack else { return true }
             selectStack(at: index)
-        case .cycleType(let delta):
-            cycleType(by: delta)
         case .clearQuery:
             if !queryIsEmpty { query = "" }
         case .settings:
@@ -853,26 +852,9 @@ final class PaletteViewModel {
         applyStackFilter(next == 0 ? nil : stacks[next - 1].id)
     }
 
-    /// All Types is the first stop, then each kind in order. The list wraps.
-    private func cycleType(by delta: Int) {
-        let destinations = ClipboardKindFilter.allCases
-        guard destinations.count > 1, delta != 0 else { return }
-        let current = destinations.firstIndex(of: kindFilter) ?? 0
-        let count = destinations.count
-        let next = ((current + delta) % count + count) % count
-        guard next != current else { return }
-        applyKindFilter(destinations[next])
-    }
-
     private func applyStackFilter(_ stackID: ClipboardStack.ID?) {
         guard stackFilter != stackID else { return }
         stackFilter = stackID
-        searchCriteriaChanged()
-    }
-
-    private func applyKindFilter(_ filter: ClipboardKindFilter) {
-        guard kindFilter != filter else { return }
-        kindFilter = filter
         searchCriteriaChanged()
     }
 

@@ -250,12 +250,6 @@ final class PalettePanel: NSPanel {
         if matchesShortcut(.nextStack) {
             return paletteViewModel.handle(.cycleStack(1))
         }
-        if matchesShortcut(.showNextType) {
-            return paletteViewModel.handle(.cycleType(1))
-        }
-        if matchesShortcut(.showPreviousType) {
-            return paletteViewModel.handle(.cycleType(-1))
-        }
         if matchesShortcut(.actions) {
             return handleOnce(.toggleActions, event: event)
         }

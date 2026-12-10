@@ -75,7 +75,6 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
             return [
                 "Shortcuts", "Global", "Show Kit",
                 "Navigation", "Search", "Previous Stack", "Next Stack",
-                "Previous Type", "Next Type",
                 "Card Actions", "Action Menu", "Preview", "Copy",
                 "Float", "Toggle Favorites", "Delete",
             ]
