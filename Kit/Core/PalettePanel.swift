@@ -207,9 +207,9 @@ final class PalettePanel: NSPanel {
                 if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
                     return false
                 }
-                if !paletteViewModel.prefersDeletionUndo, undoTextEdit() { return true }
+                if undoTextEdit() { return true }
             }
-            return paletteViewModel.handle(.undoDelete)
+            return true
         }
 
         if modifiers == .command {

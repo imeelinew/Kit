@@ -106,7 +106,6 @@ extension ClipboardStore {
         }), let contents
         else { return false }
 
-        if deletedEntry?.stackID == id { discardDeletion() }
         clearStackIndicator(id)
         stacks.removeAll { $0.id == id }
         let removedIDs = Set(stackMembership.compactMap { $0.value == id ? $0.key : nil })

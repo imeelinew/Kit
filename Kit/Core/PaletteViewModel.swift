@@ -49,7 +49,6 @@ enum PaletteCommand: Equatable {
     case quickPaste(Int)
     case copy
     case delete
-    case undoDelete
     case cancel
     case toggleActions
     case toggleQuickLook
@@ -284,16 +283,13 @@ final class PaletteViewModel {
     @ObservationIgnored private var normalizedQuery = ""
     private var nextCursor: ClipboardSearchCursor?
     @ObservationIgnored private var loadedPageCount = 1
-    @ObservationIgnored private var pendingRestoredItemID: ClipboardItem.ID?
     @ObservationIgnored private var pendingStackTransitionAdvances = true
-    @ObservationIgnored private var isBatchingSearchUpdates = false
-    private var deletionWasLastEdit = false
     @ObservationIgnored private var revisionObserver: ObservationToken?
 
     init(core: AppCore) {
         self.core = core
         revisionObserver = core.clipboardStore.observeRevision { [weak self] in
-            guard let self, !self.isBatchingSearchUpdates,
+            guard let self,
                 !self.core.clipboardStore.hasDeferredHistoryUpdates
             else { return }
             refreshResults(resetSelection: !searchReady, blockCommands: false)
@@ -317,10 +313,6 @@ final class PaletteViewModel {
     private func searchIsCurrent(_ request: SearchRequest) -> Bool {
         !Task.isCancelled && searchRequest == request
     }
-
-    // Keep routing to deletion undo after it is consumed. A second Command-Z must
-    // not fall through to an older text edit; typing/naming still owns text undo.
-    var prefersDeletionUndo: Bool { deletionWasLastEdit }
 
     var selectionIndex: Int {
         guard let selectedID,
@@ -773,9 +765,6 @@ final class PaletteViewModel {
         case .delete:
             guard searchReady, !isNamingStack, let item = actionTarget else { return true }
             perform(.delete(item))
-        case .undoDelete:
-            guard !isNamingStack else { return true }
-            undoDeletion()
         case .cancel:
             if quickLookOpen {
                 quickLookOpen = false
@@ -948,7 +937,6 @@ final class PaletteViewModel {
                 NSSound.beep()
                 return
             }
-            deletionWasLastEdit = true
             results.removeAll { $0.id == item.id }
             resultsGeneration &+= 1
             if results.isEmpty {
@@ -980,33 +968,6 @@ final class PaletteViewModel {
         case .deleteStack(let stack):
             confirmDelete(stack)
         }
-    }
-
-    private func undoDeletion() {
-        guard core.clipboardStore.canUndoDeletion else { return }
-        isBatchingSearchUpdates = true
-        defer { isBatchingSearchUpdates = false }
-        guard let restored = core.clipboardStore.undoLastDeletion() else {
-            NSSound.beep()
-            return
-        }
-        closeMenu()
-        imageQuickLookOpen = false
-        ImageQuickLook.close()
-        if !normalizedQuery.isEmpty,
-            !restored.matches(
-                normalizedQuery, includeImageText: core.clipboardStore.imageTextSearchEnabled)
-        {
-            query = ""
-        }
-        if let kind = kindFilter.kind, restored.kind != kind { kindFilter = .all }
-        let restoredStackID = core.clipboardStore.stackID(for: restored.id)
-        if stackFilter != restoredStackID {
-            self.stackFilter = restoredStackID
-        }
-        pendingRestoredItemID = restored.id
-        deletionWasLastEdit = true
-        refreshResults(resetSelection: false, blockCommands: true)
     }
 
     func beginStackName() {
@@ -1123,13 +1084,11 @@ final class PaletteViewModel {
     private func queryChanged() {
         normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         onSearchQueryChanged?()
-        deletionWasLastEdit = false
         closeMenu()
-        if !isBatchingSearchUpdates { searchCriteriaChanged() }
+        searchCriteriaChanged()
     }
 
     private func searchCriteriaChanged() {
-        pendingRestoredItemID = nil
         imageQuickLookOpen = false
         quickLookOpen = false
         ImageQuickLook.close()
@@ -1146,51 +1105,19 @@ final class PaletteViewModel {
         let request = searchRequest
         let pageLimit = Self.pageSize * loadedPageCount
         let startingPageCount = loadedPageCount
-        let restoredID = pendingRestoredItemID
         searchTask = Task { [weak self] in
             guard let self else { return }
-            if restoredID != nil { await core.clipboardStore.waitForSearchMetadata() }
-            guard self.searchIsCurrent(request) else { return }
-            var page = await core.clipboardStore.searchAsync(
+            let page = await core.clipboardStore.searchAsync(
                 request.query, kind: request.kind.kind, stackID: request.stackID,
                 after: nil, limit: pageLimit)
             if page.failed {
                 self.keepCurrentResultsAfterFailedSearch(request)
                 return
             }
-            var pageCount = startingPageCount
-            // An undo may reveal an older search result after the user changed filters.
-            // Load through that entry so selection and subsequent pagination stay coherent.
-            if let restoredID {
-                var restoredResults = page.items
-                var seen = Set(restoredResults.map(\.id))
-                while !restoredResults.contains(where: { $0.id == restoredID }),
-                    let cursor = page.nextCursor, !Task.isCancelled
-                {
-                    page = await core.clipboardStore.searchAsync(
-                        request.query, kind: request.kind.kind, stackID: request.stackID,
-                        after: cursor, limit: Self.pageSize)
-                    if page.failed {
-                        self.keepCurrentResultsAfterFailedSearch(request)
-                        return
-                    }
-                    restoredResults.append(
-                        contentsOf: page.items.filter { seen.insert($0.id).inserted })
-                    pageCount += 1
-                }
-                page = ClipboardSearchPage(items: restoredResults, nextCursor: page.nextCursor)
-            }
             guard self.searchIsCurrent(request) else { return }
             nextCursor = page.nextCursor
-            loadedPageCount = pageCount
+            loadedPageCount = startingPageCount
             applyResults(page.items, resetSelection: resetSelection)
-            if let restoredID, pendingRestoredItemID == restoredID {
-                pendingRestoredItemID = nil
-                if results.contains(where: { $0.id == restoredID }) {
-                    selectedID = restoredID
-                    scrollIntent = ScrollIntent(kind: .follow)
-                }
-            }
             searchTask = nil
         }
     }
