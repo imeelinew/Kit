@@ -102,7 +102,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 height: Theme.Size.cardHeight + pad * 2)
             layout.minimumLineSpacing = Theme.Size.cardSpacing
             layout.minimumInteritemSpacing = 0
-            layout.sectionInset = NSEdgeInsets(top: 6, left: 20, bottom: 14, right: 20)
+            layout.sectionInset = NSEdgeInsets(top: 7, left: 15, bottom: 15, right: 15)
 
             let collectionView = ClipboardShelfCollectionView()
             collectionView.collectionViewLayout = layout
@@ -424,7 +424,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 else { return }
                 let cardFrame = attrs.frame
                 let visible = clip.bounds
-                let margin: CGFloat = 20
+                let margin: CGFloat = 15
                 let contentWidth = collectionView.frame.width
                 let maxX = max(0, contentWidth - visible.width)
                 var targetX = visible.minX
