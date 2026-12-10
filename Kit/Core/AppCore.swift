@@ -290,6 +290,11 @@ final class AppCore {
         }
     }
 
+    func performSharingService(_ service: NSSharingService, items: [Any]) {
+        hidePalette(restoreFocus: false)
+        service.perform(withItems: items)
+    }
+
     func pinToScreen(_ item: ClipboardItem, dismissPalette: Bool = true) {
         guard item.canPinToScreen else { return }
         let sourceRect = cardScreenRect(for: item.id)

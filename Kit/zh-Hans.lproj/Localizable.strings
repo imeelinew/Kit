@@ -99,7 +99,7 @@
 "Cut" = "剪切";
 "Copy" = "复制";
 "Select All" = "全选";
-"Paste & Keep Window Open" = "粘贴并保持窗口打开";
+"Paste & Keep Window Open" = "保持窗口粘贴";
 "Kit Settings" = "Kit 设置";
 "Paste to %@" = "粘贴到 %@";
 "Plain Text" = "纯文本";

@@ -37,7 +37,7 @@ final class SettingsNavigationModel {
 }
 
 @MainActor
-final class KitSettingsWindowController {
+final class KitSettingsWindowController: NSObject, NSWindowDelegate {
     private unowned let core: AppCore
     private let activationPolicy: ActivationPolicyCoordinator
     private let navigation = SettingsNavigationModel()
@@ -47,6 +47,7 @@ final class KitSettingsWindowController {
     init(core: AppCore, activationPolicy: ActivationPolicyCoordinator) {
         self.core = core
         self.activationPolicy = activationPolicy
+        super.init()
     }
 
     var isVisible: Bool { window?.isVisible == true }
@@ -91,12 +92,15 @@ final class KitSettingsWindowController {
         // contentViewController enables authentic macOS 27 Tahoe window chrome: taller inset
         // traffic lights, floating Liquid Glass sidebar, and native Liquid Glass toolbar pills.
         let window = KitSettingsWindow(contentViewController: hosting)
+        window.delegate = self
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.titleVisibility = .visible
         window.title = AppLocalization.string(
             navigation.selectedTab.localizationKey, locale: core.settings.language.locale)
         window.setContentSize(Self.defaultSize)
+        window.contentMinSize = Self.minWindowSize
+        window.contentMaxSize = Self.maxWindowSize
         window.minSize = Self.minWindowSize
         window.maxSize = Self.maxWindowSize
         window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
@@ -121,9 +125,21 @@ final class KitSettingsWindowController {
         self.window = window
     }
 
-    private static let defaultSize = NSSize(width: 780, height: 560)
-    private static let minWindowSize = NSSize(width: 720, height: 480)
-    private static let maxWindowSize = NSSize(width: 960, height: 760)
+    static let defaultSize = NSSize(width: 780, height: 560)
+    static let minWindowSize = NSSize(width: 720, height: 480)
+    static let maxWindowSize = NSSize(width: 960, height: 760)
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(
+            width: min(max(frameSize.width, Self.minWindowSize.width), Self.maxWindowSize.width),
+            height: min(max(frameSize.height, Self.minWindowSize.height), Self.maxWindowSize.height)
+        )
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        lockSidebar(in: window)
+    }
 
     private func clampWindowFrame(_ window: NSWindow) {
         var frame = window.frame
@@ -203,6 +219,12 @@ private struct KitSettingsRootView: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
+        .frame(
+            minWidth: KitSettingsWindowController.minWindowSize.width,
+            maxWidth: KitSettingsWindowController.maxWindowSize.width,
+            minHeight: KitSettingsWindowController.minWindowSize.height,
+            maxHeight: KitSettingsWindowController.maxWindowSize.height
+        )
         .environment(\.locale, locale)
     }
 
@@ -372,6 +394,26 @@ private struct SidebarTabRow: View {
 }
 
 private final class KitSettingsWindow: NSWindow {
+    override var minSize: NSSize {
+        get { KitSettingsWindowController.minWindowSize }
+        set { super.minSize = KitSettingsWindowController.minWindowSize }
+    }
+
+    override var maxSize: NSSize {
+        get { KitSettingsWindowController.maxWindowSize }
+        set { super.maxSize = KitSettingsWindowController.maxWindowSize }
+    }
+
+    override var contentMinSize: NSSize {
+        get { KitSettingsWindowController.minWindowSize }
+        set { super.contentMinSize = KitSettingsWindowController.minWindowSize }
+    }
+
+    override var contentMaxSize: NSSize {
+        get { KitSettingsWindowController.maxWindowSize }
+        set { super.contentMaxSize = KitSettingsWindowController.maxWindowSize }
+    }
+
     override func toggleFullScreen(_ sender: Any?) {}
     override func zoom(_ sender: Any?) {}
     override func performZoom(_ sender: Any?) {}

@@ -139,6 +139,9 @@ final class MenuBarController: NSObject {
                 action: action, keyEquivalent: key)
             entry.target = action == nil ? nil : self
             entry.representedObject = representedObject
+            if #available(macOS 27.0, *) {
+                entry.preferredImageVisibility = .hidden
+            }
             return entry
         }
 

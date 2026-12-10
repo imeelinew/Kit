@@ -51,6 +51,8 @@ enum PaletteNativeMenu {
             if let image {
                 item.image = image
                 if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+            } else if #available(macOS 27.0, *) {
+                item.preferredImageVisibility = .hidden
             }
             if let action {
                 let target = MenuActionTarget(action)
@@ -307,11 +309,13 @@ enum PaletteNativeMenu {
                 })
             }
             if let shareItems = Self.shareableItems(for: [item], store: core.clipboardStore),
-                let shareItem = Self.makeShareMenuItem(
-                    for: shareItems, locale: locale, core: core,
-                    retainedTargets: &retainedTargets)
+                let shareSubmenu = Self.makeShareSubmenu(
+                    for: shareItems, appearance: panel.effectiveAppearance,
+                    core: core, retainedTargets: &retainedTargets)
             {
-                menu.addItem(shareItem)
+                let shareParent = makeItem(title: "Share")
+                shareParent.submenu = shareSubmenu
+                menu.addItem(shareParent)
             }
 
             if let anchor {
@@ -457,12 +461,14 @@ enum PaletteNativeMenu {
             }
 
             if let shareItems = Self.shareableItems(for: items, store: core.clipboardStore),
-                let shareItem = Self.makeShareMenuItem(
-                    for: shareItems, locale: locale, core: core,
-                    retainedTargets: &retainedTargets)
+                let shareSubmenu = Self.makeShareSubmenu(
+                    for: shareItems, appearance: panel.effectiveAppearance,
+                    core: core, retainedTargets: &retainedTargets)
             {
                 menu.addItem(.separator())
-                menu.addItem(shareItem)
+                let shareParent = makeItem(title: "Share")
+                shareParent.submenu = shareSubmenu
+                menu.addItem(shareParent)
             }
 
             if let anchor {
@@ -555,21 +561,35 @@ enum PaletteNativeMenu {
         return result.isEmpty ? nil : result
     }
 
-    private static func makeShareMenuItem(
+    private static func makeShareSubmenu(
         for shareItems: [Any],
-        locale: Locale,
+        appearance: NSAppearance,
         core: AppCore,
         retainedTargets: inout [AnyObject]
-    ) -> NSMenuItem? {
-        let picker = NSSharingServicePicker(items: shareItems)
-        let delegate = ShareMenuPickerDelegate(core: core)
-        picker.delegate = delegate
-        let item = picker.standardShareMenuItem
-        item.title = AppLocalization.string("Share", locale: locale)
-        item.image = nil
-        retainedTargets.append(picker)
-        retainedTargets.append(delegate)
-        return item
+    ) -> NSMenu? {
+        let services = NSSharingService.sharingServices(forItems: shareItems)
+        guard !services.isEmpty else { return nil }
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        submenu.appearance = appearance
+        submenu.font = .menuFont(ofSize: 13)
+        for service in services {
+            let menuItem = NSMenuItem(
+                title: service.menuItemTitle,
+                action: #selector(MenuActionTarget.invoke(_:)),
+                keyEquivalent: "")
+            let icon = (service.image.copy() as? NSImage) ?? service.image
+            icon.size = NSSize(width: 16, height: 16)
+            menuItem.image = icon
+            if #available(macOS 27.0, *) { menuItem.preferredImageVisibility = .visible }
+            let target = MenuActionTarget {
+                core.performSharingService(service, items: shareItems)
+            }
+            retainedTargets.append(target)
+            menuItem.target = target
+            submenu.addItem(menuItem)
+        }
+        return submenu
     }
 
     private static func colorDotImage(_ color: NSColor) -> NSImage {
@@ -594,22 +614,5 @@ private final class MenuActionTarget: NSObject {
 
     @objc func invoke(_ sender: Any?) {
         handler()
-    }
-}
-
-@MainActor
-private final class ShareMenuPickerDelegate: NSObject, @preconcurrency NSSharingServicePickerDelegate {
-    private weak var core: AppCore?
-
-    init(core: AppCore) {
-        self.core = core
-    }
-
-    func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker,
-        didChoose service: NSSharingService?
-    ) {
-        guard service != nil else { return }
-        core?.hidePalette(restoreFocus: false)
     }
 }
