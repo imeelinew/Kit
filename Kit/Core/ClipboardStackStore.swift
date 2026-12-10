@@ -24,17 +24,40 @@ extension ClipboardStore {
         return true
     }
 
-    func createStack(name: String) -> ClipboardStack? {
+    func createStack(name: String, color: ClipboardStackColor? = nil) -> ClipboardStack? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let stmt = insertStackStmt else { return nil }
-        let stack = ClipboardStack(id: UUID(), name: trimmed)
+        let chosenColor = color ?? nextStackColor()
+        let stack = ClipboardStack(id: UUID(), name: trimmed, color: chosenColor)
         ClipboardSQLite.bindText(stack.id.uuidString, to: stmt, at: 1)
         ClipboardSQLite.bindText(trimmed, to: stmt, at: 2)
         ClipboardSQLite.bindInt64(Int64(stacks.count), to: stmt, at: 3)
+        ClipboardSQLite.bindText(chosenColor.rawValue, to: stmt, at: 4)
         guard stepAndReset(stmt) else { return nil }
         stacks.append(stack)
         revision &+= 1
         return stack
+    }
+
+    private func nextStackColor() -> ClipboardStackColor {
+        let used = Set(stacks.filter { !$0.isFavorites }.map(\.color))
+        let preferred: [ClipboardStackColor] = [.coral, .blue, .green, .orange, .purple, .teal, .pink, .indigo]
+        if let unused = preferred.first(where: { !used.contains($0) }) { return unused }
+        return ClipboardStackColor.defaultColor(for: stacks.count)
+    }
+
+    @discardableResult
+    func setStackColor(_ id: ClipboardStack.ID, color: ClipboardStackColor) -> Bool {
+        guard let index = stacks.firstIndex(where: { $0.id == id }) else { return false }
+        if stacks[index].color == color { return true }
+        guard let stmt = prepare("UPDATE stacks SET color = ? WHERE id = ?") else { return false }
+        defer { sqlite3_finalize(stmt) }
+        ClipboardSQLite.bindText(color.rawValue, to: stmt, at: 1)
+        ClipboardSQLite.bindText(id.uuidString, to: stmt, at: 2)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        stacks[index].color = color
+        revision &+= 1
+        return true
     }
 
     func renameStack(_ id: ClipboardStack.ID, to name: String) -> Bool {
@@ -121,13 +144,25 @@ extension ClipboardStore {
     func loadStackState() {
         var loadedStacks: [ClipboardStack] = []
         stackMembership = [:]
-        if let stmt = prepare("SELECT id, name FROM stacks ORDER BY position, rowid") {
+        if let stmt = prepare("SELECT id, name, color FROM stacks ORDER BY position, rowid") {
+            var customIndex = 0
             while sqlite3_step(stmt) == SQLITE_ROW {
                 if let idString = ClipboardSQLite.columnString(stmt, 0),
                     let id = UUID(uuidString: idString),
                     let name = ClipboardSQLite.columnString(stmt, 1)
                 {
-                    loadedStacks.append(ClipboardStack(id: id, name: name))
+                    let storedColor = ClipboardSQLite.columnString(stmt, 2)
+                        .flatMap(ClipboardStackColor.init(rawValue:))
+                    let resolvedColor: ClipboardStackColor
+                    if let storedColor {
+                        resolvedColor = storedColor
+                    } else if id == ClipboardStack.favoritesID {
+                        resolvedColor = .amber
+                    } else {
+                        resolvedColor = ClipboardStackColor.defaultColor(for: customIndex)
+                    }
+                    if id != ClipboardStack.favoritesID { customIndex += 1 }
+                    loadedStacks.append(ClipboardStack(id: id, name: name, color: resolvedColor))
                 }
             }
             sqlite3_finalize(stmt)

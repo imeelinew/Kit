@@ -186,12 +186,53 @@ enum ClipboardRetention: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Curated accent colors for named stacks (Pinboards).
+enum ClipboardStackColor: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case coral
+    case orange
+    case amber
+    case green
+    case teal
+    case blue
+    case indigo
+    case purple
+    case pink
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .coral: "Red"
+        case .orange: "Orange"
+        case .amber: "Yellow"
+        case .green: "Green"
+        case .teal: "Teal"
+        case .blue: "Blue"
+        case .indigo: "Indigo"
+        case .purple: "Purple"
+        case .pink: "Pink"
+        }
+    }
+
+    static func defaultColor(for index: Int) -> ClipboardStackColor {
+        let palette: [ClipboardStackColor] = [.coral, .blue, .green, .orange, .purple, .teal, .pink, .indigo]
+        return palette[abs(index) % palette.count]
+    }
+}
+
 /// A named group. An item belongs to at most one stack.
 struct ClipboardStack: Identifiable, Equatable, Hashable, Sendable {
     static let favoritesID = UUID(uuidString: "06B436E3-A20C-4A35-BC75-CE46FC877F42")!
 
     let id: UUID
     var name: String
+    var color: ClipboardStackColor
+
+    init(id: UUID, name: String, color: ClipboardStackColor? = nil) {
+        self.id = id
+        self.name = name
+        self.color = color ?? (id == Self.favoritesID ? .amber : .coral)
+    }
 
     var isFavorites: Bool { id == Self.favoritesID }
 }

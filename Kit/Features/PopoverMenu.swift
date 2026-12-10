@@ -2,10 +2,11 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// A menu row's optional leading glyph: an SF Symbol, or a real app icon drawn from `IconCache`.
+/// A menu row's optional leading glyph: an SF Symbol, a color dot, or a real app icon drawn from `IconCache`.
 enum PopoverMenuIcon: Equatable {
     case symbol(String)
     case file(path: String)
+    case colorDot(ClipboardStackColor)
 
     /// Target app icon for paste rows; returns nil when unknown without any fallback icon.
     static func paste(_ target: PasteTarget?) -> PopoverMenuIcon? {
@@ -29,6 +30,7 @@ struct PopoverMenuItem: Equatable {
     var centersFilterLabel = false
     var hasNewItems = false
     var isChecked = false
+    var hasSeparatorBefore = false
 
     @MainActor
     init(
@@ -40,7 +42,7 @@ struct PopoverMenuItem: Equatable {
         switch action {
         case .about:
             title = "About Kit"
-            icon = .symbol("info")
+            icon = .symbol("info.circle")
         case .checkForUpdates:
             title = "Check for Updates"
             icon = .symbol("arrow.triangle.2.circlepath")
@@ -49,6 +51,12 @@ struct PopoverMenuItem: Equatable {
             title = "Settings…"
             icon = .symbol("gearshape")
             shortcut = "⌘,"
+            hasSeparatorBefore = true
+        case .togglePauseClipboard:
+            let paused = AppCore.shared.isClipboardPaused
+            title = paused ? "Resume Kit" : "Pause Kit"
+            icon = .symbol(paused ? "play.circle" : "pause.circle")
+            hasSeparatorBefore = true
         case .quit:
             title = "Quit Kit…"
             icon = .symbol("power")
@@ -69,6 +77,11 @@ struct PopoverMenuItem: Equatable {
             title = "Copy to Clipboard"
             icon = .symbol("doc.on.doc")
             shortcut = PaletteShortcut.copyToClipboard.displayString
+        case .quickLook:
+            title = "Quick Look"
+            icon = .symbol("eye")
+            shortcut = "⌘Y"
+            hasSeparatorBefore = true
         case .pinToScreen:
             title = "Pin to Screen"
             icon = .symbol("pin")
@@ -85,9 +98,11 @@ struct PopoverMenuItem: Equatable {
             icon = .symbol("trash")
             isDestructive = true
             shortcut = "⌃⌫"
+            hasSeparatorBefore = true
         case .addToFavorites:
             title = "Add to Favorites"
             icon = .symbol("star")
+            hasSeparatorBefore = true
         case .removeFromFavorites:
             title = "Remove from Favorites"
             icon = .symbol("star.slash")
@@ -102,7 +117,7 @@ struct PopoverMenuItem: Equatable {
         case .assignToStack(let item, let stack):
             title = stack.isFavorites ? "Favorites" : stack.name
             verbatimTitle = stack.isFavorites ? nil : stack.name
-            icon = stack.isFavorites ? .symbol("star") : nil
+            icon = stack.isFavorites ? .symbol("star") : .colorDot(stack.color)
             isChecked = AppCore.shared.clipboardStore.stackID(for: item.id) == stack.id
         case .setKindFilter(let filter):
             title = filter.kind?.typeLabel ?? "All Types"
@@ -113,11 +128,11 @@ struct PopoverMenuItem: Equatable {
             if let stack {
                 title = stack.isFavorites ? "Favorites" : stack.name
                 verbatimTitle = stack.isFavorites ? nil : stack.name
-                icon = stack.isFavorites ? .symbol("star") : nil
+                icon = stack.isFavorites ? .symbol("star") : .colorDot(stack.color)
                 isChecked = stackFilter == stack.id
             } else {
                 title = "Clipboard"
-                icon = .symbol("tray")
+                icon = .symbol("clock.arrow.circlepath")
                 isChecked = stackFilter == nil
             }
         case .newStack:
@@ -125,11 +140,17 @@ struct PopoverMenuItem: Equatable {
             icon = .symbol("plus")
         case .renameStack:
             title = "Rename…"
-            icon = nil
+            icon = .symbol("pencil")
+        case .setStackColor(let stack, let color):
+            title = color.title
+            icon = .colorDot(color)
+            isChecked = stack.color == color
+            hasSeparatorBefore = color == .coral && !stack.isFavorites
         case .deleteStack:
             title = "Delete Stack…"
-            icon = nil
+            icon = .symbol("trash")
             isDestructive = true
+            hasSeparatorBefore = true
         }
     }
 }
@@ -140,7 +161,7 @@ struct PaletteMenuOverlay: NSViewRepresentable {
     let isPeeking: Bool
     let items: [PopoverMenuItem]
     @Binding var selection: Int
-    let stackControlWidth: CGFloat
+    let anchorPoint: CGPoint?
     let namingRow: Int?
     let namingEdit: StackNameEdit?
     @Binding var namingText: String
@@ -155,7 +176,7 @@ struct PaletteMenuOverlay: NSViewRepresentable {
     func updateNSView(_ view: PaletteMenuOverlayView, context: Context) {
         view.update(
             overlay: overlay, isPeeking: isPeeking, items: items, selection: selection,
-            stackControlWidth: stackControlWidth, namingRow: namingRow, namingEdit: namingEdit,
+            anchorPoint: anchorPoint, namingRow: namingRow, namingEdit: namingEdit,
             namingText: namingText, locale: context.environment.locale, reduceMotion: reduceMotion,
             onSelect: { selection = $0 }, onActivate: onActivate,
             onRightClick: onRightClick, onNameChange: { namingText = $0 },
@@ -169,7 +190,7 @@ final class PaletteMenuOverlayView: NSView {
     private var presentedOverlay: PaletteOverlay = .none
     private var presentationPending = false
     private var presentationScheduled = false
-    private var stackControlWidth: CGFloat = 0
+    private var anchorPoint: CGPoint?
     private var onClose: (() -> Void)?
     private var open = false
     private var isPeeking = false
@@ -194,13 +215,13 @@ final class PaletteMenuOverlayView: NSView {
 
     func update(
         overlay: PaletteOverlay, isPeeking: Bool, items: [PopoverMenuItem], selection: Int,
-        stackControlWidth: CGFloat, namingRow: Int?, namingEdit: StackNameEdit?,
+        anchorPoint: CGPoint?, namingRow: Int?, namingEdit: StackNameEdit?,
         namingText: String, locale: Locale, reduceMotion: Bool,
         onSelect: @escaping (Int) -> Void, onActivate: @escaping (Int) -> Void,
         onRightClick: @escaping (Int) -> Void, onNameChange: @escaping (String) -> Void,
         onHoverChange: @escaping (Bool) -> Void, onClose: @escaping () -> Void
     ) {
-        self.stackControlWidth = stackControlWidth
+        self.anchorPoint = anchorPoint
         self.onClose = onClose
         self.reduceMotion = reduceMotion
         open = overlay.isOpen
@@ -302,14 +323,36 @@ final class PaletteMenuOverlayView: NSView {
     override func layout() {
         super.layout()
         guard let menuView, let placement else { return }
-        let height = menuView.menuHeight
-        let top = Theme.Size.headerPadding + Theme.Size.headerHeight
-        let trailing = placement == 2
-            ? Theme.Spacing.md * 3 + stackControlWidth : Theme.Spacing.md * 2
-        menuView.frame = NSRect(
-            x: placement == 0 ? 8 : bounds.width - Theme.Size.menuWidth - (placement == 1 ? 8 : trailing),
-            y: placement < 2 ? bounds.height - height - 8 : top,
-            width: Theme.Size.menuWidth, height: height)
+        let width = Theme.Size.menuWidth
+        let maxHeight = max(120, bounds.height - 20)
+        let height = min(menuView.menuHeight, maxHeight)
+        let topBarBottom = Theme.Size.headerPadding + Theme.Size.headerHeight
+        let pad: CGFloat = 12
+        let x: CGFloat
+        let y: CGFloat
+        switch placement {
+        case 0:
+            // Top-right App Menu anchored under the `···` button (Paste style)
+            x = bounds.width - width - 16
+            y = topBarBottom + 2
+        case 1:
+            // Card context / actions menu anchored near the target card, clamped cleanly inside shelf
+            let preferredX = (anchorPoint?.x ?? bounds.midX) - width / 2
+            x = min(max(pad, preferredX), max(pad, bounds.width - width - pad))
+            let preferredY = (anchorPoint?.y ?? topBarBottom) + 6
+            y = min(max(pad, preferredY), max(pad, bounds.height - height - pad))
+        case 2:
+            // Type filter dropdown anchored below the search area
+            let preferredX = (anchorPoint?.x ?? bounds.midX - 110) - width / 2
+            x = min(max(pad, preferredX), max(pad, bounds.width - width - pad))
+            y = topBarBottom + 2
+        default:
+            // Stack actions anchored right under the target stack tab
+            let preferredX = (anchorPoint?.x ?? bounds.midX) - width / 2
+            x = min(max(pad, preferredX), max(pad, bounds.width - width - pad))
+            y = topBarBottom + 2
+        }
+        menuView.frame = NSRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
         schedulePresentation()
     }
 
@@ -357,9 +400,9 @@ private enum PaletteMenuTransition {
             return
         }
         let scale = appearing ? Theme.Motion.menuScale : 0.96
-        let shiftY: CGFloat = (placement < 2 ? 1 : -1) * (appearing ? 6 : 4)
-        let anchor = CGPoint(x: placement == 0 ? 0 : view.bounds.width,
-                             y: placement < 2 ? view.bounds.height : 0)
+        let shiftY: CGFloat = -(appearing ? 6 : 4)
+        let anchor = CGPoint(x: placement == 0 ? view.bounds.width : view.bounds.width / 2,
+                             y: 0)
         let pivot = CGPoint(x: anchor.x - layer.anchorPoint.x * view.bounds.width,
                             y: anchor.y - layer.anchorPoint.y * view.bounds.height)
         var small = CATransform3DMakeTranslation(
@@ -413,16 +456,22 @@ private enum PaletteMenuTransition {
 }
 
 private final class NativePopoverMenu: NSGlassEffectView {
+    private let scrollView = NSScrollView()
     private let rowsView = FlippedMenuView()
     private var rows: [NativeMenuRow] = []
+    private var separators: [Int: NSView] = [:]
     private var nameRow: NativeStackNameRow?
     private var namingEdit: StackNameEdit?
     private var namingRow: Int?
     override var isFlipped: Bool { true }
 
+    private static let separatorSlotHeight: CGFloat = 9
+
     var menuHeight: CGFloat {
         Theme.Spacing.sm * 2 + rows.enumerated().reduce(CGFloat.zero) { result, entry in
-            result + (entry.offset == namingRow ? NativeStackNameRow.rowHeight : entry.element.rowHeight)
+            let sep = (entry.offset > 0 && lastItems.indices.contains(entry.offset) && lastItems[entry.offset].hasSeparatorBefore)
+                ? Self.separatorSlotHeight : 0
+            return result + sep + (entry.offset == namingRow ? NativeStackNameRow.rowHeight : entry.element.rowHeight)
         } + CGFloat(max(0, rows.count - 1))
     }
 
@@ -431,7 +480,13 @@ private final class NativePopoverMenu: NSGlassEffectView {
         style = .regular
         cornerRadius = Theme.Radius.menuPanel
         wantsLayer = true
-        contentView = rowsView
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.hasHorizontalScroller = false
+        scrollView.documentView = rowsView
+        contentView = scrollView
         setAccessibilityElement(true)
         setAccessibilityRole(.menu)
     }
@@ -472,8 +527,15 @@ private final class NativePopoverMenu: NSGlassEffectView {
         if contentChanged {
             lastItems = items
             lastLocale = locale
+            separators.values.forEach { $0.removeFromSuperview() }
+            separators.removeAll()
             let reservesIcons = items.contains { $0.icon != nil }
             for (index, item) in items.enumerated() {
+                if index > 0 && item.hasSeparatorBefore {
+                    let line = MenuSeparatorView()
+                    rowsView.addSubview(line)
+                    separators[index] = line
+                }
                 let row = rows[index]
                 row.configure(item: item, locale: locale, reservesIcons: reservesIcons)
                 row.selected = index == selection
@@ -540,8 +602,13 @@ private final class NativePopoverMenu: NSGlassEffectView {
 
     override func layout() {
         super.layout()
+        scrollView.frame = bounds
         var y = Theme.Spacing.sm
         for (index, row) in rows.enumerated() {
+            if let sep = separators[index] {
+                sep.frame = NSRect(x: Theme.Spacing.xl, y: y + 4, width: bounds.width - Theme.Spacing.xl * 2, height: 1)
+                y += Self.separatorSlotHeight
+            }
             let height = index == namingRow ? NativeStackNameRow.rowHeight : row.rowHeight
             let rect = NSRect(x: Theme.Spacing.sm, y: y,
                               width: bounds.width - Theme.Spacing.sm * 2, height: height)
@@ -549,6 +616,14 @@ private final class NativePopoverMenu: NSGlassEffectView {
             if index == namingRow { nameRow?.frame = rect }
             y += height + 1
         }
+        rowsView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y + Theme.Spacing.sm))
+    }
+}
+
+private final class MenuSeparatorView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.withAlphaComponent(0.45).setFill()
+        bounds.fill()
     }
 }
 
@@ -615,6 +690,7 @@ private final class NativeStackNameRow: NSView, NSTextFieldDelegate {
 private final class NativeMenuRow: NSControl {
     private var title = ""
     private var icon: NSImage?
+    private var colorDot: NSColor?
     private var centeredLabel: CTLine?
     private var symbol = false
     private var shortcut: [String] = []
@@ -633,7 +709,7 @@ private final class NativeMenuRow: NSControl {
     private let capFont = NSFont.preferredFont(forTextStyle: .caption1)
     var rowHeight: CGFloat {
         max(ceil(rowFont.ascender - rowFont.descender + rowFont.leading), reservesIcons ? Theme.Size.menuIcon : 0,
-            !shortcut.isEmpty ? Theme.Size.keyCap : 0) + Theme.Spacing.md * 2
+            !shortcut.isEmpty ? Theme.Size.keyCap : 0) + 10
     }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
@@ -657,9 +733,20 @@ private final class NativeMenuRow: NSControl {
                 .applying(.init(hierarchicalColor: destructive ? .systemRed : .secondaryLabelColor))
             icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration)
+            colorDot = nil
             symbol = true
-        case .file(let path): icon = IconCache.icon(forFile: path); symbol = false
-        case nil: icon = nil; symbol = false
+        case .file(let path):
+            icon = IconCache.icon(forFile: path)
+            colorDot = nil
+            symbol = false
+        case .colorDot(let stackColor):
+            icon = nil
+            colorDot = stackColor.nsColor
+            symbol = false
+        case nil:
+            icon = nil
+            colorDot = nil
+            symbol = false
         }
         centeredLabel = item.centersFilterLabel ? CTLineCreateWithAttributedString(
             NSAttributedString(string: title, attributes: [
@@ -692,7 +779,12 @@ private final class NativeMenuRow: NSControl {
             NSBezierPath(roundedRect: bounds, xRadius: Theme.Radius.menuRow, yRadius: Theme.Radius.menuRow).fill()
         }
         let opacity: CGFloat = isEnabled ? 1 : 0.5
-        if let icon {
+        if let colorDot {
+            let dotSize: CGFloat = 10
+            let dotRect = NSRect(x: 8 + (20 - dotSize) / 2, y: (bounds.height - dotSize) / 2, width: dotSize, height: dotSize)
+            colorDot.withAlphaComponent(opacity).setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+        } else if let icon {
             let rect = NSRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
             if symbol {
                 // Symbol images retain their configured hierarchy when drawn at their natural aspect ratio

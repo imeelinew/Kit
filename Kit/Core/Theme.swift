@@ -119,22 +119,33 @@ enum Theme {
         static let menuRow: CGFloat = 10
         static let menuPanel: CGFloat = 16
         static let thumbnail: CGFloat = 6
-        static let card: CGFloat = 10
+        static let card: CGFloat = 15
         static let keyCap: CGFloat = 6
     }
 
     enum Size {
-        static let panelWidth: CGFloat = 750
-        static let panelHeight: CGFloat = 475
-        static let headerHeight: CGFloat = 44
-        /// Vertical breathing room above the search row — constant across compact/expanded so the bar never shifts when typing flips the state; also the compact bar's symmetric top/bottom slack.
-        static let headerPadding: CGFloat = 10
-        static let bottomBarHeight: CGFloat = 52
+        static let panelWidth: CGFloat = 1120
+        static let panelHeight: CGFloat = 338
+        static let panelHorizontalInset: CGFloat = 14
+        static let panelBottomInset: CGFloat = 12
+        static let panelMaxWidth: CGFloat = 1800
+        static let headerHeight: CGFloat = 46
+        /// Vertical breathing room above the top bar.
+        static let headerPadding: CGFloat = 8
+        static let bottomBarHeight: CGFloat = 0
+        static let cardWidth: CGFloat = 248
+        static let cardHeight: CGFloat = 256
+        static let cardOuterPadding: CGFloat = 4
+        static let cardSpacing: CGFloat = 6
+        static let cardHeaderHeight: CGFloat = 54
+        static let cardFooterHeight: CGFloat = 30
+        static let cardHeaderIcon: CGFloat = 44
+        static let cardSelectionStroke: CGFloat = 3
         static let rowIcon: CGFloat = 24
         static let keyCap: CGFloat = 18
-        static let menuButton: CGFloat = 36
+        static let menuButton: CGFloat = 32
         static let clipboardListWidth: CGFloat = 290
-        static let menuWidth: CGFloat = 276
+        static let menuWidth: CGFloat = 252
         /// Square slot for a popover-menu row's leading glyph. 20 (not the 16 the artwork suggests) because an `IconCache` app icon only paints ~85% of its canvas: at 20 its visible artwork is 17pt, matching the 17–18pt a `.body` SF Symbol renders at, so symbol and app-icon rows read the same size.
         static let menuIcon: CGFloat = 20
     }
@@ -161,6 +172,28 @@ enum Theme {
         static let cardStroke = Color.primary.opacity(0.10)
         /// Whitish tint layered into the Liquid Glass floating controls (action group + menu circle) so the glass reads frosted rather than clear.
         static let glassFrost = Color.white.opacity(0.05)
+        /// Selection ring accent around the focused clipboard card.
+        static let cardSelectionRing = NSColor(srgbRed: 0.18, green: 0.46, blue: 0.98, alpha: 1)
+    }
+}
+
+extension ClipboardStackColor {
+    var nsColor: NSColor {
+        switch self {
+        case .coral: NSColor(srgbRed: 0.93, green: 0.29, blue: 0.24, alpha: 1)
+        case .orange: NSColor(srgbRed: 0.93, green: 0.54, blue: 0.21, alpha: 1)
+        case .amber: NSColor(srgbRed: 0.86, green: 0.62, blue: 0.14, alpha: 1)
+        case .green: NSColor(srgbRed: 0.20, green: 0.70, blue: 0.41, alpha: 1)
+        case .teal: NSColor(srgbRed: 0.14, green: 0.65, blue: 0.71, alpha: 1)
+        case .blue: NSColor(srgbRed: 0.20, green: 0.47, blue: 0.96, alpha: 1)
+        case .indigo: NSColor(srgbRed: 0.37, green: 0.36, blue: 0.90, alpha: 1)
+        case .purple: NSColor(srgbRed: 0.65, green: 0.30, blue: 0.90, alpha: 1)
+        case .pink: NSColor(srgbRed: 0.91, green: 0.26, blue: 0.51, alpha: 1)
+        }
+    }
+
+    var swiftUIColor: Color {
+        Color(nsColor: nsColor)
     }
 }
 

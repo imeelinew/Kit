@@ -713,7 +713,7 @@ final class ClipboardStore {
             \(ClipboardSQLite.itemSelection) WHERE id = ? LIMIT 1
             """)
         insertStackStmt = prepare(
-            "INSERT INTO stacks(id, name, position) VALUES(?,?,?)")
+            "INSERT INTO stacks(id, name, position, color) VALUES(?,?,?,?)")
         upsertMembershipStmt = prepare(
             """
             INSERT INTO stack_items(item_id, stack_id) VALUES(?,?)

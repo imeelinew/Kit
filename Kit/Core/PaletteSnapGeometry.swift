@@ -46,6 +46,17 @@ struct PaletteSnapGeometry {
         defaultFrame(preferredSize: panelSize)
     }
 
+    /// Bottom-docked Paste-style shelf frame spanning the usable width of the target screen.
+    var shelfFrame: CGRect {
+        let inset = Theme.Size.panelHorizontalInset
+        let maxUsableWidth = max(320, visibleFrame.width - inset * 2)
+        let width = min(maxUsableWidth, Theme.Size.panelMaxWidth).rounded()
+        let height = min(Theme.Size.panelHeight, max(240, visibleFrame.height - 32)).rounded()
+        let x = (visibleFrame.midX - width / 2).rounded()
+        let y = (visibleFrame.minY + Theme.Size.panelBottomInset).rounded()
+        return constrained(CGRect(x: x, y: y, width: width, height: height))
+    }
+
     var left: CGFloat { defaultFrame.minX }
     var right: CGFloat { defaultFrame.maxX }
     var top: CGFloat { defaultFrame.maxY }

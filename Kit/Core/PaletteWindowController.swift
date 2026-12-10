@@ -88,12 +88,12 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             }
             panel.alphaValue = 1
             panel.setFrame(finalFrame, display: false)
-            // Commit the complete selection, preview and footer while still offscreen.
+            // Commit the complete selection, cards and top bar while still offscreen.
             panel.contentView?.layoutSubtreeIfNeeded()
             panel.displayIfNeeded()
             panel.makeKeyAndOrderFront(nil)
             panel.orderFrontRegardless()
-            panel.requestSearchFocus()
+            panel.animateShelfEntrance()
             NotificationCenter.default.post(name: ImageThumbnail.fileDidChange, object: nil)
             isPresenting = false
             presentationTask = nil
@@ -106,7 +106,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                     NSApp.activate(ignoringOtherApps: true)
                     panel.makeKeyAndOrderFront(nil)
                 }
-                panel.requestSearchFocus()
             }
         }
     }
@@ -124,6 +123,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         // before any teardown, and keep it masked until show() has prepared the next frame.
         panel?.alphaValue = 0
         core.palette.imageQuickLookOpen = false
+        core.palette.quickLookOpen = false
         ImageQuickLook.close(immediately: true)
         if let panel, panel.isVisible {
             panel.orderOut(nil)
@@ -162,6 +162,12 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         guard isVisible, !hiding, modalAlertDepth == 0, sharePicker == nil else { return }
+        // Keep the shelf open when focus moves into a child Quick Look popover.
+        if let panel, let keyWindow = NSApp.keyWindow,
+            panel.childWindows?.contains(where: { $0 === keyWindow }) == true
+        {
+            return
+        }
         core.hidePalette(restoreFocus: false)
     }
 
@@ -173,9 +179,9 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         sharePickerFileAccess = fileAccess
         sharePicker = picker
         let anchor = NSRect(
-            x: view.bounds.maxX - Theme.Size.bottomBarHeight,
-            y: view.isFlipped ? view.bounds.maxY - Theme.Size.bottomBarHeight : view.bounds.minY,
-            width: 1, height: Theme.Size.bottomBarHeight)
+            x: view.bounds.midX,
+            y: view.isFlipped ? Theme.Size.headerHeight : view.bounds.maxY - Theme.Size.headerHeight,
+            width: 1, height: 1)
         picker.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
     }
 
@@ -220,9 +226,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         guard let screen = targetScreen() else { return nil }
         return PaletteSnapGeometry(
             screenFrame: screen.frame,
-            visibleFrame: screen.visibleFrame,
-            panelSize: CGSize(width: Theme.Size.panelWidth, height: Theme.Size.panelHeight)
-        ).frame(for: core.settings.palettePlacement)
+            visibleFrame: screen.visibleFrame
+        ).shelfFrame
     }
 
     private func targetScreen() -> NSScreen? {

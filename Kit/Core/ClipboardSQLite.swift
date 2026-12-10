@@ -161,7 +161,7 @@ extension ClipboardSQLite {
         let database: OpaquePointer
 
         private static var currentUserVersion: Int32 {
-            Int32(300 + ClipboardImageTextRecognition.version)
+            Int32(310 + ClipboardImageTextRecognition.version)
         }
 
         func prepare() -> Bool {
@@ -169,9 +169,13 @@ extension ClipboardSQLite {
             else { return false }
             if userVersion() == Self.currentUserVersion { return true }
             guard execute(Self.coreSchema), let tableInfo = itemsTableInfo() else { return false }
+            let stackColumns = tableColumns("stacks")
             let hadItemsFTS = tableExists("items_fts")
             let hadImageOCRFTS = tableExists("image_ocr_fts")
             return ClipboardSQLite.transaction(in: database) {
+                if !stackColumns.contains("color") {
+                    guard execute("ALTER TABLE stacks ADD COLUMN color TEXT") else { return false }
+                }
                 let definitions = [
                     ("first_copied_at", "REAL"), ("copy_count", "INTEGER NOT NULL DEFAULT 1"),
                     ("file_urls", "TEXT"), ("file_bookmarks", "BLOB"), ("file_signature", "TEXT"),
@@ -258,6 +262,19 @@ extension ClipboardSQLite {
             guard status == SQLITE_DONE else { return nil }
             let hasIntegerPK = pkColumns.count == 1 && pkColumns[0].type == "INTEGER"
             return TableInfo(columns: columns, hasIntegerPrimaryKey: hasIntegerPK)
+        }
+
+        private func tableColumns(_ name: String) -> Set<String> {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(database, "PRAGMA table_info(\(name))", -1, &statement, nil) == SQLITE_OK,
+                let statement
+            else { return [] }
+            var columns = Set<String>()
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let col = ClipboardSQLite.columnString(statement, 1) { columns.insert(col) }
+            }
+            return columns
         }
 
         private func tableExists(_ name: String) -> Bool {
@@ -355,7 +372,8 @@ extension ClipboardSQLite {
             CREATE TABLE IF NOT EXISTS stacks(
               id TEXT NOT NULL UNIQUE,
               name TEXT NOT NULL,
-              position INTEGER NOT NULL
+              position INTEGER NOT NULL,
+              color TEXT
             );
             INSERT INTO stacks(id, name, position) VALUES('\(ClipboardStack.favoritesID.uuidString)', 'Favorites', -1)
               ON CONFLICT(id) DO NOTHING;
