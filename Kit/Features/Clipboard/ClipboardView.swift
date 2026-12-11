@@ -167,8 +167,11 @@ struct ClipboardCardShelf: NSViewRepresentable {
             collectionView.onExternalDragCompleted = { [weak self] itemIDs in
                 self?.onExternalDragCompleted?(itemIDs)
             }
-            collectionView.onDraggingItemIDsChanged = { [weak self] itemIDs in
-                self?.updateDraggingItemIDs(itemIDs)
+            collectionView.onDraggingItemIDsChanged = { [weak self] itemIDs, animated in
+                self?.updateDraggingItemIDs(itemIDs, animated: animated)
+            }
+            collectionView.cardSurfaceWindowRectForID = { [weak self] itemID in
+                self?.cardSurfaceWindowRect(for: itemID)
             }
 
             let scrollView = ClipboardShelfScrollView()
@@ -454,6 +457,14 @@ struct ClipboardCardShelf: NSViewRepresentable {
             return (image, frame)
         }
 
+        private func cardSurfaceWindowRect(for itemID: ClipboardItem.ID) -> CGRect? {
+            guard let collectionView, let index = itemIndexByID[itemID],
+                let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
+            else { return nil }
+            let rect = cardItem.cardView.cardSurfaceFrame(in: nil)
+            return rect.isEmpty ? nil : rect
+        }
+
         private func makeDragPayload(at index: Int) -> ClipboardCardDragPayload? {
             guard items.indices.contains(index), let collectionView,
                 let cardItem = collectionView.item(at: IndexPath(item: index, section: 0)) as? ClipboardCardItem
@@ -492,12 +503,15 @@ struct ClipboardCardShelf: NSViewRepresentable {
             let preview = cardItem.cardView.snapshotImage()
             let cardFrameInCollection = cardItem.cardView.convert(
                 cardItem.cardView.bounds, to: collectionView)
+            let cardSurfaceWindowRect = cardItem.cardView.cardSurfaceFrame(in: nil)
             return ClipboardCardDragPayload(
+                primaryItemID: primaryItem.id,
                 itemIDs: dragItems.map(\.id),
                 pasteboardItems: writers,
                 badgeCount: dragItems.count,
                 previewImage: preview,
-                cardFrameInCollection: cardFrameInCollection)
+                cardFrameInCollection: cardFrameInCollection,
+                cardSurfaceWindowRect: cardSurfaceWindowRect)
         }
 
         private func makeSinglePasteboardItem(for item: ClipboardItem) -> NSPasteboardItem? {
@@ -594,7 +608,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             }
         }
 
-        private func updateDraggingItemIDs(_ ids: Set<ClipboardItem.ID>) {
+        private func updateDraggingItemIDs(_ ids: Set<ClipboardItem.ID>, animated: Bool) {
             guard draggingItemIDs != ids else { return }
             draggingItemIDs = ids
             guard let collectionView else { return }
@@ -603,7 +617,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
                 else { continue }
                 let entry = items[indexPath.item]
-                cardItem.cardView.setDraggedOut(ids.contains(entry.id), animated: true)
+                cardItem.cardView.setDraggedOut(ids.contains(entry.id), animated: animated)
             }
         }
 
@@ -850,14 +864,23 @@ final class ClipboardShelfScrollView: NSScrollView {
 // MARK: - Collection View with Click, Hold, Drag-to-Stack, Drag-Out Paste & Right-Click Handling
 
 struct ClipboardCardDragPayload {
+    let primaryItemID: ClipboardItem.ID
     let itemIDs: [ClipboardItem.ID]
     let pasteboardItems: [NSPasteboardItem]
     let badgeCount: Int
     let previewImage: NSImage?
     let cardFrameInCollection: CGRect
+    let cardSurfaceWindowRect: CGRect
 }
 
 final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling {
+    private struct ActiveDragSession {
+        let primaryItemID: ClipboardItem.ID
+        let itemIDs: [ClipboardItem.ID]
+        let previewImage: NSImage?
+        let previewSize: NSSize
+        let fallbackSurfaceWindowRect: CGRect
+    }
     private struct ActiveHold {
         let index: Int
         weak var cardView: ClipboardCardView?
@@ -894,18 +917,22 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     var onRightClickIndex: ((Int, CGPoint) -> Void)?
     var dragPayloadForIndex: ((Int) -> ClipboardCardDragPayload?)?
     var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
-    var onDraggingItemIDsChanged: ((Set<ClipboardItem.ID>) -> Void)?
+    var onDraggingItemIDsChanged: ((Set<ClipboardItem.ID>, Bool) -> Void)?
+    var cardSurfaceWindowRectForID: ((ClipboardItem.ID) -> CGRect?)?
     private(set) var hoveredIndex: Int = -1
     private var activeHold: ActiveHold?
     private var pendingPointer: PendingPointer?
-    private var activeDragItemIDs: [ClipboardItem.ID] = []
+    private var activeDrag: ActiveDragSession?
     private var didRetreatForExternalDrag = false
+    private var returnOverlayPanel: NSPanel?
+    private var returnAnimationGeneration: UInt64 = 0
 
     override var acceptsFirstResponder: Bool { false }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             cancelActiveHold()
+            cancelReturnAnimation(restoreSources: true)
             pendingPointer = nil
         }
         super.viewWillMove(toWindow: newWindow)
@@ -1095,6 +1122,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     // MARK: - NSDraggingSource
 
     private func startCardDrag(at index: Int, startPoint: NSPoint, event: NSEvent) {
+        cancelReturnAnimation(restoreSources: true)
         guard let payload = dragPayloadForIndex?(index), !payload.pasteboardItems.isEmpty else { return }
         let previewScale: CGFloat = 0.64
         let rawSize = payload.previewImage?.size ?? NSSize(width: Theme.Size.cardWidth, height: Theme.Size.cardHeight)
@@ -1104,10 +1132,10 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         let dragImage = Self.styledDragPreview(
             from: payload.previewImage, size: previewSize, badgeCount: payload.badgeCount)
         let dragFrame = NSRect(
-            x: startPoint.x - previewSize.width / 2,
-            y: startPoint.y - previewSize.height / 2,
-            width: previewSize.width,
-            height: previewSize.height)
+            x: startPoint.x - dragImage.size.width / 2,
+            y: startPoint.y - dragImage.size.height / 2,
+            width: dragImage.size.width,
+            height: dragImage.size.height)
 
         let draggingItems = payload.pasteboardItems.enumerated().map { idx, pbItem -> NSDraggingItem in
             let item = NSDraggingItem(pasteboardWriter: pbItem)
@@ -1115,13 +1143,20 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             return item
         }
 
-        activeDragItemIDs = payload.itemIDs
+        activeDrag = ActiveDragSession(
+            primaryItemID: payload.primaryItemID,
+            itemIDs: payload.itemIDs,
+            previewImage: payload.previewImage,
+            previewSize: previewSize,
+            fallbackSurfaceWindowRect: payload.cardSurfaceWindowRect)
         didRetreatForExternalDrag = false
         (window as? PalettePanel)?.isDraggingCard = true
-        onDraggingItemIDsChanged?(Set(payload.itemIDs))
+        onDraggingItemIDsChanged?(Set(payload.itemIDs), true)
 
         let session = beginDraggingSession(with: draggingItems, event: event, source: self)
-        session.animatesToStartingPositionsOnCancelOrFail = true
+        // We drive our own seamless 0.64× -> 1.0× return-to-slot animation on cancel so the
+        // card expands straight back into its exact slot with zero ghosting or offset snap.
+        session.animatesToStartingPositionsOnCancelOrFail = false
         session.draggingFormation = .pile
     }
 
@@ -1159,24 +1194,200 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
     ) {
         let panel = window as? PalettePanel
-        let itemIDs = activeDragItemIDs
+        let drag = activeDrag
         let retreated = didRetreatForExternalDrag
-        activeDragItemIDs = []
+        activeDrag = nil
         didRetreatForExternalDrag = false
         panel?.isDraggingCard = false
-        onDraggingItemIDsChanged?([])
 
+        let pointerScreen = NSEvent.mouseLocation
         let droppedInsideShelf = panel.map { p in
             let shelfMinX = p.frame.minX + Theme.Size.panelShadowPadHorizontal
             let shelfMaxX = p.frame.maxX - Theme.Size.panelShadowPadHorizontal
-            return screenPoint.y <= p.expandedVisibleTopY
-                && screenPoint.x >= shelfMinX && screenPoint.x <= shelfMaxX
+            return pointerScreen.y <= p.expandedVisibleTopY
+                && pointerScreen.x >= shelfMinX && pointerScreen.x <= shelfMaxX
         } ?? false
-        if operation != [], !itemIDs.isEmpty, retreated || !droppedInsideShelf {
-            onExternalDragCompleted?(itemIDs)
-        } else if retreated {
+
+        if operation != [], let drag, !drag.itemIDs.isEmpty, retreated || !droppedInsideShelf {
+            onDraggingItemIDsChanged?([], false)
+            onExternalDragCompleted?(drag.itemIDs)
+            return
+        }
+
+        if retreated {
             panel?.setExternalDragRetreat(false)
         }
+
+        guard let drag, let panel, let previewImage = drag.previewImage,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            onDraggingItemIDsChanged?([], true)
+            return
+        }
+
+        let surfaceWindowRect = cardSurfaceWindowRectForID?(drag.primaryItemID)
+            ?? drag.fallbackSurfaceWindowRect
+        guard !surfaceWindowRect.isEmpty else {
+            onDraggingItemIDsChanged?([], true)
+            return
+        }
+
+        let expandedOrigin = panel.expandedFrame.origin
+        let targetScreenRect = NSRect(
+            x: expandedOrigin.x + surfaceWindowRect.minX,
+            y: expandedOrigin.y + surfaceWindowRect.minY,
+            width: surfaceWindowRect.width,
+            height: surfaceWindowRect.height)
+        let startScreenRect = NSRect(
+            x: pointerScreen.x - drag.previewSize.width / 2,
+            y: pointerScreen.y - drag.previewSize.height / 2,
+            width: drag.previewSize.width,
+            height: drag.previewSize.height)
+
+        animateCancelledDragReturn(
+            image: previewImage,
+            from: startScreenRect,
+            to: targetScreenRect,
+            synchronizedWithRetreat: retreated)
+    }
+
+    private func cancelReturnAnimation(restoreSources: Bool) {
+        returnAnimationGeneration &+= 1
+        if let overlay = returnOverlayPanel {
+            overlay.orderOut(nil)
+            returnOverlayPanel = nil
+        }
+        if restoreSources {
+            onDraggingItemIDsChanged?([], false)
+        }
+    }
+
+    /// Flies the released 0.64× drag thumbnail straight into its exact 1.0× card slot on a GPU-backed
+    /// Core Animation layer, then swaps instantaneously back to the real card with zero double-vision.
+    private func animateCancelledDragReturn(
+        image: NSImage,
+        from startScreenRect: NSRect,
+        to targetScreenRect: NSRect,
+        synchronizedWithRetreat: Bool
+    ) {
+        cancelReturnAnimation(restoreSources: false)
+        let generation = returnAnimationGeneration
+
+        let pad: CGFloat = 36
+        let canvasFrame = startScreenRect.union(targetScreenRect).insetBy(dx: -pad, dy: -pad).integral
+        let overlay = NSPanel(
+            contentRect: canvasFrame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        overlay.isOpaque = false
+        overlay.backgroundColor = .clear
+        overlay.hasShadow = false
+        overlay.ignoresMouseEvents = true
+        overlay.level = .popUpMenu
+        overlay.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        overlay.animationBehavior = .none
+
+        let hostView = NSView(frame: NSRect(origin: .zero, size: canvasFrame.size))
+        hostView.wantsLayer = true
+        overlay.contentView = hostView
+
+        let startLocal = NSRect(
+            x: startScreenRect.minX - canvasFrame.minX,
+            y: startScreenRect.minY - canvasFrame.minY,
+            width: startScreenRect.width,
+            height: startScreenRect.height)
+        let endLocal = NSRect(
+            x: targetScreenRect.minX - canvasFrame.minX,
+            y: targetScreenRect.minY - canvasFrame.minY,
+            width: targetScreenRect.width,
+            height: targetScreenRect.height)
+
+        let backingScale = overlay.backingScaleFactor
+        let shadowLayer = CALayer()
+        shadowLayer.contentsScale = backingScale
+        shadowLayer.frame = startLocal
+        shadowLayer.shadowColor = NSColor.black.cgColor
+        shadowLayer.shadowOpacity = 0.26
+        shadowLayer.shadowRadius = 10
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -4)
+
+        let cardLayer = CALayer()
+        cardLayer.contentsScale = backingScale
+        cardLayer.frame = CGRect(origin: .zero, size: startLocal.size)
+        cardLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+        cardLayer.contentsGravity = .resize
+        cardLayer.cornerRadius = Theme.Radius.card * 0.64
+        cardLayer.cornerCurve = .continuous
+        cardLayer.masksToBounds = true
+        cardLayer.borderWidth = 1
+        cardLayer.borderColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        shadowLayer.addSublayer(cardLayer)
+        hostView.layer?.addSublayer(shadowLayer)
+
+        returnOverlayPanel = overlay
+        overlay.orderFrontRegardless()
+        overlay.displayIfNeeded()
+
+        let distance = hypot(targetScreenRect.midX - startScreenRect.midX,
+                             targetScreenRect.midY - startScreenRect.midY)
+        let duration: CFTimeInterval = synchronizedWithRetreat
+            ? 0.25
+            : min(0.26, max(0.18, 0.17 + Double(distance) * 0.00016))
+        let timing = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(timing)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.returnAnimationGeneration == generation else { return }
+                // Restore source card instantly underneath the pixel-aligned overlay before hiding it.
+                self.onDraggingItemIDsChanged?([], false)
+                self.returnOverlayPanel?.orderOut(nil)
+                self.returnOverlayPanel = nil
+            }
+        }
+
+        let startPos = CGPoint(x: startLocal.midX, y: startLocal.midY)
+        let endPos = CGPoint(x: endLocal.midX, y: endLocal.midY)
+        let startBounds = CGRect(origin: .zero, size: startLocal.size)
+        let endBounds = CGRect(origin: .zero, size: endLocal.size)
+
+        func animate(_ layer: CALayer, keyPath: String, from: Any, to: Any) {
+            let anim = CABasicAnimation(keyPath: keyPath)
+            anim.fromValue = from
+            anim.toValue = to
+            anim.duration = duration
+            anim.timingFunction = timing
+            layer.add(anim, forKey: keyPath)
+        }
+
+        shadowLayer.position = endPos
+        shadowLayer.bounds = endBounds
+        shadowLayer.shadowOpacity = 0.08
+        shadowLayer.shadowRadius = 3
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -1)
+        animate(shadowLayer, keyPath: "position", from: startPos, to: endPos)
+        animate(shadowLayer, keyPath: "bounds", from: startBounds, to: endBounds)
+        animate(shadowLayer, keyPath: "shadowOpacity", from: Float(0.26), to: Float(0.08))
+        animate(shadowLayer, keyPath: "shadowRadius", from: CGFloat(10), to: CGFloat(3))
+        animate(shadowLayer, keyPath: "shadowOffset", from: CGSize(width: 0, height: -4), to: CGSize(width: 0, height: -1))
+
+        let endCardPos = CGPoint(x: endBounds.midX, y: endBounds.midY)
+        let startCardPos = CGPoint(x: startBounds.midX, y: startBounds.midY)
+        cardLayer.position = endCardPos
+        cardLayer.bounds = endBounds
+        cardLayer.cornerRadius = Theme.Radius.card
+        cardLayer.borderColor = NSColor.clear.cgColor
+        animate(cardLayer, keyPath: "position", from: startCardPos, to: endCardPos)
+        animate(cardLayer, keyPath: "bounds", from: startBounds, to: endBounds)
+        animate(cardLayer, keyPath: "cornerRadius", from: Theme.Radius.card * 0.64, to: Theme.Radius.card)
+        animate(cardLayer, keyPath: "borderColor",
+                from: NSColor.white.withAlphaComponent(0.32).cgColor,
+                to: NSColor.clear.cgColor)
+
+        CATransaction.commit()
     }
 
     private static func styledDragPreview(

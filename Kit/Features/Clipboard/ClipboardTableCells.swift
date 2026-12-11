@@ -219,6 +219,7 @@ final class ClipboardCardView: NSView {
         isCommandHeld = false
         isDraggedOut = false
         shadowContainer.alphaValue = 1
+        selectionRingView.alphaValue = 1
         resetHoldImmediately()
         selectionRingView.isHidden = true
         metaPillView.isHidden = false
@@ -338,15 +339,17 @@ final class ClipboardCardView: NSView {
     func setDraggedOut(_ draggedOut: Bool, animated: Bool) {
         guard isDraggedOut != draggedOut else { return }
         isDraggedOut = draggedOut
-        let targetAlpha: CGFloat = draggedOut ? 0.36 : 1
+        let targetAlpha: CGFloat = draggedOut ? 0.34 : 1
         if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = draggedOut ? 0.14 : 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 self.shadowContainer.animator().alphaValue = targetAlpha
+                self.selectionRingView.animator().alphaValue = targetAlpha
             }
         } else {
             shadowContainer.alphaValue = targetAlpha
+            selectionRingView.alphaValue = targetAlpha
         }
     }
 

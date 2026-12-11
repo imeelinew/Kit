@@ -80,9 +80,14 @@ final class PalettePanel: NSPanel {
     /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
     var glassSurfaceView: NSView? { glassView }
 
+    /// The shelf frame when fully expanded (even while temporarily retreated to the Dock edge).
+    var expandedFrame: NSRect {
+        externalDragRestFrame ?? frame
+    }
+
     /// Visible top Y of the Liquid Glass shelf when fully expanded.
     var expandedVisibleTopY: CGFloat {
-        (externalDragRestFrame ?? frame).maxY - Theme.Size.panelShadowPadTop
+        expandedFrame.maxY - Theme.Size.panelShadowPadTop
     }
 
     /// Visible top Y of the Liquid Glass shelf when retreated for external drag: aligns flush
