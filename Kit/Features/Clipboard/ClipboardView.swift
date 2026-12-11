@@ -97,6 +97,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var boundsToken: NotificationToken?
         private var fileDidChangeToken: NotificationToken?
         private var lastResultsGeneration: UInt64?
+        private var draggingItemIDs: Set<ClipboardItem.ID> = []
         private var lastKindFilter: ClipboardKindFilter?
         private var lastStackFilter: ClipboardStack.ID?
         private var lastStackColor: ClipboardStackColor?
@@ -165,6 +166,9 @@ struct ClipboardCardShelf: NSViewRepresentable {
             }
             collectionView.onExternalDragCompleted = { [weak self] itemIDs in
                 self?.onExternalDragCompleted?(itemIDs)
+            }
+            collectionView.onDraggingItemIDsChanged = { [weak self] itemIDs in
+                self?.updateDraggingItemIDs(itemIDs)
             }
 
             let scrollView = ClipboardShelfScrollView()
@@ -409,6 +413,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 locale: locale,
                 store: store
             )
+            cardItem.cardView.setDraggedOut(draggingItemIDs.contains(entry.id), animated: false)
             return cardItem
         }
 
@@ -585,6 +590,20 @@ struct ClipboardCardShelf: NSViewRepresentable {
                     locale: locale,
                     store: store
                 )
+                cardItem.cardView.setDraggedOut(draggingItemIDs.contains(entry.id), animated: false)
+            }
+        }
+
+        private func updateDraggingItemIDs(_ ids: Set<ClipboardItem.ID>) {
+            guard draggingItemIDs != ids else { return }
+            draggingItemIDs = ids
+            guard let collectionView else { return }
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                guard items.indices.contains(indexPath.item),
+                    let cardItem = collectionView.item(at: indexPath) as? ClipboardCardItem
+                else { continue }
+                let entry = items[indexPath.item]
+                cardItem.cardView.setDraggedOut(ids.contains(entry.id), animated: true)
             }
         }
 
@@ -776,6 +795,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             onSelectedFrameChange = nil
             onExternalDragCompleted = nil
             onLoadMore = nil
+            draggingItemIDs.removeAll()
             thumbnailPrefetchStopped = true
             thumbnailPrefetcher.cancel()
         }
@@ -874,6 +894,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
     var onRightClickIndex: ((Int, CGPoint) -> Void)?
     var dragPayloadForIndex: ((Int) -> ClipboardCardDragPayload?)?
     var onExternalDragCompleted: (([ClipboardItem.ID]) -> Void)?
+    var onDraggingItemIDsChanged: ((Set<ClipboardItem.ID>) -> Void)?
     private(set) var hoveredIndex: Int = -1
     private var activeHold: ActiveHold?
     private var pendingPointer: PendingPointer?
@@ -1097,6 +1118,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         activeDragItemIDs = payload.itemIDs
         didRetreatForExternalDrag = false
         (window as? PalettePanel)?.isDraggingCard = true
+        onDraggingItemIDsChanged?(Set(payload.itemIDs))
 
         let session = beginDraggingSession(with: draggingItems, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
@@ -1142,6 +1164,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         activeDragItemIDs = []
         didRetreatForExternalDrag = false
         panel?.isDraggingCard = false
+        onDraggingItemIDsChanged?([])
 
         let droppedInsideShelf = panel.map { p in
             let shelfMinX = p.frame.minX + Theme.Size.panelShadowPadHorizontal

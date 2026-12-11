@@ -133,8 +133,11 @@ struct PinnedTextContent: View {
         let pointSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
         let font = ClipboardPreviewFont.regular(ofSize: pointSize)
         let edge = contentInset
-        let insets = 2 * edge + PreviewTextView.trailingGutter
-        let lines = text.prefix(4_096).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).prefix(32)
+        let layoutInsets = 2 * edge + PreviewTextView.trailingGutter
+        // Extra safety margin accounts for NSLayoutManager vs attributed-string measurement deltas
+        // so copied lines preserve their original line breaks without accidental 1-word wrapping.
+        let lineFitSafety: CGFloat = 12
+        let lines = text.prefix(8_192).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).prefix(64)
         let widths = lines.map { line in
             let sample = line.prefix(240)
             if let terminalText {
@@ -143,15 +146,19 @@ struct PinnedTextContent: View {
             }
             return (String(sample) as NSString).size(withAttributes: [.font: font]).width
         }
-        let idealWidth = max((widths.max() ?? 0) + insets, minimumSize.width)
-        let widthLimit = min(terminalText != nil ? 600 : 540, availableWidth)
-        let width = min(ceil(idealWidth), widthLimit)
-        let contentWidth = max(1, width - insets)
+        let maxLineWidth = widths.max() ?? 0
+        let idealWidth = max(ceil(maxLineWidth) + layoutInsets + lineFitSafety, minimumSize.width)
+        let widthLimit = terminalText != nil
+            ? min((availableWidth * 0.88).rounded(), 1_040)
+            : min((availableWidth * 0.72).rounded(), 760)
+        let width = min(ceil(idealWidth), max(minimumSize.width, widthLimit))
+        let contentWidth = max(1, width - layoutInsets)
         let rows = widths.reduce(CGFloat(0)) { $0 + max(1, ceil($1 / contentWidth)) }
         let rowHeight = terminalText != nil
             ? TerminalTextLayout.lineHeight(for: font) : font.ascender - font.descender + font.leading
-        let idealHeight = max(Self.headerHeight + edge + rows * rowHeight + 4, minimumSize.height)
-        let height = min(ceil(idealHeight), 360, availableHeight)
+        let idealHeight = max(Self.headerHeight + edge + rows * rowHeight + 8, minimumSize.height)
+        let maxHeight = min(540, (availableHeight * 0.65).rounded())
+        let height = min(ceil(idealHeight), max(minimumSize.height, maxHeight))
         return CGRect(x: visibleFrame.midX - width / 2, y: visibleFrame.midY - height / 2,
                       width: width, height: height)
     }

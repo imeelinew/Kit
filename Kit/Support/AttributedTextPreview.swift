@@ -21,7 +21,7 @@ enum ClipboardPreviewFont {
 struct TerminalTextPreview: View, Equatable {
     let layout: TerminalTextLayout
     var query = ""
-    var wrapsLines = false
+    var wrapsLines = true
 
     var body: some View {
         let text = layout.attributedText

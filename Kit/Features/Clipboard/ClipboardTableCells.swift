@@ -48,6 +48,7 @@ final class ClipboardCardView: NSView {
     private var isHoveredCard = false
     private var isCommandHeld = false
     private var isHoldingCard = false
+    private var isDraggedOut = false
 
     override var isFlipped: Bool { true }
 
@@ -216,6 +217,8 @@ final class ClipboardCardView: NSView {
         isSelectedCard = false
         isHoveredCard = false
         isCommandHeld = false
+        isDraggedOut = false
+        shadowContainer.alphaValue = 1
         resetHoldImmediately()
         selectionRingView.isHidden = true
         metaPillView.isHidden = false
@@ -329,6 +332,21 @@ final class ClipboardCardView: NSView {
                     format: AppLocalization.string("%lld Characters", locale: locale),
                     Int64(source.count)),
                 showCapsule: false)
+        }
+    }
+
+    func setDraggedOut(_ draggedOut: Bool, animated: Bool) {
+        guard isDraggedOut != draggedOut else { return }
+        isDraggedOut = draggedOut
+        let targetAlpha: CGFloat = draggedOut ? 0.36 : 1
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = draggedOut ? 0.14 : 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.shadowContainer.animator().alphaValue = targetAlpha
+            }
+        } else {
+            shadowContainer.alphaValue = targetAlpha
         }
     }
 
