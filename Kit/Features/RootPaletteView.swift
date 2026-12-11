@@ -292,12 +292,11 @@ struct RootPaletteView: View {
                         leading: {
                             if stack.isFavorites {
                                 Image(systemName: "star.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(ClipboardStackColor.amber.swiftUIColor)
+                                    .offset(y: -0.5)
                             } else {
-                                Circle()
-                                    .fill(stack.color.swiftUIColor)
-                                    .frame(width: 8.5, height: 8.5)
+                                StackColorDot(color: stack.color)
                             }
                         },
                         onResolveAnchor: { view in
@@ -326,6 +325,16 @@ struct RootPaletteView: View {
 }
 
 // MARK: - Top Bar Subcomponents
+
+private struct StackColorDot: View {
+    let color: ClipboardStackColor
+
+    var body: some View {
+        Circle()
+            .fill(color.swiftUIColor)
+            .frame(width: 10, height: 10)
+    }
+}
 
 private struct StackTabPill<Leading: View>: View {
     let title: String
@@ -535,9 +544,7 @@ private struct InlineStackNamePill: View {
     var body: some View {
         HStack(spacing: 6) {
             if !isFavorites {
-                Circle()
-                    .fill(color.swiftUIColor)
-                    .frame(width: 8.5, height: 8.5)
+                StackColorDot(color: color)
             }
             InlineStackTextField(text: $text, selectAllOnMount: selectAllOnMount)
                 .frame(width: 112, height: 20)
@@ -625,9 +632,7 @@ private struct NewStackSlot: View {
                     Circle()
                         .fill(dotHovered ? color.swiftUIColor.opacity(0.22) : Color.clear)
                         .frame(width: 18, height: 18)
-                    Circle()
-                        .fill(color.swiftUIColor)
-                        .frame(width: 9, height: 9)
+                    StackColorDot(color: color)
                 }
                 .frame(width: 18, height: 18)
                 .contentShape(Circle())
@@ -676,7 +681,7 @@ private struct MoreMenuButton: View {
     var body: some View {
         Image(systemName: "ellipsis")
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(hovered ? Color.primary : Color.primary.opacity(0.72))
+            .foregroundStyle(Color.primary)
             .frame(width: Theme.Size.menuButton, height: Theme.Size.menuButton)
             .background(Circle().fill(hovered ? Color.primary.opacity(0.07) : Color.clear))
             .contentShape(Circle())
