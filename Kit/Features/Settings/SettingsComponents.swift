@@ -172,8 +172,6 @@ struct LiquidGlassSegmentedPicker<Option: Hashable & Identifiable>: View {
             .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.76))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .scaleEffect(isLensActive ? 1.06 : 1)
-            .offset(x: isLensActive ? magneticPullX : 0)
             .padding(.horizontal, 12)
             .frame(height: 24)
             .background {

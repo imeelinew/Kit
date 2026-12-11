@@ -238,6 +238,7 @@ final class PreviewTextScrollView: KitScrollView {
         didSet {
             guard wrapsLines != oldValue else { return }
             hasHorizontalScroller = !wrapsLines
+            horizontalScrollElasticity = wrapsLines ? .none : .automatic
             needsLayout = true
         }
     }
@@ -245,6 +246,7 @@ final class PreviewTextScrollView: KitScrollView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         edgeDissolve = .bottom(Self.fadeHeight)
+        horizontalScrollElasticity = .none
 
         textView.drawsBackground = false
         textView.isEditable = false

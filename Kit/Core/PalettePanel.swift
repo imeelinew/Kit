@@ -73,25 +73,85 @@ final class PalettePanel: NSPanel {
     private weak var flightOverlay: StackFlightOverlayView?
     private var pendingSearchFocusRequest: UUID?
     private var isRetreatedForExternalDrag = false
+    private var externalDragRestFrame: NSRect?
+    private var externalDragRetreatGeneration: UInt64 = 0
     var isDraggingCard = false
 
     /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
     var glassSurfaceView: NSView? { glassView }
 
+    /// Visible top Y of the Liquid Glass shelf when fully expanded.
+    var expandedVisibleTopY: CGFloat {
+        (externalDragRestFrame ?? frame).maxY - Theme.Size.panelShadowPadTop
+    }
+
+    /// Visible top Y of the Liquid Glass shelf when retreated for external drag: aligns flush
+    /// with the top of a bottom-docked Dock (`visibleFrame.minY`), or leaves a 56pt peek strip
+    /// if the Dock is auto-hidden or on a side edge.
+    var retreatedVisibleTopY: CGFloat {
+        let base = externalDragRestFrame ?? frame
+        let targetScreen = screen
+            ?? NSScreen.screens.first { $0.frame.intersects(base) }
+            ?? NSScreen.main
+        guard let targetScreen else { return base.minY + 56 }
+        let dockHeight = max(0, targetScreen.visibleFrame.minY - targetScreen.frame.minY)
+        return targetScreen.frame.minY + (dockHeight > 8 ? dockHeight : 56)
+    }
+
+    private var retreatedFrame: NSRect {
+        let base = externalDragRestFrame ?? frame
+        let targetMaxY = retreatedVisibleTopY + Theme.Size.panelShadowPadTop
+        let targetOriginY = min(base.minY, (targetMaxY - base.height).rounded())
+        return NSRect(x: base.minX, y: targetOriginY, width: base.width, height: base.height)
+    }
+
+    func cancelExternalDragRetreat() {
+        externalDragRetreatGeneration &+= 1
+        isRetreatedForExternalDrag = false
+        externalDragRestFrame = nil
+    }
+
     func setExternalDragRetreat(_ retreated: Bool) {
         guard isRetreatedForExternalDrag != retreated else { return }
         isRetreatedForExternalDrag = retreated
-        ignoresMouseEvents = retreated
-        let targetAlpha: CGFloat = retreated ? 0 : 1
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            alphaValue = targetAlpha
-        } else {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = retreated ? 0.14 : 0.16
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                self.animator().alphaValue = targetAlpha
+        externalDragRetreatGeneration &+= 1
+        let generation = externalDragRetreatGeneration
+
+        if retreated {
+            if externalDragRestFrame == nil {
+                externalDragRestFrame = frame
             }
+            ignoresMouseEvents = true
+        } else {
+            ignoresMouseEvents = false
         }
+
+        let targetFrame = retreated ? retreatedFrame : (externalDragRestFrame ?? frame)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            setFrame(targetFrame, display: true)
+            if !retreated { externalDragRestFrame = nil }
+            return
+        }
+
+        // Match the shelf's open/close vertical slide cadence with no alpha fade.
+        let timing = retreated
+            ? CAMediaTimingFunction(controlPoints: 0.42, 0, 0.2, 1)
+            : CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.24
+            ctx.timingFunction = timing
+            self.animator().setFrame(targetFrame, display: true)
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.externalDragRetreatGeneration == generation, self.isVisible else { return }
+                if self.frame != targetFrame {
+                    self.setFrame(targetFrame, display: true)
+                }
+                if !retreated {
+                    self.externalDragRestFrame = nil
+                }
+            }
+        })
     }
 
     func registerSearchPillView(_ view: NSView) { searchPillView = view }
@@ -169,7 +229,7 @@ final class PalettePanel: NSPanel {
     override func orderOut(_ sender: Any?) {
         paletteViewModel?.isCommandHeld = false
         isDraggingCard = false
-        isRetreatedForExternalDrag = false
+        cancelExternalDragRetreat()
         flightOverlay?.clearActiveFlights()
         super.orderOut(sender)
     }

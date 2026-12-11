@@ -59,6 +59,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         install(
             PinnedImageContent(
                 image: image,
+                chrome: panel.chrome,
                 onClose: onClose
             ),
             in: panel
@@ -84,7 +85,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let onClose = closeAction(for: item.id)
         panel.onClose = onClose
         install(PinnedTextContent(text: text, kind: item.kind, terminalText: terminalText,
-                                  settings: settings, onClose: onClose), in: panel)
+                                  settings: settings, chrome: panel.chrome, onClose: onClose), in: panel)
         present(panel, itemID: item.id, finalFrame: finalFrame, sourceRect: sourceRect)
     }
 
@@ -99,16 +100,10 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
     }
 
     private func activate(_ panel: PinnedImagePanel) {
-        // Trackpad gesture events are delivered to the active application. The clipboard palette
-        // is intentionally non-activating. Pinned windows need mouse gestures and key events.
-        NSApp.activate()
-        panel.makeKeyAndOrderFront(nil)
+        // Non-activating floating panels sit cleanly above other apps without stealing focus.
+        // Hover scroll-to-zoom, edge resize, and grabber moves all work focus-free, while
+        // clicking text content promotes the panel to key for text selection and ⌘C copying.
         panel.orderFrontRegardless()
-        DispatchQueue.main.async { [weak panel] in
-            guard let panel, panel.isVisible, !panel.isClosing, !panel.isKeyWindow else { return }
-            NSApp.activate()
-            panel.makeKeyAndOrderFront(nil)
-        }
     }
 
     /// Bring an existing panel forward unless its display is in exclusive fullscreen.
@@ -221,7 +216,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
     private func makePanel(title: String, frame: CGRect) -> PinnedImagePanel {
         let panel = PinnedImagePanel(
             contentRect: frame,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )

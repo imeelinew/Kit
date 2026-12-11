@@ -7,15 +7,48 @@ final class PinnedImagePanel: NSPanel {
         case closeButton, move, resize(PinnedResizeEdge)
     }
 
+    private enum ManagedCursor: Equatable {
+        case resize(PinnedResizeEdge)
+        case grab
+    }
+
     var onClose: (() -> Void)?
     var geometry: PinnedImageGeometry?
+    let chrome = PinnedCardChromeState()
     var isTransitioning = false
     var isClosing = false
     private(set) var hasUserInteracted = false
     private var appliedFrame: CGRect?
-    private var cursorEdge: PinnedResizeEdge?
+    private var managedCursor: ManagedCursor?
     private(set) var isRoutingLeftMouseDown = false
     private static let commandModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+    /// Visual frame of the top-center drag pill in top-left SwiftUI coordinates.
+    /// Vertically centered with the 28×28 close button (y = 10...38, midY = 24), and shifts right
+    /// only on very narrow cards so it never collides with the close button.
+    static func grabberVisualRect(forWidth width: CGFloat) -> CGRect {
+        let pillWidth = min(52, max(32, width - 96))
+        let pillHeight: CGFloat = 20
+        let minX: CGFloat = 46
+        let centeredX = (width - pillWidth) / 2
+        let x = max(minX, min(centeredX, max(minX, width - pillWidth - 10)))
+        return CGRect(x: x.rounded(), y: 14, width: pillWidth.rounded(), height: pillHeight)
+    }
+
+    /// Lower-left AppKit hit area for the top-center drag pill. Leaves the top 8pt strip free
+    /// for top-edge resizing and keeps clear of the close button.
+    private static func grabberHitRect(in bounds: CGRect) -> CGRect {
+        let visual = grabberVisualRect(forWidth: bounds.width)
+        let hitWidth = visual.width + 16
+        let hitX = max(42, min(visual.midX - hitWidth / 2, max(42, bounds.width - hitWidth - 6)))
+        let topLimit = bounds.maxY - 8
+        let bottomLimit = max(bounds.minY, bounds.maxY - 38)
+        return CGRect(
+            x: hitX,
+            y: bottomLimit,
+            width: max(0, min(hitWidth, bounds.maxX - hitX - 6)),
+            height: max(0, topLimit - bottomLimit))
+    }
 
     func markAppliedFrame(_ rect: CGRect) {
         appliedFrame = rect
@@ -90,16 +123,38 @@ final class PinnedImagePanel: NSPanel {
             zoom(by: event.magnification)
             return
         }
-        // Let AppKit process leftMouseDown activation before the hosting view starts a drag or resize.
+        // Focus-free hover scroll-to-zoom for floating image cards: works without stealing focus
+        // from the active app. Text cards keep normal vertical scrolling.
+        if geometry != nil, event.type == .scrollWheel, !isClosing {
+            if event.momentumPhase.isEmpty,
+                abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
+                event.scrollingDeltaY != 0
+            {
+                let directionalY = event.isDirectionInvertedFromDevice
+                    ? -event.scrollingDeltaY : event.scrollingDeltaY
+                let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.0045 : 0.035
+                zoom(by: directionalY * scale)
+            }
+            return
+        }
+        // Make text floating cards key only when the user clicks the text content to select/copy,
+        // keeping grabber moves, edge resizes, and close clicks completely non-activating.
         let routingLeftMouseDown = event.type == .leftMouseDown
-        if routingLeftMouseDown { isRoutingLeftMouseDown = true }
+        if routingLeftMouseDown {
+            isRoutingLeftMouseDown = true
+            if geometry == nil, pointerTarget(at: event.locationInWindow) == nil {
+                makeKey()
+            }
+        }
         defer { if routingLeftMouseDown { isRoutingLeftMouseDown = false } }
         super.sendEvent(event)
-        // Apply after hosting dispatch so SwiftUI cannot replace the edge cursor
+        // Apply after hosting dispatch so SwiftUI cannot replace the edge or grabber cursor.
         switch event.type {
         case .mouseMoved, .mouseEntered, .cursorUpdate, .leftMouseUp:
+            updateHoverState(at: event.locationInWindow)
             updateCursor(at: event.locationInWindow)
         case .mouseExited:
+            updateHoverState(at: nil)
             updateCursor(at: nil)
         default:
             break
@@ -117,19 +172,26 @@ final class PinnedImagePanel: NSPanel {
         guard rect.contains(local) else { return nil }
         let close = CGRect(x: 10, y: rect.maxY - 38, width: 28, height: 28)
         if close.contains(local) { return .closeButton }
+        if Self.grabberHitRect(in: rect).contains(local) { return .move }
         if let edge = PinnedResizeEdge.hit(at: local, in: rect) { return .resize(edge) }
-        return .move
+        return nil
     }
 
     /// Track window movement inside AppKit instead of `performDrag(with:)` so mouse-down
-    /// activation and mouse-up stay balanced with AppKit's deferred activation tracking.
+    /// stays non-activating and keeps grabber hover state crisp.
     func trackMove() {
         guard !isClosing else { return }
         hasUserInteracted = true
+        chrome.isDragging = true
+        NSCursor.closedHand.push()
         let startOrigin = frame.origin
         let startPointer = NSEvent.mouseLocation
         defer {
-            updateCursor(at: mouseLocationOutsideOfEventStream)
+            NSCursor.pop()
+            chrome.isDragging = false
+            let pointer = mouseLocationOutsideOfEventStream
+            updateHoverState(at: pointer)
+            updateCursor(at: pointer)
         }
         while let event = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]),
             event.type == .leftMouseDragged
@@ -145,12 +207,11 @@ final class PinnedImagePanel: NSPanel {
         }
     }
 
-    /// Synchronous tracking owns every drag event until mouse up, so neither SwiftUI nor the
-    /// Window Server can turn an edge press into a click-through or a window move.
+    /// Synchronous tracking owns every drag event until mouse up without stealing focus from
+    /// whichever application the user is currently working in.
     func trackResize(_ edge: PinnedResizeEdge) {
         guard !isClosing else { return }
         hasUserInteracted = true
-        makeKeyAndOrderFront(nil)
         let start = frame
         let pointer = NSEvent.mouseLocation
         // Include the start frame so a card partly outside the display never collapses
@@ -161,7 +222,9 @@ final class PinnedImagePanel: NSPanel {
         defer {
             NSCursor.pop()
             fitToScreen()
-            updateCursor(at: mouseLocationOutsideOfEventStream)
+            let currentLocation = mouseLocationOutsideOfEventStream
+            updateHoverState(at: currentLocation)
+            updateCursor(at: currentLocation)
         }
         while let event = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]),
             event.type == .leftMouseDragged
@@ -187,40 +250,81 @@ final class PinnedImagePanel: NSPanel {
             owner: self, userInfo: nil))
     }
 
+    private func updateHoverState(at location: CGPoint?) {
+        guard let location, let contentView else {
+            if chrome.isHovered { chrome.isHovered = false }
+            if chrome.isHoveringGrabber { chrome.isHoveringGrabber = false }
+            return
+        }
+        let point = contentView.convert(location, from: nil)
+        let inside = contentView.bounds.contains(point)
+        if chrome.isHovered != inside { chrome.isHovered = inside }
+        let overGrabber = inside && pointerTarget(at: location) == .move
+        if chrome.isHoveringGrabber != overGrabber { chrome.isHoveringGrabber = overGrabber }
+    }
+
     private func updateCursor(at location: CGPoint?) {
-        let edge: PinnedResizeEdge?
-        if let location, case .resize(let hit) = pointerTarget(at: location) {
-            edge = hit
+        let next: ManagedCursor?
+        if let location, let target = pointerTarget(at: location) {
+            switch target {
+            case .resize(let edge): next = .resize(edge)
+            case .move: next = .grab
+            case .closeButton: next = nil
+            }
         } else {
-            edge = nil
+            next = nil
         }
-        if let edge {
+
+        switch next {
+        case .resize(let edge):
             NSCursor.frameResize(position: edge.cursorPosition, directions: .all).set()
-        } else if cursorEdge != nil {
-            NSCursor.arrow.set()
+        case .grab:
+            NSCursor.openHand.set()
+        case nil:
+            if managedCursor != nil {
+                NSCursor.arrow.set()
+            }
         }
-        cursorEdge = edge
+        managedCursor = next
     }
 
     private func handleShortcut(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, event.keyCode == UInt16(kVK_ANSI_W),
+        guard event.type == .keyDown,
             event.modifierFlags.intersection(Self.commandModifiers) == .command
         else { return false }
-        if !event.isARepeat { onClose?() }
-        return true
+        switch Int(event.keyCode) {
+        case kVK_ANSI_W:
+            if !event.isARepeat { onClose?() }
+            return true
+        case kVK_ANSI_C:
+            guard let textView = firstResponder as? NSTextView,
+                textView.selectedRange().length > 0
+            else { return false }
+            textView.copy(nil)
+            return true
+        case kVK_ANSI_A:
+            guard let textView = firstResponder as? NSTextView else { return false }
+            textView.selectAll(nil)
+            return true
+        default:
+            return false
+        }
     }
 }
 
-/// Intercepts move and resize clicks after `NSWindow.sendEvent(_:)` has processed window
-/// activation, while leaving close-button clicks, scrolling, and hover to hosted subviews.
+/// Intercepts grabber-move and edge-resize clicks while passing close-button clicks, text
+/// selection, scrolling, and hover directly through to hosted subviews.
 final class PinnedHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         if let panel = window as? PinnedImagePanel, panel.isRoutingLeftMouseDown {
             let windowPoint = superview?.convert(point, to: nil) ?? point
-            if let target = panel.pointerTarget(at: windowPoint), target != .closeButton {
+            switch panel.pointerTarget(at: windowPoint) {
+            case .move, .resize:
                 return self
+            case .closeButton, nil:
+                break
             }
         }
         return super.hitTest(point)

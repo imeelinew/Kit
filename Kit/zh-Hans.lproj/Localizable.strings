@@ -278,3 +278,14 @@
 "Hover over any customized shortcut to reset it to its default." = "悬停已修改的快捷键行，点击右侧圆箭头可恢复默认。";
 "Preview" = "预览";
 "Float" = "悬浮";
+"Services" = "服务";
+"Hide Kit" = "隐藏 Kit";
+"Hide Others" = "隐藏其他";
+"Show All" = "全部显示";
+"Show Clipboard" = "打开剪贴板";
+"Close" = "关闭";
+"Window" = "窗口";
+"Minimize" = "最小化";
+"Bring All to Front" = "前置全部窗口";
+"Help" = "帮助";
+"Kit on GitHub" = "Kit GitHub 仓库";

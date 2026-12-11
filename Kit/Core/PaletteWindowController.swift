@@ -158,11 +158,16 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         }
 
         isDismissing = true
+        panel.cancelExternalDragRetreat()
         panel.ignoresMouseEvents = true
-        let endFrame = panel.frame.offsetBy(dx: 0, dy: -panel.frame.height)
+        let screenMinY = (panel.screen ?? NSScreen.main)?.frame.minY ?? 0
+        let remainingVisibleHeight = max(0, panel.frame.maxY - screenMinY)
+        let travel = min(panel.frame.height, remainingVisibleHeight + 4)
+        let endFrame = panel.frame.offsetBy(dx: 0, dy: -travel)
+        let duration = max(0.10, 0.24 * Double(travel / max(1, panel.frame.height)))
         // Symmetrical ease-in-out pace so the full downward glide reads at the same cadence as opening.
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.24
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.2, 1)
             panel.animator().setFrame(endFrame, display: true)
         }, completionHandler: { [weak self, weak panel] in

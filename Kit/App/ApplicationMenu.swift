@@ -1,8 +1,11 @@
 import AppKit
 
-/// Install the standard editing commands required by AppKit field editors in our manual app lifecycle.
+/// Installs the standard macOS main menu bar (matching native apps like Rex) so the Settings
+/// window and AppKit field editors have full application, file, edit, window, and help menus.
 @MainActor
 final class ApplicationMenu: NSObject, NSMenuItemValidation {
+    private static let repositoryURL = URL(string: "https://github.com/imeelinew/Kit")!
+
     private weak var core: AppCore?
     private var languageObserver: ObservationToken?
 
@@ -14,33 +17,71 @@ final class ApplicationMenu: NSObject, NSMenuItemValidation {
     }
 
     private func build(locale: Locale) {
+        func L(_ key: String) -> String {
+            AppLocalization.string(key, locale: locale)
+        }
+
+        func hideAutoIcon(_ item: NSMenuItem) {
+            if #available(macOS 27.0, *) {
+                item.preferredImageVisibility = .hidden
+            }
+        }
+
+        @discardableResult
+        func add(
+            _ title: String, action: Selector?, key: String? = nil, to menu: NSMenu,
+            target: AnyObject? = nil, modifiers: NSEvent.ModifierFlags = .command
+        ) -> NSMenuItem {
+            let item = NSMenuItem(title: L(title), action: action, keyEquivalent: key ?? "")
+            item.target = target
+            item.keyEquivalentModifierMask = modifiers
+            hideAutoIcon(item)
+            menu.addItem(item)
+            return item
+        }
+
         let mainMenu = NSMenu()
         let appMenu = NSMenu(title: "Kit")
-        let editMenu = NSMenu(title: AppLocalization.string("Edit", locale: locale))
-        for menu in [appMenu, editMenu] {
+        let fileMenu = NSMenu(title: L("File"))
+        let editMenu = NSMenu(title: L("Edit"))
+        let windowMenu = NSMenu(title: L("Window"))
+        let helpMenu = NSMenu(title: L("Help"))
+
+        for menu in [appMenu, fileMenu, editMenu, windowMenu, helpMenu] {
             let item = NSMenuItem()
             item.submenu = menu
             mainMenu.addItem(item)
         }
 
-        func add(
-            _ title: String, action: Selector, key: String?, to menu: NSMenu,
-            target: AnyObject? = nil, modifiers: NSEvent.ModifierFlags = .command
-        ) {
-            let item = NSMenuItem(
-                title: AppLocalization.string(title, locale: locale),
-                action: action, keyEquivalent: key ?? "")
-            item.target = target
-            item.keyEquivalentModifierMask = modifiers
-            menu.addItem(item)
-        }
+        // MARK: - Kit (Application Menu)
+        add("About Kit", action: #selector(about(_:)), to: appMenu, target: self)
+        appMenu.addItem(.separator())
+        add("Check for Updates", action: #selector(checkForUpdates(_:)), to: appMenu, target: self)
+        appMenu.addItem(.separator())
+        add("Settings…", action: #selector(openSettings(_:)), key: ",", to: appMenu, target: self)
+        appMenu.addItem(.separator())
 
-        // The menu bar only exists while the settings window is key, so there is no
-        // Settings item; About routes to the settings window's About page.
-        add("About Kit", action: #selector(about(_:)), key: nil, to: appMenu, target: self)
+        let servicesMenu = NSMenu(title: L("Services"))
+        let servicesItem = add("Services", action: nil, to: appMenu)
+        servicesItem.submenu = servicesMenu
+        appMenu.addItem(.separator())
+
+        add("Hide Kit", action: #selector(NSApplication.hide(_:)), key: "h", to: appMenu, target: NSApp)
+        add(
+            "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), key: "h",
+            to: appMenu, target: NSApp, modifiers: [.command, .option])
+        add(
+            "Show All", action: #selector(NSApplication.unhideAllApplications(_:)),
+            to: appMenu, target: NSApp)
         appMenu.addItem(.separator())
         add("Quit Kit…", action: #selector(quit(_:)), key: "q", to: appMenu, target: self)
 
+        // MARK: - File
+        add("Show Clipboard", action: #selector(showClipboard(_:)), to: fileMenu, target: self)
+        fileMenu.addItem(.separator())
+        add("Close", action: #selector(NSWindow.performClose(_:)), key: "w", to: fileMenu)
+
+        // MARK: - Edit
         add("Undo", action: Selector(("undo:")), key: "z", to: editMenu)
         add("Redo", action: Selector(("redo:")), key: "z", to: editMenu, modifiers: [.command, .shift])
         editMenu.addItem(.separator())
@@ -49,7 +90,21 @@ final class ApplicationMenu: NSObject, NSMenuItemValidation {
         add("Paste", action: #selector(NSText.paste(_:)), key: "v", to: editMenu)
         editMenu.addItem(.separator())
         add("Select All", action: #selector(NSText.selectAll(_:)), key: "a", to: editMenu)
+
+        // MARK: - Window
+        add("Minimize", action: #selector(NSWindow.performMiniaturize(_:)), key: "m", to: windowMenu)
+        windowMenu.addItem(.separator())
+        add(
+            "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)),
+            to: windowMenu, target: NSApp)
+
+        // MARK: - Help
+        add("Kit on GitHub", action: #selector(openGitHub(_:)), to: helpMenu, target: self)
+
         NSApp.mainMenu = mainMenu
+        NSApp.servicesMenu = servicesMenu
+        NSApp.windowsMenu = windowMenu
+        NSApp.helpMenu = helpMenu
     }
 
     private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
@@ -70,6 +125,16 @@ final class ApplicationMenu: NSObject, NSMenuItemValidation {
     }
 
     @objc private func about(_ sender: Any?) { core?.showSettings(tab: .about) }
+
+    @objc private func checkForUpdates(_ sender: Any?) { core?.checkForUpdates() }
+
+    @objc private func openSettings(_ sender: Any?) { core?.showSettings() }
+
+    @objc private func showClipboard(_ sender: Any?) { core?.togglePalette() }
+
+    @objc private func openGitHub(_ sender: Any?) {
+        NSWorkspace.shared.open(Self.repositoryURL)
+    }
 
     @objc private func quit(_ sender: Any?) { core?.requestQuit() }
 

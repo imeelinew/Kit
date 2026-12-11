@@ -1115,13 +1115,21 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
 
     override func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
         guard let panel = window as? PalettePanel else { return }
-        let upperBoundary = panel.frame.maxY
-        if !didRetreatForExternalDrag && screenPoint.y > upperBoundary + 12 {
-            didRetreatForExternalDrag = true
-            panel.setExternalDragRetreat(true)
-        } else if didRetreatForExternalDrag && screenPoint.y <= upperBoundary - 8 {
-            didRetreatForExternalDrag = false
-            panel.setExternalDragRetreat(false)
+        if !didRetreatForExternalDrag {
+            if screenPoint.y > panel.expandedVisibleTopY + 12 {
+                didRetreatForExternalDrag = true
+                panel.setExternalDragRetreat(true)
+            }
+        } else {
+            // Slide the shelf back up once the dragged card returns onto the Dock-aligned shelf strip.
+            let shelfMinX = panel.frame.minX + Theme.Size.panelShadowPadHorizontal
+            let shelfMaxX = panel.frame.maxX - Theme.Size.panelShadowPadHorizontal
+            if screenPoint.y <= panel.retreatedVisibleTopY + 4,
+                screenPoint.x >= shelfMinX, screenPoint.x <= shelfMaxX
+            {
+                didRetreatForExternalDrag = false
+                panel.setExternalDragRetreat(false)
+            }
         }
     }
 
@@ -1135,7 +1143,12 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
         didRetreatForExternalDrag = false
         panel?.isDraggingCard = false
 
-        let droppedInsideShelf = panel.map { $0.frame.contains(screenPoint) } ?? false
+        let droppedInsideShelf = panel.map { p in
+            let shelfMinX = p.frame.minX + Theme.Size.panelShadowPadHorizontal
+            let shelfMaxX = p.frame.maxX - Theme.Size.panelShadowPadHorizontal
+            return screenPoint.y <= p.expandedVisibleTopY
+                && screenPoint.x >= shelfMinX && screenPoint.x <= shelfMaxX
+        } ?? false
         if operation != [], !itemIDs.isEmpty, retreated || !droppedInsideShelf {
             onExternalDragCompleted?(itemIDs)
         } else if retreated {

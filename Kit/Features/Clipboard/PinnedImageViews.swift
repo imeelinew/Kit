@@ -1,5 +1,16 @@
 import AppKit
+import Observation
 import SwiftUI
+
+/// Window-tracked hover and drag state for floating cards so chrome controls respond
+/// immediately even when another application is active.
+@Observable
+@MainActor
+final class PinnedCardChromeState {
+    var isHovered = false
+    var isHoveringGrabber = false
+    var isDragging = false
+}
 
 @MainActor
 private struct PinnedCardBackground: View {
@@ -32,6 +43,7 @@ private struct PinnedCardBackground: View {
 struct PinnedImageContent: View {
     @Environment(\.colorScheme) private var colorScheme
     let image: NSImage
+    let chrome: PinnedCardChromeState
     let onClose: () -> Void
 
     var body: some View {
@@ -47,6 +59,8 @@ struct PinnedImageContent: View {
             PinnedCloseButton(action: onClose)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
+
+            PinnedDragGrabberOverlay(chrome: chrome)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -71,6 +85,7 @@ struct PinnedTextContent: View {
     let kind: ClipboardItem.Kind
     let terminalText: TerminalTextLayout?
     let settings: AppSettings
+    let chrome: PinnedCardChromeState
     let onClose: () -> Void
 
     var body: some View {
@@ -78,12 +93,14 @@ struct PinnedTextContent: View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         ZStack(alignment: .topLeading) {
             preview
-                .environment(\.previewTextSelectable, false)
+                .environment(\.previewTextSelectable, true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: Self.headerHeight, leading: edge, bottom: edge, trailing: edge))
 
             PinnedCloseButton(action: onClose)
                 .padding(10)
+
+            PinnedDragGrabberOverlay(chrome: chrome)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(shape)
@@ -97,7 +114,7 @@ struct PinnedTextContent: View {
 
     @ViewBuilder private var preview: some View {
         if let terminalText {
-            TerminalTextPreview(layout: terminalText).equatable()
+            TerminalTextPreview(layout: terminalText, wrapsLines: true).equatable()
         } else {
             switch kind {
             case .markdown where settings.renderMarkdown:
@@ -127,17 +144,44 @@ struct PinnedTextContent: View {
             return (String(sample) as NSString).size(withAttributes: [.font: font]).width
         }
         let idealWidth = max((widths.max() ?? 0) + insets, minimumSize.width)
-        let widthLimit = terminalText != nil ? availableWidth : min(540, availableWidth)
+        let widthLimit = min(terminalText != nil ? 600 : 540, availableWidth)
         let width = min(ceil(idealWidth), widthLimit)
         let contentWidth = max(1, width - insets)
-        let rows = terminalText != nil
-            ? CGFloat(lines.count) : widths.reduce(0) { $0 + max(1, ceil($1 / contentWidth)) }
+        let rows = widths.reduce(CGFloat(0)) { $0 + max(1, ceil($1 / contentWidth)) }
         let rowHeight = terminalText != nil
             ? TerminalTextLayout.lineHeight(for: font) : font.ascender - font.descender + font.leading
         let idealHeight = max(Self.headerHeight + edge + rows * rowHeight + 4, minimumSize.height)
         let height = min(ceil(idealHeight), 360, availableHeight)
         return CGRect(x: visibleFrame.midX - width / 2, y: visibleFrame.midY - height / 2,
                       width: width, height: height)
+    }
+}
+
+private struct PinnedDragGrabberOverlay: View {
+    let chrome: PinnedCardChromeState
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = PinnedImagePanel.grabberVisualRect(forWidth: proxy.size.width)
+            let visible = chrome.isHovered || chrome.isDragging
+            let active = chrome.isHoveringGrabber || chrome.isDragging
+
+            Capsule(style: .continuous)
+                .fill(Color.clear)
+                .frame(width: frame.width, height: frame.height)
+                .frosted(in: Capsule())
+                .overlay {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(active ? 0.56 : 0.36))
+                        .frame(width: min(22, max(14, frame.width - 24)), height: 3.5)
+                }
+                .scaleEffect(visible ? (active ? 1.05 : 1) : 0.88)
+                .opacity(visible ? 1 : 0)
+                .position(x: frame.midX, y: frame.midY)
+                .animation(.spring(response: 0.22, dampingFraction: 0.82), value: visible)
+                .animation(.spring(response: 0.18, dampingFraction: 0.78), value: active)
+        }
+        .allowsHitTesting(false)
     }
 }
 
