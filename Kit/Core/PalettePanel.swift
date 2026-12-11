@@ -201,16 +201,30 @@ final class PalettePanel: NSPanel {
         }
     }
 
+    private var isSearchFieldFocused: Bool {
+        guard let editor = searchField?.currentEditor() else { return false }
+        return firstResponder === editor
+    }
+
+    private func resignSearchFocus() {
+        pendingSearchFocusRequest = nil
+        if isSearchFieldFocused {
+            makeFirstResponder(nil)
+        }
+    }
+
     private func handleOutsideInlineControlClick(_ event: NSEvent) {
         guard let vm = paletteViewModel else { return }
         let point = event.locationInWindow
-        if vm.isSearchExpanded && vm.queryIsEmpty {
+        if vm.isSearchExpanded {
             let inSearch = viewContainsWindowPoint(searchPillView, point)
             let inFilter = viewContainsWindowPoint(typeFilterPillView, point)
             if !inSearch && !inFilter {
-                vm.isSearchExpanded = false
-                if let editor = searchField?.currentEditor(), firstResponder === editor {
-                    makeFirstResponder(nil)
+                // Always hand focus back to the card strip when clicking outside the search pill,
+                // keeping the active search query & filtered results intact.
+                resignSearchFocus()
+                if vm.queryIsEmpty {
+                    vm.isSearchExpanded = false
                 }
             }
         }
@@ -297,10 +311,15 @@ final class PalettePanel: NSPanel {
         }
 
         // User-customizable palette & action shortcuts (single source of truth).
-        // Text-editing bare keys (Space / Backspace / Delete) yield to the search field when expanded.
+        // Yield bare editing keys (Backspace / Delete) only while the search field actively holds
+        // focus. Bare Space never enters the search box (IME composition already exited above),
+        // matching Paste so pressing Space during search always triggers Quick Look cleanly.
         func matchesShortcut(_ action: KitShortcut) -> Bool {
             guard action.matches(shortcut) else { return false }
-            if paletteViewModel.isSearchExpanded, let shortcut, shortcut.isTextEditingSingleKey {
+            if isSearchFieldFocused, let shortcut, shortcut.isTextEditingSingleKey {
+                if action == .quickLook, shortcut.keyCode == kVK_Space, shortcut.modifiers == 0 {
+                    return true
+                }
                 return false
             }
             return true
@@ -319,6 +338,7 @@ final class PalettePanel: NSPanel {
             return handleOnce(.toggleActions, event: event)
         }
         if matchesShortcut(.quickLook) {
+            if isSearchFieldFocused { resignSearchFocus() }
             return handleOnce(.toggleQuickLook, event: event)
         }
         if matchesShortcut(.copyToClipboard) {
@@ -346,8 +366,16 @@ final class PalettePanel: NSPanel {
         if modifiers.isEmpty {
             switch keyCode {
             case kVK_DownArrow:
+                if isSearchFieldFocused {
+                    resignSearchFocus()
+                    return true
+                }
                 return paletteViewModel.handle(.move(1))
             case kVK_UpArrow:
+                if isSearchFieldFocused {
+                    resignSearchFocus()
+                    return true
+                }
                 return paletteViewModel.handle(.move(-1))
             case kVK_LeftArrow:
                 guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
@@ -355,6 +383,9 @@ final class PalettePanel: NSPanel {
             case kVK_RightArrow:
                 guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
                 return paletteViewModel.handle(.move(1))
+            case kVK_Space where isSearchFieldFocused:
+                // Ignore bare Space in the search box (IME composition already returned above).
+                return true
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 return handleOnce(.activate, event: event)
             case kVK_Escape:
@@ -413,10 +444,8 @@ final class PalettePanel: NSPanel {
 
     private func canNavigateCardsHorizontally(viewModel: PaletteViewModel) -> Bool {
         if firstResponder is PreviewTextView { return false }
-        // Let left/right move the search caret when actively editing a non-empty query
-        if viewModel.isSearchExpanded, !viewModel.query.isEmpty,
-            let editor = searchField?.currentEditor(), firstResponder === editor
-        {
+        // Let left/right move the search caret only while actively editing a non-empty query.
+        if isSearchFieldFocused, !viewModel.query.isEmpty {
             return false
         }
         return true

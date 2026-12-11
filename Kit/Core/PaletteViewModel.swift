@@ -854,7 +854,9 @@ final class PaletteViewModel {
     }
 
     private func queryChanged() {
-        normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard next != normalizedQuery else { return }
+        normalizedQuery = next
         onSearchQueryChanged?()
         searchCriteriaChanged()
     }
