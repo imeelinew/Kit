@@ -100,12 +100,14 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            Section("Startup & Language") {
+            Section("Startup") {
                 SettingsToggleRow(
                     title: "Launch at Login",
                     isOn: $settings.launchAtLogin
                 )
+            }
 
+            Section("Language & Input") {
                 PreferencesRow(label: "App Language") {
                     LiquidGlassSegmentedPicker(
                         options: AppLanguage.allCases,
