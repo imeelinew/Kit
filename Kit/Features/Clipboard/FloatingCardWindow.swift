@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Owns pinned-content panels independently from the clipboard palette. Each clipboard item gets
+/// Owns floating card panels independently from the clipboard palette. Each clipboard item gets
 /// at most one panel; pinning it again brings the existing panel forward. Panels follow regular
 /// Spaces and hide on exclusive fullscreen Spaces.
 @MainActor
-final class PinnedWindowController: NSObject, NSWindowDelegate {
+final class FloatingCardController: NSObject, NSWindowDelegate {
     private unowned let core: AppCore
-    private var panels: [ClipboardItem.ID: PinnedImagePanel] = [:]
+    private var panels: [ClipboardItem.ID: FloatingCardPanel] = [:]
     private var hiddenForFullscreen: Set<ClipboardItem.ID> = []
     private var spaceObservers: [NotificationToken] = []
     private var fullscreenSyncTask: Task<Void, Never>?
@@ -38,13 +38,13 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let visibleFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1_280, height: 800)
         let backingScale = screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let probe = PinnedImageGeometry(
+        let probe = FloatingCardGeometry(
             pixelSize: image.size,
             backingScale: backingScale,
             visibleFrame: visibleFrame
         )
         let center = cascadedCenter(for: probe.baseSize, in: visibleFrame)
-        let geometry = PinnedImageGeometry(
+        let geometry = FloatingCardGeometry(
             pixelSize: image.size,
             backingScale: backingScale,
             visibleFrame: visibleFrame,
@@ -57,7 +57,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         panel.onClose = onClose
 
         install(
-            PinnedImageContent(
+            FloatingImageContent(
                 image: image,
                 chrome: panel.chrome,
                 onClose: onClose
@@ -73,7 +73,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let visibleFrame = targetVisibleFrame()
         let terminalText = ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text)
             ? TerminalTextLayout(text) : nil
-        let baseFrame = PinnedTextContent.initialFrame(
+        let baseFrame = FloatingTextContent.initialFrame(
             text: text, kind: item.kind, terminalText: terminalText, visibleFrame: visibleFrame)
         let center = cascadedCenter(for: baseFrame.size, in: visibleFrame)
         let finalFrame = CGRect(
@@ -84,7 +84,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         let panel = makePanel(title: item.displayTitle(locale: locale), frame: finalFrame)
         let onClose = closeAction(for: item.id)
         panel.onClose = onClose
-        install(PinnedTextContent(text: text, kind: item.kind, terminalText: terminalText,
+        install(FloatingTextContent(text: text, kind: item.kind, terminalText: terminalText,
                                   settings: settings, chrome: panel.chrome, onClose: onClose), in: panel)
         present(panel, itemID: item.id, finalFrame: finalFrame, sourceRect: sourceRect)
     }
@@ -99,7 +99,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func activate(_ panel: PinnedImagePanel) {
+    private func activate(_ panel: FloatingCardPanel) {
         // Non-activating floating panels sit cleanly above other apps without stealing focus.
         // Hover scroll-to-zoom, edge resize, and grabber moves all work focus-free, while
         // clicking text content promotes the panel to key for text selection and ⌘C copying.
@@ -107,7 +107,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Bring an existing panel forward unless its display is in exclusive fullscreen.
-    private func reveal(_ panel: PinnedImagePanel, itemID: ClipboardItem.ID, pulse: Bool = false) {
+    private func reveal(_ panel: FloatingCardPanel, itemID: ClipboardItem.ID, pulse: Bool = false) {
         panel.fitToScreen()
         if hidesForExclusiveFullScreen(panel) {
             hideForFullscreen(itemID, panel)
@@ -121,7 +121,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let panel = notification.object as? PinnedImagePanel,
+        guard let panel = notification.object as? FloatingCardPanel,
             let itemID = itemID(for: panel)
         else { return }
         panels.removeValue(forKey: itemID)
@@ -172,7 +172,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
                 scaleAnim.timingFunction = closeTiming
                 scaleAnim.fillMode = .forwards
                 scaleAnim.isRemovedOnCompletion = false
-                layer.add(scaleAnim, forKey: "kit.pinned.closeScale")
+                layer.add(scaleAnim, forKey: "kit.floating.closeScale")
             }
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.17
@@ -191,7 +191,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         { [weak self] in self?.close(itemID) }
     }
 
-    private func itemID(for panel: PinnedImagePanel) -> ClipboardItem.ID? {
+    private func itemID(for panel: FloatingCardPanel) -> ClipboardItem.ID? {
         panels.first(where: { $0.value === panel })?.key
     }
 
@@ -213,8 +213,8 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func makePanel(title: String, frame: CGRect) -> PinnedImagePanel {
-        let panel = PinnedImagePanel(
+    private func makePanel(title: String, frame: CGRect) -> FloatingCardPanel {
+        let panel = FloatingCardPanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -236,8 +236,8 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    private func install(_ view: some View, in panel: PinnedImagePanel) {
-        let hosting = PinnedHostingView(rootView: view)
+    private func install(_ view: some View, in panel: FloatingCardPanel) {
+        let hosting = FloatingCardHostingView(rootView: view)
         hosting.sizingOptions = []
         hosting.wantsLayer = true
         hosting.layer?.cornerRadius = Theme.Radius.card
@@ -251,7 +251,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
     }
 
     private func present(
-        _ panel: PinnedImagePanel, itemID: ClipboardItem.ID,
+        _ panel: FloatingCardPanel, itemID: ClipboardItem.ID,
         finalFrame: CGRect, sourceRect: CGRect?
     ) {
         observeExclusiveFullScreenIfNeeded()
@@ -344,7 +344,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
                         "transform",
                         from: Theme.Motion.scaled(layer, by: 0.90),
                         to: CATransform3DIdentity)
-                    layer.add(spring, forKey: "kit.pinned.appearScale")
+                    layer.add(spring, forKey: "kit.floating.appearScale")
                 }
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.14
@@ -367,7 +367,7 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func pulseAttention(_ panel: PinnedImagePanel) {
+    private func pulseAttention(_ panel: FloatingCardPanel) {
         guard panel.isVisible, !panel.isClosing, !panel.isTransitioning,
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         else { return }
@@ -531,13 +531,13 @@ final class PinnedWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func hideForFullscreen(_ itemID: ClipboardItem.ID, _ panel: PinnedImagePanel) {
+    private func hideForFullscreen(_ itemID: ClipboardItem.ID, _ panel: FloatingCardPanel) {
         hiddenForFullscreen.insert(itemID)
         guard panel.isVisible else { return }
         panel.orderOut(nil)
     }
 
-    private func hidesForExclusiveFullScreen(_ panel: PinnedImagePanel) -> Bool {
+    private func hidesForExclusiveFullScreen(_ panel: FloatingCardPanel) -> Bool {
         guard let screen = screen(for: panel) else { return false }
         return ExclusiveFullScreen.contains(screen)
     }

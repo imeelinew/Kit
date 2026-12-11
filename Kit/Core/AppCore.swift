@@ -14,7 +14,7 @@ final class AppCore {
 
     private lazy var windowController = PaletteWindowController(core: self)
     private let activationPolicy = ActivationPolicyCoordinator()
-    private lazy var pinnedWindows = PinnedWindowController(core: self)
+    private lazy var floatingCards = FloatingCardController(core: self)
     private lazy var settingsWindowController = KitSettingsWindowController(
         core: self,
         activationPolicy: activationPolicy
@@ -295,30 +295,30 @@ final class AppCore {
         service.perform(withItems: items)
     }
 
-    func pinToScreen(_ item: ClipboardItem, dismissPalette: Bool = true) {
-        guard item.canPinToScreen else { return }
+    func floatItem(_ item: ClipboardItem, dismissPalette: Bool = true) {
+        guard item.canFloat else { return }
         let sourceRect = cardScreenRect(for: item.id)
         startTransfer { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            if self.pinnedWindows.contains(item.id) {
+            if self.floatingCards.contains(item.id) {
                 if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
-                self.pinnedWindows.reveal(item.id)
+                self.floatingCards.reveal(item.id)
                 return
             }
             if !item.hasImagePreview, let text = item.text {
                 if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
-                self.pinnedWindows.showText(item: item, text: text, sourceRect: sourceRect)
+                self.floatingCards.showText(item: item, text: text, sourceRect: sourceRect)
                 return
             }
             guard let url = self.clipboardStore.imageURL(for: item) else { return }
-            guard let image = await ImageThumbnail.loadAsync(url, maxPixel: self.pinnedWindows.imageDecodeMaxPixel),
+            guard let image = await ImageThumbnail.loadAsync(url, maxPixel: self.floatingCards.imageDecodeMaxPixel),
                 !Task.isCancelled else {
                 if !Task.isCancelled { NSSound.beep() }
                 return
             }
             let title = item.displayTitle(locale: self.settings.language.locale)
             if dismissPalette { self.hidePalette(restoreFocus: false, cancelTransfer: false) }
-            self.pinnedWindows.showImage(
+            self.floatingCards.showImage(
                 itemID: item.id, title: title, image: image, sourceRect: sourceRect)
         }
     }

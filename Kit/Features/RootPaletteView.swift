@@ -844,7 +844,7 @@ private struct CardQuickLookHost: NSViewRepresentable {
             }
         }
 
-        /// Mirrors `PinnedTextContent.initialFrame` so Quick Look and Pinned Preview render
+        /// Mirrors `FloatingTextContent.initialFrame` so Quick Look and Floating Preview render
         /// the same text / terminal layout with identical line widths and formatting.
         private static func textQuickLookSize(
             for item: ClipboardItem, terminalText: TerminalTextLayout?,
@@ -859,10 +859,10 @@ private struct CardQuickLookHost: NSViewRepresentable {
             } else {
                 effectiveTerminal = nil
             }
-            let pinned = PinnedTextContent.initialFrame(
+            let pinned = FloatingTextContent.initialFrame(
                 text: source, kind: item.kind, terminalText: effectiveTerminal,
                 visibleFrame: visibleFrame)
-            // Quick Look has symmetric 16pt top/bottom padding vs PinnedTextContent's 42pt top header + 14pt bottom.
+            // Quick Look has symmetric 16pt top/bottom padding vs FloatingTextContent's 42pt top header + 14pt bottom.
             let width = min(max(pinned.width + 4, 200), maxWidth)
             let height = min(max(pinned.height - 24, 84), maxHeight)
             return NSSize(width: width, height: height)

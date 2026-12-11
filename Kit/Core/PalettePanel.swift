@@ -171,7 +171,7 @@ final class PalettePanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { beginKeyboardSelection() }
-        // Palette commands (including deletion undo) take priority over the application's Edit menu.
+        // Palette commands take priority over the application's Edit menu.
         if event.type == .keyDown, route(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
@@ -381,8 +381,8 @@ final class PalettePanel: NSPanel {
         if matchesShortcut(.copyToClipboard) {
             return handleOnce(.copy, event: event)
         }
-        if matchesShortcut(.pinToScreen) {
-            return handleOnce(.pinToScreen, event: event)
+        if matchesShortcut(.floatCard) {
+            return handleOnce(.floatCard, event: event)
         }
         if matchesShortcut(.toggleFavorite) {
             return handleOnce(.toggleFavorite, event: event)

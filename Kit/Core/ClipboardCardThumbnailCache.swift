@@ -2,9 +2,9 @@ import Foundation
 import ImageIO
 import Synchronization
 
-/// Disposable, lossless row images beside the store's immutable originals. All I/O runs
+/// Disposable, lossless card thumbnail images beside the store's immutable originals. All I/O runs
 /// on decode workers; the mutex also makes deletion invalidate an in-progress write.
-final class ClipboardRowThumbnailCache: Sendable {
+final class ClipboardCardThumbnailCache: Sendable {
     struct Ticket: Sendable {
         let source: URL
         let destination: URL

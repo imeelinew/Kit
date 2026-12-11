@@ -15,7 +15,7 @@ enum ImageFingerprint {
 enum ImageThumbnail {
     static let rowMaxPixel: CGFloat = 512
     static let fileDidChange = Notification.Name("com.eli.Kit.fileAppearanceDidChange")
-    private static let rowDiskCache = ClipboardRowThumbnailCache()
+    private static let cardDiskCache = ClipboardCardThumbnailCache()
 
     private final class ManagedImageDirectories: Sendable {
         private let paths = Mutex<Set<String>>([])
@@ -511,17 +511,17 @@ enum ImageThumbnail {
         let path = url.standardizedFileURL.path
         rowCache.invalidate(path: path)
         previewCache.invalidate(path: path)
-        rowDiskCache.remove(for: url)
+        cardDiskCache.remove(for: url)
     }
 
     static func removeCachedRows(in imagesDirectory: URL) {
         rowCache.purge()
         previewCache.purge()
-        rowDiskCache.removeAll(in: imagesDirectory)
+        cardDiskCache.removeAll(in: imagesDirectory)
     }
 
     @MainActor
-    final class RowPrefetcher {
+    final class CardThumbnailPrefetcher {
         private var tasks: [URL: (id: UUID, task: Task<Void, Never>)] = [:]
 
         isolated deinit { cancel() }
@@ -580,7 +580,7 @@ enum ImageThumbnail {
             guard !Task.isCancelled else { return .empty }
             let usesDiskCache = maxPixel == Int(rowMaxPixel)
                 && managedImageDirectories.contains(url.deletingLastPathComponent())
-            let ticket = usesDiskCache ? rowDiskCache.ticket(for: url) : nil
+            let ticket = usesDiskCache ? cardDiskCache.ticket(for: url) : nil
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -589,7 +589,7 @@ enum ImageThumbnail {
             ]
             let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
             let cachedImage: CGImage? = ticket.flatMap { ticket in
-                guard let cachedURL = rowDiskCache.cachedURL(for: ticket),
+                guard let cachedURL = cardDiskCache.cachedURL(for: ticket),
                     let source = CGImageSourceCreateWithURL(cachedURL as CFURL, sourceOptions)
                 else { return nil }
                 return CGImageSourceCreateImageAtIndex(
@@ -606,7 +606,7 @@ enum ImageThumbnail {
                 cgImage = decoded
                 if let ticket {
                     Task.detached(priority: .utility) {
-                        rowDiskCache.store(decoded, for: ticket)
+                        cardDiskCache.store(decoded, for: ticket)
                     }
                 }
             }

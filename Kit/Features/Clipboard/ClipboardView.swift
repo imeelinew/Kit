@@ -106,7 +106,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
         private var lastReportedFrame: CGRect = .zero
         private var lastBoundsOriginX: CGFloat = 0
         private var scrollingRight = true
-        private let thumbnailPrefetcher = ImageThumbnail.RowPrefetcher()
+        private let thumbnailPrefetcher = ImageThumbnail.CardThumbnailPrefetcher()
         private var thumbnailPrefetchQueued = false
         private var thumbnailPrefetchStopped = false
 
@@ -647,7 +647,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
             guard let scrollView = hostedScrollView else { return }
             let clip = scrollView.contentView
             switch scroll.kind {
-            case .top:
+            case .leading:
                 clip.scroll(to: .zero)
                 scrollView.reflectScrolledClipView(clip)
             case .follow:
@@ -861,7 +861,7 @@ final class ClipboardShelfScrollView: NSScrollView {
     }
 }
 
-// MARK: - Collection View with Click, Hold, Drag-to-Stack, Drag-Out Paste & Right-Click Handling
+// MARK: - Collection View with Click, Hold, Drag-Out Paste & Right-Click Handling
 
 struct ClipboardCardDragPayload {
     let primaryItemID: ClipboardItem.ID

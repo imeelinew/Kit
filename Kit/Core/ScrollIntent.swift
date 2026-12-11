@@ -1,11 +1,12 @@
 import Foundation
 
-/// A palette scroll request: reset and follow need different, estimation-safe scroll ops on a lazy container, so the caller states which it wants instead of the view guessing from one shared token.
+/// A shelf scroll request: reset and follow need distinct scroll ops on the horizontal card
+/// collection view, so the caller states its intent explicitly.
 struct ScrollIntent: Equatable {
     enum Kind: Equatable {
-        /// Reset: restore the content origin. Estimation-proof — the origin anchor sits at offset 0, so no row height has to be guessed.
-        case top
-        /// Keyboard nav: minimal scroll-to-visible, which leaves an already-visible row exactly where it is.
+        /// Reset: scroll back to the leading edge (first card at offset 0).
+        case leading
+        /// Keyboard nav: minimal scroll-to-visible, leaving an already-visible card in place.
         case follow
     }
 

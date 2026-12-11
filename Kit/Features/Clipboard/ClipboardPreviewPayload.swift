@@ -18,10 +18,7 @@ final class ClipboardPreviewPayload {
 
     struct Details: Sendable {
         var contentState: ContentState = .loading
-        var characters: Int?
-        var words: Int?
         var pixelSize: CGSize?
-        var fileBytes: Int?
     }
 
     private static let cache: NSCache<NSUUID, ClipboardPreviewPayload> = {
@@ -83,23 +80,11 @@ final class ClipboardPreviewPayload {
                 } else if item.kind == .markdown {
                     MarkdownPreview.prewarm(text)
                 }
-                details.characters = text.utf16.count
-                var count = 0
-                var inWord = false
-                for scalar in text.unicodeScalars {
-                    guard !Task.isCancelled else { return (details, nil) }
-                    let separator = CharacterSet.whitespacesAndNewlines.contains(scalar)
-                    if !separator && !inWord { count += 1 }
-                    inWord = !separator
-                }
-                details.words = count
             }
             if let imageURL,
                 FileManager.default.fileExists(atPath: imageURL.path)
             {
                 details.pixelSize = ImageThumbnail.pixelSize(of: imageURL)
-                details.fileBytes = try? URL(fileURLWithPath: imageURL.path)
-                    .resourceValues(forKeys: [.fileSizeKey]).fileSize
             }
             return (details, terminalText)
         }

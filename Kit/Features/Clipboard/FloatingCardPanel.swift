@@ -2,19 +2,19 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-final class PinnedImagePanel: NSPanel {
+final class FloatingCardPanel: NSPanel {
     enum PointerTarget: Equatable {
-        case closeButton, move, resize(PinnedResizeEdge)
+        case closeButton, move, resize(FloatingCardResizeEdge)
     }
 
     private enum ManagedCursor: Equatable {
-        case resize(PinnedResizeEdge)
+        case resize(FloatingCardResizeEdge)
         case grab
     }
 
     var onClose: (() -> Void)?
-    var geometry: PinnedImageGeometry?
-    let chrome = PinnedCardChromeState()
+    var geometry: FloatingCardGeometry?
+    let chrome = FloatingCardChromeState()
     var isTransitioning = false
     var isClosing = false
     private(set) var hasUserInteracted = false
@@ -67,8 +67,8 @@ final class PinnedImagePanel: NSPanel {
         guard var geometry else {
             let bounds = resizeBounds
             let size = CGSize(width: min(frame.width, bounds.width), height: min(frame.height, bounds.height))
-            minSize = CGSize(width: min(PinnedTextContent.minimumSize.width, bounds.width),
-                             height: min(PinnedTextContent.minimumSize.height, bounds.height))
+            minSize = CGSize(width: min(FloatingTextContent.minimumSize.width, bounds.width),
+                             height: min(FloatingTextContent.minimumSize.height, bounds.height))
             let fitted = CGRect(x: min(max(frame.minX, bounds.minX), bounds.maxX - size.width),
                                 y: min(max(frame.minY, bounds.minY), bounds.maxY - size.height),
                                 width: size.width, height: size.height)
@@ -173,7 +173,7 @@ final class PinnedImagePanel: NSPanel {
         let close = CGRect(x: 10, y: rect.maxY - 38, width: 28, height: 28)
         if close.contains(local) { return .closeButton }
         if Self.grabberHitRect(in: rect).contains(local) { return .move }
-        if let edge = PinnedResizeEdge.hit(at: local, in: rect) { return .resize(edge) }
+        if let edge = FloatingCardResizeEdge.hit(at: local, in: rect) { return .resize(edge) }
         return nil
     }
 
@@ -209,7 +209,7 @@ final class PinnedImagePanel: NSPanel {
 
     /// Synchronous tracking owns every drag event until mouse up without stealing focus from
     /// whichever application the user is currently working in.
-    func trackResize(_ edge: PinnedResizeEdge) {
+    func trackResize(_ edge: FloatingCardResizeEdge) {
         guard !isClosing else { return }
         hasUserInteracted = true
         let start = frame
@@ -314,11 +314,11 @@ final class PinnedImagePanel: NSPanel {
 
 /// Intercepts grabber-move and edge-resize clicks while passing close-button clicks, text
 /// selection, scrolling, and hover directly through to hosted subviews.
-final class PinnedHostingView<Content: View>: NSHostingView<Content> {
+final class FloatingCardHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let panel = window as? PinnedImagePanel, panel.isRoutingLeftMouseDown {
+        if let panel = window as? FloatingCardPanel, panel.isRoutingLeftMouseDown {
             let windowPoint = superview?.convert(point, to: nil) ?? point
             switch panel.pointerTarget(at: windowPoint) {
             case .move, .resize:
@@ -331,7 +331,7 @@ final class PinnedHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let panel = window as? PinnedImagePanel,
+        guard let panel = window as? FloatingCardPanel,
             let target = panel.pointerTarget(at: event.locationInWindow)
         else {
             super.mouseDown(with: event)

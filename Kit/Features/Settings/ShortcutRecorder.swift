@@ -308,7 +308,7 @@ enum KitShortcut: String, CaseIterable, Identifiable {
     case actions = "actions"
     case quickLook = "quickLook"
     case copyToClipboard = "copyToClipboard"
-    case pinToScreen = "pinToScreen"
+    case floatCard = "pinToScreen"
     case toggleFavorite = "toggleFavorite"
     case deleteEntry = "deleteEntry"
 
@@ -350,7 +350,7 @@ enum KitShortcut: String, CaseIterable, Identifiable {
         case .actions: AppShortcut(keyCode: kVK_ANSI_K, modifiers: [.command])
         case .quickLook: AppShortcut(keyCode: kVK_Space, modifiers: [])
         case .copyToClipboard: AppShortcut(keyCode: kVK_Return, modifiers: [.command])
-        case .pinToScreen: AppShortcut(keyCode: kVK_ANSI_P, modifiers: [.command])
+        case .floatCard: AppShortcut(keyCode: kVK_ANSI_P, modifiers: [.command])
         case .toggleFavorite: AppShortcut(keyCode: kVK_ANSI_D, modifiers: [.command])
         case .deleteEntry: AppShortcut(keyCode: kVK_Delete, modifiers: [])
         }
@@ -810,7 +810,7 @@ struct ShortcutsSettingsView: View {
                 ShortcutSettingRow(label: "Action Menu", shortcut: .actions)
                 ShortcutSettingRow(label: "Preview", shortcut: .quickLook)
                 ShortcutSettingRow(label: "Copy", shortcut: .copyToClipboard)
-                ShortcutSettingRow(label: "Float", shortcut: .pinToScreen)
+                ShortcutSettingRow(label: "Float", shortcut: .floatCard)
                 ShortcutSettingRow(label: "Toggle Favorites", shortcut: .toggleFavorite)
                 ShortcutSettingRow(label: "Delete", shortcut: .deleteEntry)
             }

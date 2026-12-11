@@ -67,7 +67,7 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
 
     var hasImagePreview: Bool { kind == .image }
 
-    var canPinToScreen: Bool {
+    var canFloat: Bool {
         switch kind {
         case .image: true
         case .text, .markdown, .link, .path: text?.isEmpty == false
@@ -118,7 +118,7 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Case-insensitive literal or pinyin match for resident and pinned entries.
+    /// Case-insensitive literal or pinyin match for clipboard and Stack entries.
     /// Latin-letter queries also match Mandarin pinyin (full spelling or initials) so `nihao` / `nh` can find `你好`.
     func matches(_ query: String, includeImageText: Bool = true) -> Bool {
         if matches(query, in: customTitle) { return true }

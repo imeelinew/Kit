@@ -40,7 +40,7 @@ enum PaletteCommand: Equatable {
     case toggleActions
     case toggleQuickLook
     case focusSearch
-    case pinToScreen
+    case floatCard
     case toggleFavorite
     case cycleStack(Int)
     case settings
@@ -160,7 +160,7 @@ final class PaletteViewModel {
     @ObservationIgnored private var selectionAnchorID: ClipboardItem.ID?
     private(set) var preparedPreview: ClipboardPreviewPayload?
     private(set) var searchReady = true
-    private(set) var scrollIntent = ScrollIntent(kind: .top)
+    private(set) var scrollIntent = ScrollIntent(kind: .leading)
     var pasteTarget: PasteTarget?
 
     @ObservationIgnored var onSearchFocusRequested: (() -> Void)?
@@ -418,7 +418,7 @@ final class PaletteViewModel {
     func prepareForNextPresentation() {
         preparedPreview = nil
         resetPresentationState()
-        scrollIntent = ScrollIntent(kind: .top)
+        scrollIntent = ScrollIntent(kind: .leading)
         if searchReady {
             setSingleSelection(results.first?.id)
         }
@@ -760,9 +760,9 @@ final class PaletteViewModel {
             toggleQuickLook()
         case .focusSearch:
             expandSearch()
-        case .pinToScreen:
-            guard searchReady, let item = selectedItem, item.canPinToScreen else { return true }
-            core.pinToScreen(item)
+        case .floatCard:
+            guard searchReady, let item = selectedItem, item.canFloat else { return true }
+            core.floatItem(item)
         case .toggleFavorite:
             guard searchReady else { return true }
             let targets = selectedItems
@@ -851,7 +851,7 @@ final class PaletteViewModel {
 
     private func searchCriteriaChanged() {
         quickLookOpen = false
-        scrollIntent = ScrollIntent(kind: .top)
+        scrollIntent = ScrollIntent(kind: .leading)
         refreshResults(resetSelection: true, blockCommands: true)
     }
 

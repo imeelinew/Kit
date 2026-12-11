@@ -15,71 +15,47 @@
 "App Language" = "应用语言";
 "Appearance" = "外观";
 "Back" = "返回";
-"Automatically Check for Updates" = "自动检查更新";
 "Cancel" = "取消";
-"Characters" = "字符数";
 "%lld Characters" = "%lld 个字符";
 "Clear…" = "清空…";
 "Clear clipboard history?" = "要清空剪贴板历史吗？";
-"Clear history" = "清空历史";
 "Clear History" = "清空历史";
 "Check for Updates" = "检查更新…";
 "Clipboard" = "剪贴板";
 "Show Kit" = "打开 Kit";
-"Content Preview" = "内容预览";
-"Clipboard history is empty" = "剪贴板历史为空";
-"Copy to Clipboard" = "复制到剪贴板";
-"Danger Zone" = "危险操作";
 "Dark" = "深色";
-"Delete Entry" = "删除项目";
 "Delete Stack…" = "删除…";
 "Delete Stack %@?" = "要删除「%@」吗?";
 "Delete" = "删除";
-"Dimensions" = "尺寸";
-"Disabled Applications" = "排除的应用";
-"Disable System Clipboard" = "禁用系统剪贴板";
-"Enable Sound Effects" = "开启音效";
 "Sound Effects" = "音效";
-"Day Before Yesterday" = "前天";
 "English" = "English";
 "Follow System" = "跟随系统";
 "Forever" = "永久";
 "File" = "文件";
-"Files" = "多个文件";
-"File Unavailable: %@" = "文件不可用：%@";
-"Files Are Unavailable" = "文件不可用";
 "General" = "通用";
 "History" = "历史记录";
 "Image" = "图片";
 "Image Text Search" = "图片文字识别";
-"Search Text in Images" = "搜索图片中的文字";
 "Image Text Index" = "图片文字索引";
 "Rebuild Index…" = "重建索引…";
 "Indexing…" = "正在索引";
 "Clear the image text index?" = "要清除图片文字索引吗？";
-"Images stay in your history, but you won't be able to find them by their text." = "图片仍保留在历史中，但无法再用文字搜索到。";
 "Clear Index" = "清除索引";
 "Rebuild the image text index?" = "要重建图片文字索引吗？";
-"Kit will re-read text from %d images in your history. This uses significant CPU." = "会重新识别 %d 张历史图片中的文字，期间会占用较多 CPU。";
 "Rebuild" = "重建";
-"Icon Animation" = "图标动画";
-"Information" = "信息";
 "Items in this stack will also be deleted. This can't be undone." = "其中的所有记录也会被删除，此操作无法撤销。";
-"Keep history for" = "历史保留时长";
 "Change history retention to %@?" = "将历史保留时长改为%@？";
 "Delete and Change" = "删除并更改";
 "Permanently delete %@ history entries\nIncluding %@ images and %@ entries in Stacks\n\nThis can't be undone" = "将永久删除 %@ 条历史记录\n其中包括 %@ 张图片，%@ 条位于 Stack 中\n\n此操作无法撤销";
 "Couldn't change history retention" = "无法更改历史保留时长";
 "History and the retention setting haven't changed, try again" = "历史记录和保留时长均未更改，请重试";
 "OK" = "好";
-"Language" = "语言";
 "Light" = "浅色";
 "Link" = "链接";
 "Markdown" = "Markdown";
 "Launch at Login" = "登录时启动";
 "No matching entries" = "没有匹配的项目";
 "No items" = "无项目";
-"Scroll for more" = "继续滚动以加载更多";
 "Name" = "名称";
 "New Stack" = "新建 Stack";
 "Pause Kit" = "暂停 Kit";
@@ -91,7 +67,6 @@
 "For 3 Hours" = "暂停 3 小时";
 "For 8 Hours" = "暂停 8 小时";
 "Kit" = "Kit";
-"Palette" = "面板";
 "Paste" = "粘贴";
 "Edit" = "编辑";
 "Undo" = "撤销";
@@ -100,12 +75,9 @@
 "Copy" = "复制";
 "Select All" = "全选";
 "Paste & Keep Window Open" = "保持窗口粘贴";
-"Kit Settings" = "Kit 设置";
 "Paste to %@" = "粘贴到 %@";
-"Plain Text" = "纯文本";
 "Path" = "路径";
 "Kit will stop monitoring the clipboard until you open it again." = "退出后，Kit 将停止监控剪贴板";
-"Float on Top" = "悬浮置顶";
 "Menu Bar" = "菜单栏";
 "Close Floating Card" = "关闭悬浮卡片";
 "Quit" = "退出";
@@ -113,31 +85,18 @@
 "Quit Kit?" = "要退出 Kit 吗？";
 "Rename…" = "重命名…";
 "Repository" = "代码仓库";
-"Render Markdown" = "渲染 Markdown";
 "Settings…" = "设置…";
-"Shortcut" = "快捷键";
 "Shortcuts" = "快捷键";
 "Show Menu Bar Icon" = "显示菜单栏图标";
 "Simplified Chinese" = "简体中文";
-"Size" = "大小";
 "Sound" = "声音";
 "Sound Effect" = "音效";
-"Source" = "来源";
-"Stack" = "Stack";
 "Startup" = "启动";
-"System Clipboard" = "系统剪贴板";
 "Text" = "文本";
-"Theme" = "主题";
-"This can't be undone." = "此操作无法撤销。";
-"Today" = "今天";
-"Type" = "类型";
 "Search" = "搜索";
 "Updates" = "更新";
 "Version" = "版本";
-"Forward" = "前进";
 "GitHub Repository" = "GitHub 仓库";
-"Words" = "词数";
-"Yesterday" = "昨天";
 "1 Day" = "1 天";
 "1 Month" = "1 个月";
 "1 Week" = "1 周";
@@ -148,52 +107,13 @@
 "Double Tap" = "木质双击";
 "Crisp Ping" = "清脆短叮";
 "Low Knock" = "低沉轻敲";
-"Image Text Recognition" = "图片文字识别";
-"History Retention" = "历史保留";
-"Activation" = "激活";
 "This can't be undone" = "此操作无法撤销";
 "Images stay in your history, but you won't be able to find them by their text" = "图片仍保留在历史记录中，但无法通过图片中的文字搜索";
 "Kit will re-read text from %d images in your history, this uses significant CPU" = "会重新识别 %d 张历史图片中的文字，期间会占用较多 CPU";
 
-"Clipboard History" = "剪贴板历史";
-
-"Update history after action" = "操作后更新历史";
-
-"Times copied" = "复制次数";
-
-"Last copied" = "最近复制";
-
-"First copied" = "首次复制";
-
-"Copied" = "复制时间";
-
-"Count" = "数量";
-
-"Allow Access to %@" = "允许访问 %@";
-
-"Allow Access" = "允许访问";
-
-"Unable to Access %@" = "无法访问 %@";
-
-"Unable to Copy Files" = "无法复制文件";
-
-"File Not Found" = "找不到文件";
-
-"Unable to Preview" = "无法预览";
-
-"%@ Files, %@ Available" = "%@ 个文件，%@ 个可用";
-
-"Copy %@ Available Files" = "复制 %@ 个可用文件";
-
-"Paste %@ Available Files" = "粘贴 %@ 个可用文件";
-
-"Image File" = "图片文件";
-
 "Record Shortcut" = "录制快捷键";
 
 "Press Shortcut" = "按下快捷键";
-"New items" = "有新条目";
-"Quick Look" = "快速预览";
 "Paused" = "已暂停";
 "Red" = "红色";
 "Orange" = "橙色";
@@ -207,9 +127,6 @@
 "Color" = "颜色";
 "Search Settings" = "搜索设置";
 "No matching settings" = "没有匹配的设置";
-"Color Scheme" = "配色方案";
-"Hold to Paste" = "长按卡片粘贴";
-"Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected." = "鼠标或触控板需长按卡片触发粘贴，键盘回车与快捷键不受影响。";
 "Previous Stack" = "上一个 Stack";
 "Next Stack" = "下一个 Stack";
 "Toggle Favorites" = "收藏 / 取消收藏";
@@ -239,7 +156,6 @@
 "Remove %lld Items from Stack" = "从 Stack 移除 %lld 项";
 "Delete %lld Entries" = "删除 %lld 项";
 "Interface" = "界面";
-"Startup & Language" = "启动与语言";
 "System" = "跟随系统";
 "简体中文" = "简体中文";
 "Behavior" = "粘贴与排序";

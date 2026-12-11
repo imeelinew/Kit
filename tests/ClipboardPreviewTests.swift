@@ -82,10 +82,6 @@ struct ClipboardPreviewTests {
         precondition(viewport.contentView.bounds.maxY >= viewport.textView.intrinsicContentSize.height,
                      "The final line can scroll above the bottom fade")
 
-        let sample = ClipboardItem(text: "CLIPTEST-UTF16 👩‍💻", kind: .text, sourceBundleID: nil)
-        let samplePayload = await ClipboardPreviewPayload.load(for: sample, imageURL: nil)
-        precondition(samplePayload.details.characters == 20 && samplePayload.details.words == 2,
-                     "Character and word counts match the Raycast reference sample")
         let fixture = PreviewFixture()
         let hosting = NSHostingView(rootView: PreviewFixtureView(fixture: fixture))
         let window = NSWindow(

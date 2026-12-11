@@ -335,24 +335,11 @@ final class PreviewTextScrollView: KitScrollView {
     }
 }
 
-@MainActor
-protocol PreviewSelectionOwner: AnyObject {
-    var isPreviewSelectionCurrent: Bool { get }
-}
-
 final class PreviewTextView: NSTextView {
     static let trailingGutter: CGFloat = 16
 
     var canCopyCurrentSelection: Bool {
-        guard isSelectable, selectedRange().length > 0 else { return false }
-        var ancestor = superview
-        while let view = ancestor {
-            if let owner = view as? any PreviewSelectionOwner {
-                return owner.isPreviewSelectionCurrent
-            }
-            ancestor = view.superview
-        }
-        return true
+        isSelectable && selectedRange().length > 0
     }
 
     override func copy(_ sender: Any?) {

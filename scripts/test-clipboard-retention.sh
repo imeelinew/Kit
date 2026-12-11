@@ -16,7 +16,7 @@ xcrun swiftc -swift-version 6 -parse-as-library \
     "$repo_root/Kit/Core/ClipboardSearch.swift" \
     "$repo_root/Kit/Core/Pinyin.swift" \
     "$repo_root/Kit/Core/ImageThumbnail.swift" \
-    "$repo_root/Kit/Core/ClipboardRowThumbnailCache.swift" \
+    "$repo_root/Kit/Core/ClipboardCardThumbnailCache.swift" \
     "$repo_root/tests/ClipboardRetentionTests.swift" \
     -o "$test_dir/clipboard-retention-tests"
 "$test_dir/clipboard-retention-tests" "$@"

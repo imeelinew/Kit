@@ -124,7 +124,7 @@ extension ClipboardStackColor {
 }
 
 extension View {
-    /// A floating Liquid Glass control surface (pinned window buttons), interactive for native lensing.
+    /// A floating Liquid Glass control surface (floating card buttons), interactive for native lensing.
     func frosted(in shape: some Shape) -> some View {
         glassEffect(.regular.interactive().tint(Theme.Colors.glassFrost), in: shape)
             .tint(.clear)

@@ -6,14 +6,14 @@ import SwiftUI
 /// immediately even when another application is active.
 @Observable
 @MainActor
-final class PinnedCardChromeState {
+final class FloatingCardChromeState {
     var isHovered = false
     var isHoveringGrabber = false
     var isDragging = false
 }
 
 @MainActor
-private struct PinnedCardBackground: View {
+private struct FloatingCardBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private static let lightTile: Image = makeTile(a: 0.95, b: 0.86)
@@ -40,27 +40,27 @@ private struct PinnedCardBackground: View {
 }
 
 @MainActor
-struct PinnedImageContent: View {
+struct FloatingImageContent: View {
     @Environment(\.colorScheme) private var colorScheme
     let image: NSImage
-    let chrome: PinnedCardChromeState
+    let chrome: FloatingCardChromeState
     let onClose: () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         ZStack(alignment: .top) {
-            PinnedCardBackground()
+            FloatingCardBackground()
 
             Image(nsImage: image)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            PinnedCloseButton(action: onClose)
+            FloatingCloseButton(action: onClose)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
 
-            PinnedDragGrabberOverlay(chrome: chrome)
+            FloatingDragGrabberOverlay(chrome: chrome)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -75,7 +75,7 @@ struct PinnedImageContent: View {
 }
 
 @MainActor
-struct PinnedTextContent: View {
+struct FloatingTextContent: View {
     static let minimumSize = CGSize(width: 200, height: 84)
     private static let headerHeight: CGFloat = 42
     private static let contentInset: CGFloat = 14
@@ -85,7 +85,7 @@ struct PinnedTextContent: View {
     let kind: ClipboardItem.Kind
     let terminalText: TerminalTextLayout?
     let settings: AppSettings
-    let chrome: PinnedCardChromeState
+    let chrome: FloatingCardChromeState
     let onClose: () -> Void
 
     var body: some View {
@@ -97,10 +97,10 @@ struct PinnedTextContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: Self.headerHeight, leading: edge, bottom: edge, trailing: edge))
 
-            PinnedCloseButton(action: onClose)
+            FloatingCloseButton(action: onClose)
                 .padding(10)
 
-            PinnedDragGrabberOverlay(chrome: chrome)
+            FloatingDragGrabberOverlay(chrome: chrome)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(shape)
@@ -164,12 +164,12 @@ struct PinnedTextContent: View {
     }
 }
 
-private struct PinnedDragGrabberOverlay: View {
-    let chrome: PinnedCardChromeState
+private struct FloatingDragGrabberOverlay: View {
+    let chrome: FloatingCardChromeState
 
     var body: some View {
         GeometryReader { proxy in
-            let frame = PinnedImagePanel.grabberVisualRect(forWidth: proxy.size.width)
+            let frame = FloatingCardPanel.grabberVisualRect(forWidth: proxy.size.width)
             let visible = chrome.isHovered || chrome.isDragging
             let active = chrome.isHoveringGrabber || chrome.isDragging
 
@@ -192,7 +192,7 @@ private struct PinnedDragGrabberOverlay: View {
     }
 }
 
-private struct PinnedCloseButton: View {
+private struct FloatingCloseButton: View {
     let action: () -> Void
     @State private var isHovering = false
 

@@ -3,7 +3,7 @@ import AppKit
 /// Automatic sizing policy for floating image cards. Displays screenshots at their 1:1 Retina
 /// logical size whenever they fit comfortably on screen, scaling oversized images down cleanly
 /// while preserving exact aspect ratio and avoiding artificial letterbox bars.
-struct PinnedImageGeometry {
+struct FloatingCardGeometry {
     /// Minimum frame dimensions so the close button (`28×28` with `10pt` padding) and drag/resize
     /// bands always remain usable without padding out panoramic or tall images.
     static let minimumSize = CGSize(width: 112, height: 48)
@@ -107,10 +107,10 @@ struct PinnedImageGeometry {
     }
 }
 
-/// Edge-band resize policy for borderless pinned cards. Coordinates use a lower-left origin,
+/// Edge-band resize policy for borderless floating cards. Coordinates use a lower-left origin,
 /// matching screen space. Borderless windows only expose a native resize zone outside their
 /// frame, so the card claims an inner band instead.
-struct PinnedResizeEdge: Equatable {
+struct FloatingCardResizeEdge: Equatable {
     let x: CGFloat
     let y: CGFloat
     static let band: CGFloat = 10

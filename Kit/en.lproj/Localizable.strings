@@ -15,72 +15,48 @@
 "App Language" = "App Language";
 "Appearance" = "Appearance";
 "Back" = "Back";
-"Automatically Check for Updates" = "Automatically Check for Updates";
 "Cancel" = "Cancel";
-"Characters" = "Characters";
 "%lld Characters" = "%lld characters";
 "Clear…" = "Clear…";
 "Clear clipboard history?" = "Clear clipboard history?";
-"Clear history" = "Clear history";
 "Clear History" = "Clear History";
 "Check for Updates" = "Check for Updates…";
 "Clipboard" = "Clipboard";
 "Show Kit" = "Show Kit";
-"Content Preview" = "Content Preview";
-"Clipboard history is empty" = "Clipboard history is empty";
-"Copy to Clipboard" = "Copy to Clipboard";
-"Danger Zone" = "Danger Zone";
 "Dark" = "Dark";
-"Delete Entry" = "Delete Entry";
 "Delete Stack…" = "Delete…";
 "Delete Stack %@?" = "Delete “%@”?";
 "Delete" = "Delete";
-"Dimensions" = "Dimensions";
-"Disabled Applications" = "Disabled Applications";
-"Disable System Clipboard" = "Disable System Clipboard";
-"Enable Sound Effects" = "Enable Sound Effects";
 "Sound Effects" = "Sound Effects";
-"Day Before Yesterday" = "Day Before Yesterday";
 "English" = "English";
 "Follow System" = "Follow System";
 "Forever" = "Forever";
 "File" = "File";
-"Files" = "Files";
-"File Unavailable: %@" = "File Unavailable: %@";
-"Files Are Unavailable" = "Files Are Unavailable";
 "General" = "General";
 "History" = "History";
 "Image" = "Image";
 "Image Text Search" = "Image Text Search";
-"Search Text in Images" = "Search Text in Images";
 "Image Text Index" = "Image Text Index";
 "Rebuild Index…" = "Rebuild Index…";
 "Indexing…" = "Indexing…";
 "Clear the image text index?" = "Clear the image text index?";
-"Images stay in your history, but you won't be able to find them by their text." = "Images stay in your history, but you won't be able to find them by their text.";
 "Clear Index" = "Clear Index";
 "Rebuild the image text index?" = "Rebuild the image text index?";
-"Kit will re-read text from %d images in your history. This uses significant CPU." = "Kit will re-read text from %d images in your history. This uses significant CPU.";
 "Rebuild" = "Rebuild";
-"Icon Animation" = "Icon Animation";
-"Information" = "Information";
 "Items in this stack will also be deleted. This can't be undone." = "Items in this stack will also be deleted. This can't be undone.";
 "Rename…" = "Rename…";
-"Keep history for" = "Keep history for";
 "Change history retention to %@?" = "Change history retention to %@?";
 "Delete and Change" = "Delete and Change";
 "Permanently delete %@ history entries\nIncluding %@ images and %@ entries in Stacks\n\nThis can't be undone" = "Permanently delete %@ history entries\nIncluding %@ images and %@ entries in Stacks\n\nThis can't be undone";
 "Couldn't change history retention" = "Couldn't change history retention";
 "History and the retention setting haven't changed, try again" = "History and the retention setting haven't changed, try again";
 "OK" = "OK";
-"Language" = "Language";
 "Light" = "Light";
 "Link" = "Link";
 "Markdown" = "Markdown";
 "Launch at Login" = "Launch at Login";
 "No matching entries" = "No matching entries";
 "No items" = "No items";
-"Scroll for more" = "Scroll for more";
 "Name" = "Name";
 "New Stack" = "New Stack";
 "Pause Kit" = "Pause Kit";
@@ -92,7 +68,6 @@
 "For 3 Hours" = "For 3 Hours";
 "For 8 Hours" = "For 8 Hours";
 "Kit" = "Kit";
-"Palette" = "Palette";
 "Paste" = "Paste";
 "Edit" = "Edit";
 "Undo" = "Undo";
@@ -101,43 +76,27 @@
 "Copy" = "Copy";
 "Select All" = "Select All";
 "Paste & Keep Window Open" = "Paste & Keep Open";
-"Kit Settings" = "Kit Settings";
 "Paste to %@" = "Paste to %@";
-"Plain Text" = "Plain Text";
 "Path" = "Path";
 "Kit will stop monitoring the clipboard until you open it again." = "Kit will stop monitoring the clipboard until you open it again.";
-"Float on Top" = "Float on Top";
 "Menu Bar" = "Menu Bar";
 "Close Floating Card" = "Close Floating Card";
 "Quit" = "Quit";
 "Quit Kit…" = "Quit Kit…";
 "Quit Kit?" = "Quit Kit?";
 "Repository" = "Repository";
-"Render Markdown" = "Render Markdown";
 "Settings…" = "Settings…";
-"Shortcut" = "Shortcut";
 "Shortcuts" = "Shortcuts";
 "Show Menu Bar Icon" = "Show Menu Bar Icon";
 "Simplified Chinese" = "Simplified Chinese";
-"Size" = "Size";
 "Sound" = "Sound";
 "Sound Effect" = "Sound Effect";
-"Source" = "Source";
-"Stack" = "Stack";
 "Startup" = "Startup";
-"System Clipboard" = "System Clipboard";
 "Text" = "Text";
-"Theme" = "Theme";
-"This can't be undone." = "This can't be undone.";
-"Today" = "Today";
-"Type" = "Type";
 "Search" = "Search";
 "Updates" = "Updates";
 "Version" = "Version";
-"Forward" = "Forward";
 "GitHub Repository" = "GitHub Repository";
-"Words" = "Words";
-"Yesterday" = "Yesterday";
 "1 Day" = "1 Day";
 "1 Month" = "1 Month";
 "1 Week" = "1 Week";
@@ -148,52 +107,13 @@
 "Double Tap" = "Double Tap";
 "Crisp Ping" = "Crisp Ping";
 "Low Knock" = "Low Knock";
-"Image Text Recognition" = "Image Text Recognition";
-"History Retention" = "History Retention";
-"Activation" = "Activation";
 "This can't be undone" = "This can't be undone";
 "Images stay in your history, but you won't be able to find them by their text" = "Images stay in your history, but you won't be able to find them by their text";
 "Kit will re-read text from %d images in your history, this uses significant CPU" = "Kit will re-read text from %d images in your history, this uses significant CPU";
 
-"Clipboard History" = "Clipboard History";
-
-"Update history after action" = "Update history after action";
-
-"Times copied" = "Times copied";
-
-"Last copied" = "Last copied";
-
-"First copied" = "First copied";
-
-"Copied" = "Copied";
-
-"Count" = "Count";
-
-"Allow Access to %@" = "Allow Access to %@";
-
-"Allow Access" = "Allow Access";
-
-"Unable to Access %@" = "Unable to Access %@";
-
-"Unable to Copy Files" = "Unable to Copy Files";
-
-"File Not Found" = "File Not Found";
-
-"Unable to Preview" = "Unable to Preview";
-
-"%@ Files, %@ Available" = "%@ Files, %@ Available";
-
-"Copy %@ Available Files" = "Copy %@ Available Files";
-
-"Paste %@ Available Files" = "Paste %@ Available Files";
-
-"Image File" = "Image File";
-
 "Record Shortcut" = "Record Shortcut";
 
 "Press Shortcut" = "Press Shortcut";
-"New items" = "New items";
-"Quick Look" = "Quick Look";
 "Paused" = "Paused";
 "Red" = "Red";
 "Orange" = "Orange";
@@ -207,9 +127,6 @@
 "Color" = "Color";
 "Search Settings" = "Search Settings";
 "No matching settings" = "No matching settings";
-"Color Scheme" = "Color Scheme";
-"Hold to Paste" = "Hold to Paste";
-"Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected." = "Press and hold a card with the pointer to paste. Keyboard shortcuts are unaffected.";
 "Previous Stack" = "Previous Stack";
 "Next Stack" = "Next Stack";
 "Toggle Favorites" = "Toggle Favorites";
@@ -239,7 +156,6 @@
 "Remove %lld Items from Stack" = "Remove %lld Items from Stack";
 "Delete %lld Entries" = "Delete %lld Entries";
 "Interface" = "Interface";
-"Startup & Language" = "Startup & Language";
 "System" = "System";
 "简体中文" = "简体中文";
 "Behavior" = "Behavior";

@@ -297,14 +297,14 @@ enum PaletteNativeMenu {
                 vm.select(item.id, follow: true)
                 vm.quickLookOpen = true
             })
-            if item.canPinToScreen {
-                let pinShortcut = KitShortcut.pinToScreen.shortcut
+            if item.canFloat {
+                let floatShortcut = KitShortcut.floatCard.shortcut
                 menu.addItem(makeItem(
                     title: "Float",
-                    keyEquivalent: pinShortcut?.menuKeyEquivalent ?? "",
-                    modifiers: pinShortcut?.modifierFlags ?? []
+                    keyEquivalent: floatShortcut?.menuKeyEquivalent ?? "",
+                    modifiers: floatShortcut?.modifierFlags ?? []
                 ) {
-                    core.pinToScreen(item)
+                    core.floatItem(item)
                 })
             }
             if let shareItems = Self.shareableItems(for: [item], store: core.clipboardStore),
