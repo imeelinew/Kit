@@ -162,6 +162,7 @@ final class AppSettings {
         static let animateMenuBarIconOnCopy = "animateMenuBarIconOnCopy"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let copySoundEffect = "copySoundEffect"
+        static let useEnglishInputInSearch = "useEnglishInputInSearch"
     }
 
     private(set) var clipboardRetention: ClipboardRetention {
@@ -249,6 +250,10 @@ final class AppSettings {
         didSet { defaults.set(copySoundEffect.rawValue, forKey: Key.copySoundEffect) }
     }
 
+    var useEnglishInputInSearch: Bool {
+        didSet { defaults.set(useEnglishInputInSearch, forKey: Key.useEnglishInputInSearch) }
+    }
+
     func observeImageTextSearchEnabled(
         initial: Bool = true, _ handler: @escaping (Bool) -> Void
     ) -> ObservationToken {
@@ -321,5 +326,6 @@ final class AppSettings {
             defaults.object(forKey: Key.copySoundEffect) == nil
             ? .woodTap
             : CopySoundEffect(rawValue: defaults.integer(forKey: Key.copySoundEffect)) ?? .woodTap
+        useEnglishInputInSearch = defaults.bool(forKey: Key.useEnglishInputInSearch)
     }
 }

@@ -240,7 +240,6 @@
 "Delete %lld Entries" = "删除 %lld 项";
 "Interface" = "界面";
 "Startup & Language" = "启动与语言";
-"Starts Kit in the background when you log in so clipboard history is always ready." = "登录 macOS 时在后台自动运行 Kit，随时记录剪贴板历史。";
 "System" = "跟随系统";
 "简体中文" = "简体中文";
 "Behavior" = "粘贴与排序";
@@ -256,10 +255,8 @@
 "Extracts text from images locally on your Mac so you can find screenshots by searching their text." = "在本地自动提取图片中的文字，支持通过搜索框直接找回截图。";
 "Ignored Apps" = "忽略的应用";
 "No ignored apps" = "暂无忽略的应用";
-"Anything copied from these apps won’t be saved to Kit. Password managers are excluded by default." = "从这些应用复制的内容不会被 Kit 记录。系统密码管理器已默认排除。";
 "System Integration" = "系统集成";
 "Disable Spotlight Clipboard History" = "停用 Spotlight 剪贴板历史";
-"Turns off macOS Spotlight’s built-in clipboard history so it doesn’t duplicate Kit. Standard copy and paste continue to work normally." = "关闭 macOS Spotlight 自带的剪贴板历史，避免与 Kit 重复记录。系统的复制与粘贴功能不受影响。";
 "Content Display" = "内容显示";
 "Markdown Display" = "Markdown 显示";
 "Rendered" = "渲染样式";
@@ -269,13 +266,10 @@
 "Animate Icon on Copy" = "复制时旋转图标";
 "Briefly spins the menu bar icon whenever Kit captures a new item." = "捕获到新的剪贴板内容时轻转菜单栏图标作为反馈。";
 "Plays a subtle confirmation sound when Kit captures or copies an item." = "复制或粘贴成功时播放轻柔提示音作为操作确认。";
-"Native clipboard manager for macOS" = "原生 macOS 剪贴板管理器";
 "Global" = "全局呼出";
-"Press this shortcut from any app to show or hide Kit." = "在任意应用中按下此快捷键即可呼出或收起 Kit。";
 "Navigation" = "浏览与筛选";
 "Card Actions" = "卡片操作";
 "Action Menu" = "操作菜单";
-"Hover over any customized shortcut to reset it to its default." = "悬停已修改的快捷键行，点击右侧圆箭头可恢复默认。";
 "Preview" = "预览";
 "Float" = "悬浮";
 "Services" = "服务";
@@ -289,3 +283,5 @@
 "Bring All to Front" = "前置全部窗口";
 "Help" = "帮助";
 "Kit on GitHub" = "Kit GitHub 仓库";
+"Use English Input in Search" = "搜索时使用英文输入法";
+"Automatically switches to an English keyboard while typing in search, then restores your previous input source." = "在搜索框输入时自动切换为英文输入法，离开后恢复原有输入法。";

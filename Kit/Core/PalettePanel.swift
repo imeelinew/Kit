@@ -75,6 +75,8 @@ final class PalettePanel: NSPanel {
     private var isRetreatedForExternalDrag = false
     private var externalDragRestFrame: NSRect?
     private var externalDragRetreatGeneration: UInt64 = 0
+    private let searchInputSourceGuard = SearchInputSourceGuard()
+    weak var settings: AppSettings?
     var isDraggingCard = false
 
     /// The visible Liquid Glass surface (excluding transparent outer shadow padding).
@@ -211,6 +213,35 @@ final class PalettePanel: NSPanel {
         if isSearchFieldFocused {
             makeFirstResponder(nil)
         }
+        searchInputSourceGuard.restore()
+    }
+
+    func searchFieldDidBecomeFirstResponder(_ field: NSTextField) {
+        let enforceEnglish = settings?.useEnglishInputInSearch == true
+        if let editor = field.currentEditor() {
+            editor.inputContext?.allowedInputSourceLocales = enforceEnglish
+                ? [NSAllRomanInputSourcesLocaleIdentifier]
+                : nil
+        }
+        if enforceEnglish {
+            searchInputSourceGuard.activate()
+        }
+    }
+
+    func searchFieldDidEndEditing(_ field: NSTextField) {
+        field.currentEditor()?.inputContext?.allowedInputSourceLocales = nil
+        searchInputSourceGuard.restore()
+    }
+
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let wasSearchFocused = isSearchFieldFocused
+        let result = super.makeFirstResponder(responder)
+        if wasSearchFocused && !isSearchFieldFocused {
+            searchField?.currentEditor()?.inputContext?.allowedInputSourceLocales = nil
+            searchInputSourceGuard.restore()
+        }
+        return result
     }
 
     private func handleOutsideInlineControlClick(_ event: NSEvent) {
@@ -249,6 +280,8 @@ final class PalettePanel: NSPanel {
         paletteViewModel?.isCommandHeld = false
         isDraggingCard = false
         cancelExternalDragRetreat()
+        searchField?.currentEditor()?.inputContext?.allowedInputSourceLocales = nil
+        searchInputSourceGuard.restore()
         flightOverlay?.clearActiveFlights()
         super.orderOut(sender)
     }
@@ -887,4 +920,39 @@ private final class StackFlightOverlayView: NSView {
 
 private final class TransparentPaletteHostingView<Content: View>: NSHostingView<Content> {
     override var isOpaque: Bool { false }
+}
+
+/// Switches to an ASCII-capable (English) keyboard input source while typing in Kit's search field
+/// and restores the user's previous input source as soon as search loses focus or the shelf hides.
+/// Complements `NSTextInputContext.allowedInputSourceLocales` so third-party IMEs (e.g. WeType,
+/// Sogou, Rime) also switch reliably.
+@MainActor
+private final class SearchInputSourceGuard {
+    private var savedSource: TISInputSource?
+
+    func activate() {
+        guard savedSource == nil,
+            let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        else { return }
+        if Self.isASCIICapable(current) { return }
+        guard let ascii = TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue() else {
+            return
+        }
+        savedSource = current
+        TISSelectInputSource(ascii)
+    }
+
+    func restore() {
+        guard let previous = savedSource else { return }
+        savedSource = nil
+        TISSelectInputSource(previous)
+    }
+
+    private static func isASCIICapable(_ source: TISInputSource) -> Bool {
+        guard let ptr = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else {
+            return false
+        }
+        let value = Unmanaged<CFBoolean>.fromOpaque(ptr).takeUnretainedValue()
+        return CFBooleanGetValue(value)
+    }
 }

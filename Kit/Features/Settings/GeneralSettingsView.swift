@@ -103,7 +103,6 @@ struct GeneralSettingsView: View {
             Section("Startup & Language") {
                 SettingsToggleRow(
                     title: "Launch at Login",
-                    description: "Starts Kit in the background when you log in so clipboard history is always ready.",
                     isOn: $settings.launchAtLogin
                 )
 
@@ -114,6 +113,12 @@ struct GeneralSettingsView: View {
                         labelKey: { LocalizedStringKey($0.segmentTitle) }
                     )
                 }
+
+                SettingsToggleRow(
+                    title: "Use English Input in Search",
+                    description: "Automatically switches to an English keyboard while typing in search, then restores your previous input source.",
+                    isOn: $settings.useEnglishInputInSearch
+                )
             }
         }
         .onAppear {
@@ -363,9 +368,6 @@ struct AboutSettingsView: View {
                         )
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        Text("Native clipboard manager for macOS")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.tertiary)
                     }
 
                     Spacer(minLength: 0)

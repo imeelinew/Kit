@@ -118,7 +118,7 @@ struct ClipboardSettingsView: View {
                 }
             }
 
-            Section {
+            Section("Ignored Apps") {
                 if settings.clipboardDisabledApps.isEmpty {
                     Text("No ignored apps")
                         .font(.system(size: 12.5))
@@ -135,13 +135,9 @@ struct ClipboardSettingsView: View {
                     Label("Add Application…", systemImage: "plus")
                 }
                 .buttonStyle(.borderless)
-            } header: {
-                Text("Ignored Apps")
-            } footer: {
-                Text("Anything copied from these apps won’t be saved to Kit. Password managers are excluded by default.")
             }
 
-            Section {
+            Section("System Integration") {
                 SettingsToggleRow(
                     title: "Disable Spotlight Clipboard History",
                     isOn: Binding(
@@ -149,10 +145,6 @@ struct ClipboardSettingsView: View {
                         set: { systemClipboardHistory.setDisabled($0) }
                     )
                 )
-            } header: {
-                Text("System Integration")
-            } footer: {
-                Text("Turns off macOS Spotlight’s built-in clipboard history so it doesn’t duplicate Kit. Standard copy and paste continue to work normally.")
             }
         }
         .onAppear {

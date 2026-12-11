@@ -249,6 +249,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         let panel = PalettePanel(rootView: root)
         panel.delegate = self
         panel.paletteViewModel = core.palette
+        panel.settings = core.settings
         self.panel = panel
         return panel
     }

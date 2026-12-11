@@ -797,12 +797,8 @@ private struct KitShortcutRecorder: NSViewRepresentable {
 struct ShortcutsSettingsView: View {
     var body: some View {
         PreferencesForm {
-            Section {
+            Section("Global") {
                 ShortcutSettingRow(label: "Show Kit", shortcut: .toggleClipboard)
-            } header: {
-                Text("Global")
-            } footer: {
-                Text("Press this shortcut from any app to show or hide Kit.")
             }
 
             Section("Navigation") {
@@ -811,17 +807,13 @@ struct ShortcutsSettingsView: View {
                 ShortcutSettingRow(label: "Next Stack", shortcut: .nextStack)
             }
 
-            Section {
+            Section("Card Actions") {
                 ShortcutSettingRow(label: "Action Menu", shortcut: .actions)
                 ShortcutSettingRow(label: "Preview", shortcut: .quickLook)
                 ShortcutSettingRow(label: "Copy", shortcut: .copyToClipboard)
                 ShortcutSettingRow(label: "Float", shortcut: .pinToScreen)
                 ShortcutSettingRow(label: "Toggle Favorites", shortcut: .toggleFavorite)
                 ShortcutSettingRow(label: "Delete", shortcut: .deleteEntry)
-            } header: {
-                Text("Card Actions")
-            } footer: {
-                Text("Hover over any customized shortcut to reset it to its default.")
             }
         }
     }

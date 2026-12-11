@@ -54,6 +54,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
                 "General", "Updates", "Update Channel", "Check Now",
                 "Automatically check for updates", "Download new updates when available",
                 "Startup & Language", "Launch at Login", "App Language",
+                "Use English Input in Search",
             ]
         case .clipboard:
             return [

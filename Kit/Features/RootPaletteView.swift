@@ -932,6 +932,11 @@ private struct PaletteSearchInput: NSViewRepresentable {
             else { return }
             text.wrappedValue = field.stringValue
         }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            (field.window as? PalettePanel)?.searchFieldDidEndEditing(field)
+        }
     }
 }
 
@@ -942,10 +947,15 @@ private final class PaletteSearchTextField: NSTextField {
     }
 
     override func becomeFirstResponder() -> Bool {
-        guard let vm = (window as? PalettePanel)?.paletteViewModel,
+        guard let panel = window as? PalettePanel,
+            let vm = panel.paletteViewModel,
             vm.isSearchExpanded, !vm.isNamingStack
         else { return false }
-        return super.becomeFirstResponder()
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            panel.searchFieldDidBecomeFirstResponder(self)
+        }
+        return accepted
     }
 }
 
