@@ -322,7 +322,6 @@ enum KitShortcut: String, CaseIterable, Identifiable {
         AppShortcut(keyCode: kVK_ANSI_Z, modifiers: [.command]),
         AppShortcut(keyCode: kVK_ANSI_Comma, modifiers: [.command]),
         AppShortcut(keyCode: kVK_ANSI_Q, modifiers: [.command]),
-        AppShortcut(keyCode: kVK_Delete, modifiers: [.command]),
         AppShortcut(keyCode: kVK_ANSI_C, modifiers: [.command]),
         AppShortcut(keyCode: kVK_ANSI_X, modifiers: [.command]),
         AppShortcut(keyCode: kVK_ANSI_V, modifiers: [.command]),

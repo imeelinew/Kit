@@ -321,7 +321,7 @@ final class PalettePanel: NSPanel {
         }
 
         if modifiers == .command {
-            if let cardIndex = Self.stackIndex(forNumberKeyCode: keyCode) {
+            if let cardIndex = Self.cardIndex(forNumberKeyCode: keyCode) {
                 return handleOnce(.quickPaste(cardIndex), event: event)
             }
             switch keyCode {
@@ -329,8 +329,6 @@ final class PalettePanel: NSPanel {
                 return handleOnce(.settings, event: event)
             case kVK_ANSI_Q:
                 return handleOnce(.quit, event: event)
-            case kVK_Delete:
-                return paletteViewModel.handle(.clearQuery)
             default:
                 break
             }
@@ -359,7 +357,13 @@ final class PalettePanel: NSPanel {
         }
 
         if matchesShortcut(.focusSearch) {
-            return handleOnce(.focusSearch, event: event)
+            if event.isARepeat { return true }
+            if paletteViewModel.isSearchExpanded && isSearchFieldFocused {
+                resignSearchFocus()
+                paletteViewModel.collapseSearch()
+                return true
+            }
+            return paletteViewModel.handle(.focusSearch)
         }
         if matchesShortcut(.previousStack) {
             return paletteViewModel.handle(.cycleStack(-1))
@@ -398,18 +402,9 @@ final class PalettePanel: NSPanel {
 
         if modifiers.isEmpty {
             switch keyCode {
-            case kVK_DownArrow:
-                if isSearchFieldFocused {
-                    resignSearchFocus()
-                    return true
-                }
-                return paletteViewModel.handle(.move(1))
-            case kVK_UpArrow:
-                if isSearchFieldFocused {
-                    resignSearchFocus()
-                    return true
-                }
-                return paletteViewModel.handle(.move(-1))
+            case kVK_DownArrow where isSearchFieldFocused:
+                resignSearchFocus()
+                return true
             case kVK_LeftArrow:
                 guard canNavigateCardsHorizontally(viewModel: paletteViewModel) else { break }
                 return paletteViewModel.handle(.move(-1))
@@ -454,7 +449,7 @@ final class PalettePanel: NSPanel {
             return true
         }
         if modifiers == .command {
-            if Self.stackIndex(forNumberKeyCode: keyCode) != nil {
+            if Self.cardIndex(forNumberKeyCode: keyCode) != nil {
                 return true
             }
             switch keyCode {
@@ -484,7 +479,7 @@ final class PalettePanel: NSPanel {
         return true
     }
 
-    private static func stackIndex(forNumberKeyCode keyCode: Int) -> Int? {
+    private static func cardIndex(forNumberKeyCode keyCode: Int) -> Int? {
         switch keyCode {
         case kVK_ANSI_1: 0
         case kVK_ANSI_2: 1

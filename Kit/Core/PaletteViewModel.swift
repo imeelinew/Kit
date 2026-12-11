@@ -43,8 +43,6 @@ enum PaletteCommand: Equatable {
     case pinToScreen
     case toggleFavorite
     case cycleStack(Int)
-    case selectStack(Int)
-    case clearQuery
     case settings
     case quit
 }
@@ -574,6 +572,12 @@ final class PaletteViewModel {
         onSearchFocusRequested?()
     }
 
+    func collapseSearch() {
+        quickLookOpen = false
+        if !query.isEmpty { query = "" }
+        isSearchExpanded = false
+    }
+
     func beginInlineStackCreate() {
         quickLookOpen = false
         stackNameDraft = ""
@@ -774,11 +778,6 @@ final class PaletteViewModel {
         case .cycleStack(let delta):
             guard !isNamingStack else { return true }
             cycleStack(by: delta)
-        case .selectStack(let index):
-            guard !isNamingStack else { return true }
-            selectStack(at: index)
-        case .clearQuery:
-            if !queryIsEmpty { query = "" }
         case .settings:
             core.showSettings()
         case .quit:
@@ -822,17 +821,6 @@ final class PaletteViewModel {
         stackFilter.flatMap { id in
             stacks.firstIndex(where: { $0.id == id }).map { $0 + 1 }
         } ?? 0
-    }
-
-    /// Clipboard is index 0, followed by stacks in display order.
-    private func selectStack(at index: Int) {
-        let stacks = core.clipboardStore.stacks
-        guard index >= 0, index <= stacks.count else { return }
-        let targetID: ClipboardStack.ID? = index == 0 ? nil : stacks[index - 1].id
-        if targetID != stackFilter {
-            pendingStackTransitionAdvances = index >= currentStackIndex(in: stacks)
-            applyStackFilter(targetID)
-        }
     }
 
     /// Clipboard is the first stop, then stacks in display order. The list wraps.
