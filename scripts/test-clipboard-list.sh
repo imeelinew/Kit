@@ -5,7 +5,14 @@ repo_root="${0:A:h:h}"
 test_dir=$(mktemp -d "${TMPDIR:-/tmp}/kit-list-tests.XXXXXX")
 bundle_id="com.eli.Kit.tests.clipboard-list.$(uuidgen)"
 singleton_dir="$HOME/Library/Application Support/$bundle_id"
-trap 'rm -rf "$test_dir" "$singleton_dir"' EXIT
+cleanup() {
+    defaults delete "$bundle_id" >/dev/null 2>&1 || true
+    rm -rf "$test_dir" "$singleton_dir" \
+        "$HOME/Library/Caches/$bundle_id" \
+        "$HOME/Library/HTTPStorages/$bundle_id" \
+        "$HOME/Library/Preferences/$bundle_id.plist"
+}
+trap cleanup EXIT
 build_dir=${KIT_TEST_BUILD_DIR:-"$test_dir/build"}
 
 if [[ ! -f "$build_dir/Build/Products/Debug/Kit.app/Contents/MacOS/Kit.debug.dylib" ]]; then
