@@ -252,8 +252,8 @@ struct ClipboardCardShelf: NSViewRepresentable {
             let stackColorChanged = lastStackColor != activeStackColor
             let queryChanged = self.query != query
             let appearanceChanged = queryChanged || self.locale != locale || stackColorChanged
-            let filterChanged = lastKindFilter != nil
-                && (lastKindFilter != resultsKindFilter || lastStackFilter != resultsStackFilter)
+            let stackChanged = lastResultsGeneration != nil && lastStackFilter != resultsStackFilter
+            let kindChanged = lastKindFilter != nil && lastKindFilter != resultsKindFilter
             let selectionChanged = self.selectedID != selectedID || self.selectedIDs != selectedIDs
             let commandChanged = self.commandHeld != commandHeld
 
@@ -278,16 +278,18 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 collectionView.clearHover()
 
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                let canAnimateIncremental = !filterChanged && !queryChanged
+                let canAnimateIncremental = !kindChanged && !queryChanged
                     && !previousItems.isEmpty && !results.isEmpty
                     && collectionView.window?.isVisible == true && !reduceMotion
-                if canAnimateIncremental && applyIncrementalUpdate(
+                if stackChanged {
+                    reloadStack(
+                        in: collectionView, scroll: scroll,
+                        advancing: resultsStackAdvances, reduceMotion: reduceMotion)
+                } else if !canAnimateIncremental || !applyIncrementalUpdate(
                     from: previousItems, to: results, in: collectionView)
                 {
-                    // Animated batch insert/remove pushed existing cards cleanly sideways.
-                } else {
                     collectionView.reloadData()
-                    if filterChanged && !reduceMotion {
+                    if kindChanged && !reduceMotion {
                         cascadeVisibleCards(in: collectionView, advancing: resultsStackAdvances)
                     }
                 }
@@ -708,17 +710,49 @@ struct ClipboardCardShelf: NSViewRepresentable {
             onSelectedFrameChange?(flipped)
         }
 
+        private func reloadStack(
+            in collectionView: ClipboardShelfCollectionView, scroll: ScrollIntent,
+            advancing: Bool, reduceMotion: Bool
+        ) {
+            // Commit the new cards and their scroll position together, fully opaque from frame one.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            collectionView.reloadData()
+            lastScroll = scroll
+            applyScroll(scroll, selectedID: selectedID, in: collectionView)
+            collectionView.layoutSubtreeIfNeeded()
+
+            let slide = reduceMotion ? nil : cardSlide(advancing: advancing)
+            for card in collectionView.visibleItems() {
+                card.view.layoutSubtreeIfNeeded()
+                guard let layer = card.view.layer else { continue }
+                layer.removeAllAnimations()
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                if let slide { layer.add(slide, forKey: "stack.slide") }
+            }
+        }
+
+        private func cardSlide(advancing: Bool) -> CASpringAnimation {
+            let slide = CASpringAnimation(keyPath: "transform")
+            slide.stiffness = 460
+            slide.damping = 34
+            slide.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(advancing ? 16 : -16, 0, 0))
+            slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            slide.duration = slide.settlingDuration
+            return slide
+        }
+
         private func cascadeVisibleCards(in collectionView: ClipboardShelfCollectionView, advancing: Bool) {
             collectionView.layoutSubtreeIfNeeded()
             let visible = collectionView.indexPathsForVisibleItems().sorted { $0.item < $1.item }
-            let shiftX: CGFloat = advancing ? 16 : -16
             for (step, indexPath) in visible.prefix(8).enumerated() {
                 guard let cardItem = collectionView.item(at: indexPath) else { continue }
                 cardItem.view.layoutSubtreeIfNeeded()
                 guard let layer = cardItem.view.layer else { continue }
                 layer.removeAllAnimations()
                 let delay = Double(step) * 0.012
-                let start = CATransform3DMakeTranslation(shiftX, 0, 0)
                 let opacity = CASpringAnimation(keyPath: "opacity")
                 opacity.mass = 1
                 opacity.stiffness = 620
@@ -726,13 +760,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 opacity.fromValue = Float(0)
                 opacity.toValue = Float(1)
                 opacity.duration = opacity.settlingDuration
-                let transform = CASpringAnimation(keyPath: "transform")
-                transform.mass = 1
-                transform.stiffness = 460
-                transform.damping = 34
-                transform.fromValue = NSValue(caTransform3D: start)
-                transform.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-                transform.duration = transform.settlingDuration
+                let transform = cardSlide(advancing: advancing)
                 if delay > 0 {
                     let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
                     opacity.beginTime = begin

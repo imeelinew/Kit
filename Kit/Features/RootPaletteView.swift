@@ -75,6 +75,11 @@ struct RootPaletteView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : Theme.Motion.content, value: clips.isEmpty)
+            .transaction(value: vm.resultsStackFilter) { transaction in
+                // Avoid cross-fading the shelf and the empty state during a Stack switch.
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
         }
         .background {
             CardQuickLookHost(

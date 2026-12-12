@@ -866,7 +866,8 @@ final class PaletteViewModel {
 
     private func searchCriteriaChanged() {
         quickLookOpen = false
-        scrollIntent = ScrollIntent(kind: .leading)
+        // Keep the outgoing Stack at its current offset until the new cards are ready.
+        if stackFilter == resultsStackFilter { scrollIntent = ScrollIntent(kind: .leading) }
         refreshResults(resetSelection: true, blockCommands: true)
     }
 
@@ -933,6 +934,7 @@ final class PaletteViewModel {
         // background query was running, rather than restoring its request-time snapshot.
         let priorID = selectedID
         let priorIndex = selectionIndex
+        if resultsStackFilter != stackFilter { scrollIntent = ScrollIntent(kind: .leading) }
         resultsKindFilter = kindFilter
         resultsStackFilter = stackFilter
         resultsStackAdvances = pendingStackTransitionAdvances
