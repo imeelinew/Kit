@@ -93,7 +93,7 @@ struct FloatingTextContent: View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         ZStack(alignment: .topLeading) {
             preview
-                .environment(\.previewTextSelectable, true)
+                .environment(\.previewBottomFade, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(EdgeInsets(top: Self.headerHeight, leading: edge, bottom: edge, trailing: edge))
 
@@ -114,7 +114,7 @@ struct FloatingTextContent: View {
 
     @ViewBuilder private var preview: some View {
         if let terminalText {
-            TerminalTextPreview(layout: terminalText, wrapsLines: true).equatable()
+            TerminalTextPreview(layout: terminalText).equatable()
         } else {
             switch kind {
             case .markdown where settings.renderMarkdown:

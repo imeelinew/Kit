@@ -4,9 +4,8 @@ import SwiftUI
 
 /// The scroll destination, indicator and edge mask share one AppKit lifecycle
 class KitScrollView: NSScrollView {
-    var edgeDissolve: EdgeDissolve = .none { didSet { updateScrollAppearance() } }
+    var edgeDissolve: EdgeDissolve?
     private let indicator = ThinScrollbarView()
-    private let edgeMask = CAGradientLayer()
     private var boundsObserver: NotificationToken?
     private var documentObserver: NotificationToken?
     private var styleObserver: NotificationToken?
@@ -61,7 +60,6 @@ class KitScrollView: NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
-            cancelSmoothScroll()
             styleObserver = nil
             previousGeometry = nil
             indicator.reset()
@@ -93,20 +91,17 @@ class KitScrollView: NSScrollView {
         let content = (documentView?.frame.height ?? 0) + contentInsets.top + contentInsets.bottom
         let maximum = max(0, content - viewport)
         let offset = min(maximum, max(0, contentView.bounds.minY + contentInsets.top))
-        // Retiling can shift the clip origin without any scrolling, including on presentation
-        let moved = window?.isVisible == true && (previousGeometry.map {
-            $0.content == content && $0.viewport == viewportSize && $0.offset != offset
-        } ?? false)
+        let sameSize = previousGeometry?.content == content && previousGeometry?.viewport == viewportSize
+        let shifted = sameSize && previousGeometry?.offset != offset
+        if sameSize, !shifted, indicator.frame == bounds { return }
+        let moved = shifted && window?.isVisible == true && indicator.frame == bounds
         previousGeometry = (content, viewportSize, offset)
-        indicator.frame = bounds
+        if indicator.frame != bounds { indicator.frame = bounds }
         indicator.update(content: content, viewport: viewport, offset: offset, moved: moved)
-        edgeDissolve.apply(to: contentView, mask: edgeMask, content: content)
+        edgeDissolve?.apply(to: contentView, content: content)
     }
 
-    func cancelSmoothScroll() {}
-
     func scroll(toFraction fraction: CGFloat) {
-        cancelSmoothScroll()
         let clip = contentView
         var probe = clip.bounds
         probe.origin.y = -1_000_000_000
@@ -171,7 +166,7 @@ private final class ThinScrollbarView: NSView {
     private var hovering = false
     private var inZone = false
     private var dragStart: (pointerY: CGFloat, fraction: CGFloat)?
-    private var scrollStop: DispatchWorkItem?
+    private var scrollStop: Timer?
     private var hoverExit: DispatchWorkItem?
     private let inset: CGFloat = 3
     private let hoverZone: CGFloat = 16
@@ -202,18 +197,21 @@ private final class ThinScrollbarView: NSView {
         self.content = content
         self.viewport = viewport
         self.offset = offset
-        if moved {
-            let wasVisible = visible
-            scrolling = true
-            scheduleScrollStop()
-            updateLayers(animation: wasVisible ? nil : .fade)
-        } else {
-            updateLayers()
-        }
+        guard moved else { return updateLayers() }
+        let wasVisible = visible
+        scrolling = true
+        scheduleScrollStop()
+        guard wasVisible else { return updateLayers(animation: .fade) }
+
+        // During continuous scrolling only the thumb's vertical position changes.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        thumb.position.y = thumbY + thumbHeight / 2
+        CATransaction.commit()
     }
 
     func reset() {
-        scrollStop?.cancel()
+        scrollStop?.invalidate()
         hoverExit?.cancel()
         scrolling = false
         hovering = false
@@ -294,14 +292,19 @@ private final class ThinScrollbarView: NSView {
     }
 
     private func scheduleScrollStop() {
-        scrollStop?.cancel()
-        let task = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            scrolling = false
-            updateLayers(animation: .fade)
+        let delay = 0.8
+        if let scrollStop, scrollStop.isValid {
+            scrollStop.fireDate = Date(timeIntervalSinceNow: delay)
+            return
         }
-        scrollStop = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: task)
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.scrolling = false
+                self?.updateLayers(animation: .fade)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollStop = timer
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -319,7 +322,7 @@ private final class ThinScrollbarView: NSView {
             target = min(1, max(0, (point.y - thumbHeight / 2 - inset) / travel))
         }
         dragStart = (point.y, target)
-        scrollStop?.cancel()
+        scrollStop?.invalidate()
         updateLayers(animation: .morph)
         scrollView?.scroll(toFraction: target)
     }

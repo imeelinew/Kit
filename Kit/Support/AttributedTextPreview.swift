@@ -21,13 +21,12 @@ enum ClipboardPreviewFont {
 struct TerminalTextPreview: View, Equatable {
     let layout: TerminalTextLayout
     var query = ""
-    var wrapsLines = true
 
     var body: some View {
         let text = layout.attributedText
         AttributedTextPreview(
             nsAttributed: query.isEmpty ? text : SearchHighlight.applying(to: text, query: query),
-            contentID: PreviewContentID(source: text.string, query: query), wrapsLines: wrapsLines)
+            contentID: PreviewContentID(source: text.string, query: query))
     }
 }
 
@@ -119,27 +118,14 @@ struct PreviewContentID: Hashable {
 }
 
 extension EnvironmentValues {
-    @Entry var previewTextSelectable = true
+    @Entry var previewBottomFade: CGFloat = 0
 }
 
 /// Read-only attributed preview text backed directly by AppKit `NSTextView`.
 struct AttributedTextPreview: NSViewRepresentable {
-    private let nsAttributed: NSAttributedString
-    private let contentID: PreviewContentID
-    private let fontSize: CGFloat?
-    private let wrapsLines: Bool
-    private let preStyled: Bool
-
-    init(
-        nsAttributed: NSAttributedString, contentID: PreviewContentID,
-        fontSize: CGFloat? = nil, wrapsLines: Bool = true, preStyled: Bool = true
-    ) {
-        self.nsAttributed = nsAttributed
-        self.contentID = contentID
-        self.fontSize = fontSize
-        self.wrapsLines = wrapsLines
-        self.preStyled = preStyled
-    }
+    let nsAttributed: NSAttributedString
+    let contentID: PreviewContentID
+    var fontSize: CGFloat?
 
     final class Coordinator {
         fileprivate var lastInput: Input?
@@ -151,15 +137,14 @@ struct AttributedTextPreview: NSViewRepresentable {
         let colorScheme: ColorScheme
         let contrast: ColorSchemeContrast
         let accent: NSColor
-        let wrapsLines: Bool
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> PreviewTextScrollView {
         let scrollView = PreviewTextScrollView()
-        scrollView.wrapsLines = wrapsLines
-        scrollView.textView.isSelectable = context.environment.previewTextSelectable
+        let fade = context.environment.previewBottomFade
+        if fade > 0 { scrollView.edgeDissolve = EdgeDissolve(height: fade) }
         return scrollView
     }
 
@@ -179,22 +164,17 @@ struct AttributedTextPreview: NSViewRepresentable {
 
     func updateNSView(_ scrollView: PreviewTextScrollView, context: Context) {
         let environment = context.environment
-        scrollView.wrapsLines = wrapsLines
-        if scrollView.textView.isSelectable != environment.previewTextSelectable {
-            scrollView.textView.isSelectable = environment.previewTextSelectable
-        }
         let resolvedFontSize = fontSize ?? NSFont.preferredFont(forTextStyle: .subheadline).pointSize
         let input = Input(
             contentID: contentID, fontSize: resolvedFontSize,
             colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast,
-            accent: NSColor.controlAccentColor, wrapsLines: wrapsLines)
+            accent: NSColor.controlAccentColor)
         guard context.coordinator.lastInput != input else { return }
 
         let textView = scrollView.textView
         let sameSource = context.coordinator.lastInput?.contentID.source == contentID.source
         let previousSelection = textView.selectedRange()
-        let styled = preStyled ? nsAttributed : Self.fillDefaults(nsAttributed, fontSize: fontSize)
-        textView.textStorage?.setAttributedString(styled)
+        textView.textStorage?.setAttributedString(nsAttributed)
         if !sameSource {
             textView.setSelectedRange(NSRange(location: 0, length: 0))
         } else if previousSelection.location != NSNotFound {
@@ -207,45 +187,16 @@ struct AttributedTextPreview: NSViewRepresentable {
         context.coordinator.lastInput = input
         scrollView.updateDocumentGeometry()
     }
-
-    private static func fillDefaults(
-        _ attributed: NSAttributedString, fontSize: CGFloat?
-    ) -> NSAttributedString {
-        guard attributed.length > 0 else { return attributed }
-        let mutable = NSMutableAttributedString(attributedString: attributed)
-        let full = NSRange(location: 0, length: mutable.length)
-        let font = fontSize.map { NSFont.systemFont(ofSize: $0) }
-            ?? NSFont.preferredFont(forTextStyle: .subheadline)
-        mutable.beginEditing()
-        mutable.enumerateAttribute(.font, in: full) { value, range, _ in
-            if value == nil { mutable.addAttribute(.font, value: font, range: range) }
-        }
-        mutable.enumerateAttribute(.foregroundColor, in: full) { value, range, _ in
-            if value == nil { mutable.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
-        }
-        mutable.endEditing()
-        NerdSymbolsFont.applyFallback(to: mutable, baseFont: font)
-        return mutable
-    }
 }
 
 final class PreviewTextScrollView: KitScrollView {
     let textView = PreviewTextView()
-    private static let fadeHeight: CGFloat = 16
-    private var lastVerticalOffset: CGFloat = 0
-
-    var wrapsLines = true {
-        didSet {
-            guard wrapsLines != oldValue else { return }
-            hasHorizontalScroller = !wrapsLines
-            horizontalScrollElasticity = wrapsLines ? .none : .automatic
-            needsLayout = true
-        }
-    }
+    private var viewportSize = NSSize.zero
+    private var preparedBounds = NSRect.zero
+    private var layoutQueued = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        edgeDissolve = .bottom(Self.fadeHeight)
         horizontalScrollElasticity = .none
 
         textView.drawsBackground = false
@@ -274,33 +225,33 @@ final class PreviewTextScrollView: KitScrollView {
 
     override func layout() {
         super.layout()
-        updateDocumentGeometry()
+        if contentSize != viewportSize || !preparedBounds.contains(contentView.bounds) {
+            updateDocumentGeometry()
+        }
     }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
-        guard clipView === contentView,
-            clipView.bounds.minY != lastVerticalOffset
+        guard clipView === contentView, !layoutQueued, !clipView.bounds.isEmpty,
+            !preparedBounds.contains(clipView.bounds)
         else { return }
-        lastVerticalOffset = clipView.bounds.minY
-        // Recompute document bounds asynchronously if newly revealed non-contiguous lines
-        // exceed the current text frame, avoiding layout mutations during a display pass.
-        if let lm = textView.layoutManager, let tc = textView.textContainer {
-            let used = lm.usedRect(for: tc)
-            let needsWidth = !wrapsLines && ceil(used.maxX) + PreviewTextView.trailingGutter > textView.frame.width
-            let needsHeight = ceil(used.height) + Self.fadeHeight > textView.frame.height
-            if needsWidth || needsHeight {
-                DispatchQueue.main.async { [weak self] in
-                    self?.needsLayout = true
-                }
-            }
+
+        // Keep frame changes outside AppKit's display pass and coalesce fast scroll events.
+        layoutQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            layoutQueued = false
+            if !preparedBounds.contains(contentView.bounds) { updateDocumentGeometry() }
         }
     }
 
     func contentHeight(width: CGFloat, limit: CGFloat) -> CGFloat {
         guard let textContainer = textView.textContainer else { return limit }
         let size = containerSize(for: width)
-        if textContainer.containerSize != size { textContainer.containerSize = size }
+        if textContainer.containerSize != size {
+            textContainer.containerSize = size
+            preparedBounds = .zero
+        }
         textView.layoutManager?.ensureLayout(
             forBoundingRect: NSRect(x: 0, y: 0, width: width, height: limit), in: textContainer)
         return min(limit, textView.intrinsicContentSize.height)
@@ -312,25 +263,22 @@ final class PreviewTextScrollView: KitScrollView {
 
         let size = containerSize(for: width)
         if textContainer.containerSize != size { textContainer.containerSize = size }
+        // Lay out one screen ahead and behind. Refill only after half a screen of movement.
+        let visible = contentView.bounds
+        viewportSize = contentSize
+        preparedBounds = visible.insetBy(dx: 0, dy: -visible.height / 2)
         textView.layoutManager?.ensureLayout(
-            forBoundingRect: contentView.bounds.insetBy(dx: 0, dy: -Self.fadeHeight),
-            in: textContainer)
+            forBoundingRect: visible.insetBy(dx: 0, dy: -visible.height), in: textContainer)
         let contentHeight = textView.intrinsicContentSize.height
-        let overflows = contentHeight > contentSize.height
-        let height = max(contentSize.height, contentHeight + (overflows ? Self.fadeHeight : 0))
-        var documentWidth = width
-        if !wrapsLines, let layoutManager = textView.layoutManager {
-            let textWidth = layoutManager.usedRect(for: textContainer).maxX
-            documentWidth = max(width, ceil(textWidth) + PreviewTextView.trailingGutter)
-        }
-        let documentSize = NSSize(width: documentWidth, height: height)
+        let height = contentHeight > contentSize.height
+            ? contentHeight + (edgeDissolve?.height ?? 0) : contentSize.height
+        let documentSize = NSSize(width: width, height: height)
         if textView.frame.size != documentSize { textView.setFrameSize(documentSize) }
-        updateScrollAppearance()
     }
 
     private func containerSize(for width: CGFloat) -> NSSize {
         NSSize(
-            width: wrapsLines ? max(1, width - PreviewTextView.trailingGutter) : .greatestFiniteMagnitude,
+            width: max(1, width - PreviewTextView.trailingGutter),
             height: .greatestFiniteMagnitude)
     }
 }
@@ -366,18 +314,5 @@ final class PreviewTextView: NSTextView {
         }
         let used = layoutManager.usedRect(for: textContainer)
         return NSSize(width: NSView.noIntrinsicMetric, height: ceil(used.height))
-    }
-
-    override func layout() {
-        super.layout()
-        let wraps = (enclosingScrollView as? PreviewTextScrollView)?.wrapsLines ?? true
-        if wraps, let textContainer,
-            abs(textContainer.size.width - max(1, bounds.width - Self.trailingGutter)) > 0.5
-        {
-            textContainer.size = NSSize(
-                width: max(1, bounds.width - Self.trailingGutter),
-                height: CGFloat.greatestFiniteMagnitude)
-            invalidateIntrinsicContentSize()
-        }
     }
 }
