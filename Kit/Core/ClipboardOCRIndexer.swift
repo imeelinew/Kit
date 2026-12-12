@@ -16,7 +16,7 @@ extension ClipboardStore {
             imageOCRRebuildIDs = nil
             imageOCRTask?.cancel()
         }
-        revision &+= 1
+        publish(.searchIndex)
     }
 
     func imageTextIndexImageCount() -> Int {
@@ -53,8 +53,8 @@ extension ClipboardStore {
                 text: nil, status: .complete, version: ClipboardImageTextRecognition.version,
                 attempts: metadata.attempts))
         }
-        // Update the resident overlay and undo snapshot before publishing a search revision.
         items = items.map(cleared)
+        publish(.searchIndex)
         refreshImageTextIndexState()
         return true
     }
@@ -87,7 +87,7 @@ extension ClipboardStore {
         imageTextSearchGeneration &+= 1
         imageOCRRebuildIDs = ids
         startImageOCRWorkerIfNeeded()
-        revision &+= 1
+        publish(.searchIndex)
         return true
     }
 
@@ -102,10 +102,6 @@ extension ClipboardStore {
             state = sqlite3_column_int(stmt, 0) == 0 ? .none : .indexed
         }
         if imageTextIndexState != state { imageTextIndexState = state }
-    }
-
-    func waitForImageOCR() async {
-        while let task = imageOCRTask { await task.value }
     }
 
     /// Query the entire history through a partial index, independent of the resident 1,000 rows.
@@ -228,9 +224,8 @@ extension ClipboardStore {
             let updated = loadItem(id: item.id)
         {
             items[index] = updated
-        } else {
-            revision &+= 1
         }
+        publish(.searchIndex)
         refreshImageTextIndexState()
         return true
     }
@@ -290,7 +285,7 @@ extension ClipboardStore {
             guard !Task.isCancelled else { return }
             if updated {
                 loadedDataVersion = currentDataVersion()
-                revision &+= 1
+                publish(.searchIndex)
             } else {
                 let retry = batch.compactMap { entry -> SearchMetadataUpdate? in
                     guard entry.retryCount == 0 else { return nil }

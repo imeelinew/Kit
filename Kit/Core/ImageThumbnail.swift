@@ -1,6 +1,5 @@
 import AppKit
 import CryptoKit
-import Darwin
 import ImageIO
 import Synchronization
 
@@ -31,161 +30,11 @@ enum ImageThumbnail {
 
     private static let managedImageDirectories = ManagedImageDirectories()
 
-    private enum FileSignature: Equatable, Sendable {
-        case metadata(
-            device: dev_t,
-            inode: ino_t,
-            mode: mode_t,
-            size: off_t,
-            modifiedSeconds: time_t,
-            modifiedNanoseconds: Int,
-            changedSeconds: time_t,
-            changedNanoseconds: Int)
-        case failure(Int32)
-
-        static func read(at url: URL) -> FileSignature {
-            var info = stat()
-            let result = url.path.withCString { stat($0, &info) }
-            guard result == 0 else { return .failure(errno) }
-            return .metadata(
-                device: info.st_dev,
-                inode: info.st_ino,
-                mode: info.st_mode,
-                size: info.st_size,
-                modifiedSeconds: info.st_mtimespec.tv_sec,
-                modifiedNanoseconds: info.st_mtimespec.tv_nsec,
-                changedSeconds: info.st_ctimespec.tv_sec,
-                changedNanoseconds: info.st_ctimespec.tv_nsec)
-        }
-    }
-
-    private final class FileVersions: Sendable {
-        private static let limit = 1024
-
-        private struct Entry: Sendable {
-            let version: UInt64
-            var accessed: UInt64
-            let signature: FileSignature?
-        }
-        private struct State: Sendable {
-            var clock: UInt64 = 0
-            var entries: [String: Entry] = [:]
-            var retainedPaths: [String: Int] = [:]
-        }
-        private let state = Mutex(State())
-
-        func retain(_ paths: [String]) {
-            state.withLock { state in
-                for path in paths { state.retainedPaths[path, default: 0] += 1 }
-            }
-        }
-
-        func release(_ paths: [String]) {
-            state.withLock { state in
-                for path in paths {
-                    if let count = state.retainedPaths[path], count > 1 { state.retainedPaths[path] = count - 1 }
-                    else { state.retainedPaths[path] = nil }
-                }
-                trim(&state)
-            }
-        }
-
-        func version(for url: URL, invalidating: Bool = false) -> UInt64 {
-            state.withLock { state in
-                state.clock &+= 1
-                let path = url.standardizedFileURL.path
-                if var entry = state.entries[path], !invalidating {
-                    entry.accessed = state.clock
-                    state.entries[path] = entry
-                    return entry.version
-                }
-                insert(Entry(
-                    version: state.clock, accessed: state.clock,
-                    signature: invalidating ? state.entries[path]?.signature : nil),
-                    for: path, into: &state)
-                return state.clock
-            }
-        }
-
-        func refresh(_ signature: FileSignature, for url: URL) -> Bool {
-            state.withLock { state in
-                state.clock &+= 1
-                let path = url.standardizedFileURL.path
-                if var entry = state.entries[path], entry.signature == signature {
-                    entry.accessed = state.clock
-                    state.entries[path] = entry
-                    return false
-                }
-                insert(Entry(version: state.clock, accessed: state.clock, signature: signature),
-                       for: path, into: &state)
-                return true
-            }
-        }
-
-        private func insert(_ entry: Entry, for path: String, into state: inout State) {
-            let retainedPaths = state.retainedPaths
-            if state.entries[path] == nil, state.entries.count >= Self.limit,
-                let oldest = state.entries.lazy
-                    .filter({ retainedPaths[$0.key] == nil })
-                    .min(by: { $0.value.accessed < $1.value.accessed })?.key
-            {
-                state.entries[oldest] = nil
-            }
-            state.entries[path] = entry
-        }
-
-        private func trim(_ state: inout State) {
-            let excess = state.entries.count - Self.limit
-            guard excess > 0 else { return }
-            let removable = state.entries.filter { state.retainedPaths[$0.key] == nil }
-                .sorted { $0.value.accessed < $1.value.accessed }
-            for entry in removable.prefix(excess) { state.entries[entry.key] = nil }
-        }
-    }
-
-    /// Persistent metadata identity for mutable external sources, independent of cache eviction
-    nonisolated static func sourceSignature(for url: URL) -> String {
-        switch FileSignature.read(at: url) {
-        case .failure(let error): return "error:\(error)"
-        case .metadata(let device, let inode, let mode, let size, let seconds, let nanos,
-                       let changedSeconds, let changedNanos):
-            return "\(device):\(inode):\(mode):\(size):\(seconds):\(nanos):\(changedSeconds):\(changedNanos)"
-        }
-    }
-
-    private static let fileVersions = FileVersions()
-
-    /// Active previews may contain more files than the idle version cache can hold
-    final class FileVersionLease: Sendable {
-        private let paths: [String]
-
-        init(urls: [URL]) {
-            paths = Array(Set(urls.map { $0.standardizedFileURL.path }))
-            fileVersions.retain(paths)
-        }
-
-        deinit { fileVersions.release(paths) }
-    }
-
+    // Originals have unique paths. Only explicit removal invalidates their previews.
     static func fileVersion(for url: URL) -> UInt64 {
-        if managedImageDirectories.contains(url.deletingLastPathComponent()) { return 0 }
-        return fileVersions.version(for: url)
+        rowCache.epoch(for: url.standardizedFileURL.path)
     }
 
-    /// Refreshes the cached metadata signature without blocking readers on filesystem access
-    @discardableResult
-    nonisolated static func refreshFile(at url: URL) -> Bool {
-        if managedImageDirectories.contains(url.deletingLastPathComponent()) { return false }
-        let signature = FileSignature.read(at: url)
-        return fileVersions.refresh(signature, for: url)
-    }
-
-    /// A fresh version prevents pending decodes from repopulating the current file's cache
-    static func invalidateFile(at url: URL) {
-        _ = fileVersions.version(for: url, invalidating: true)
-    }
-
-    /// Persist thumbnails only beside originals owned by a clipboard store
     static func registerManagedImageDirectory(_ url: URL) {
         managedImageDirectories.register(url)
     }
@@ -234,10 +83,6 @@ enum ImageThumbnail {
                 // If a real invalidation also occurred, conservatively reject the old result
                 return snapshot.invalidationGeneration == state.invalidationGeneration
             }
-        }
-
-        func currentGeneration() -> UInt64 {
-            state.withLock { $0.generation }
         }
 
         func epoch(for path: String) -> UInt64 {
@@ -310,17 +155,15 @@ enum ImageThumbnail {
         maxPixel <= Int(rowMaxPixel) ? rowCache : previewCache
     }
 
-    private static func cacheKey(_ url: URL, _ maxPixel: Int, version: UInt64) -> NSString {
-        "\(url.path)#\(maxPixel)#\(version)" as NSString
+    private static func cacheKey(_ url: URL, _ maxPixel: Int) -> NSString {
+        "\(url.path)#\(maxPixel)" as NSString
     }
 
     struct DecodeRequest: Hashable, Sendable {
         let url: URL
         let maxPixel: Int
         let generation: UInt64
-        let sourceVersion: UInt64
         let cacheEpoch: UInt64
-
     }
 
     /// A freshly-decoded, thereafter-immutable image is safe to move across the actor boundary.
@@ -495,7 +338,7 @@ enum ImageThumbnail {
         cache: { request, result in
             guard let image = result.image else { return }
             pick(request.maxPixel).insert(
-                image, forKey: cacheKey(request.url, request.maxPixel, version: request.sourceVersion),
+                image, forKey: cacheKey(request.url, request.maxPixel),
                 path: request.url.standardizedFileURL.path, epoch: request.cacheEpoch,
                 cost: result.cost, generation: request.generation)
         })
@@ -552,25 +395,22 @@ enum ImageThumbnail {
     static func cached(_ url: URL, maxPixel: CGFloat) -> NSImage? {
         let maxPixel = Int(maxPixel)
         return pick(maxPixel).values.object(
-            forKey: cacheKey(url, maxPixel, version: fileVersion(for: url)))
+            forKey: cacheKey(url, maxPixel))
     }
 
     /// Capacity eviction never discards a valid decode, source invalidation still rejects stale results
     static func loadAsync(_ url: URL, maxPixel: CGFloat, priority: Priority? = nil) async -> NSImage? {
         guard !Task.isCancelled else { return nil }
         let maxPixel = Int(maxPixel)
-        let version = fileVersion(for: url)
         let path = url.standardizedFileURL.path
         let cache = pick(maxPixel)
         let snapshot = cache.snapshot(for: path)
         if let cached = cache.values.object(
-            forKey: cacheKey(url, maxPixel, version: version)) { return cached }
+            forKey: cacheKey(url, maxPixel)) { return cached }
         let decoded = await decodeCoordinator.decode(DecodeRequest(
-            url: url, maxPixel: maxPixel, generation: snapshot.generation, sourceVersion: version,
-            cacheEpoch: snapshot.epoch),
+            url: url, maxPixel: maxPixel, generation: snapshot.generation, cacheEpoch: snapshot.epoch),
             priority: priority)
-        guard !Task.isCancelled, version == fileVersion(for: url),
-            cache.isCurrent(snapshot, for: path) else { return nil }
+        guard !Task.isCancelled, cache.isCurrent(snapshot, for: path) else { return nil }
         return decoded.image
     }
 

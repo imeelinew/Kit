@@ -30,8 +30,9 @@ struct ClipboardQuickLookContent: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: item.id) {
+            if vm.preparedPreview?.matches(item) == true { return }
             let loaded = await ClipboardPreviewPayload.load(
-                for: item, imageURL: store.imageURL(for: item), store: store)
+                for: item, imageURL: store.imageURL(for: item), renderMarkdown: settings.renderMarkdown)
             guard !Task.isCancelled else { return }
             vm.acceptPreview(loaded)
         }

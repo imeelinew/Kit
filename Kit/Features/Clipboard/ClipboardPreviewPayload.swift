@@ -1,23 +1,18 @@
 import AppKit
 
-/// A complete preview is published together, so image decoding and metadata cannot resize
-/// the pane in separate frames. Cached payloads live only for the current palette session.
+/// Quick Look metadata and formatted text live only for the current palette session.
+/// Card and Quick Look bitmaps are loaded at their own display sizes.
 @MainActor
 final class ClipboardPreviewPayload {
     let itemID: ClipboardItem.ID
-    let image: NSImage?
     let terminalText: TerminalTextLayout?
     let details: Details
     private let copiedAt: Date
     private let imageURL: URL?
     private let imageVersion: UInt64
 
-    enum ContentState: Sendable, Equatable {
-        case loading, ready, notFound, unavailablePreview
-    }
-
     struct Details: Sendable {
-        var contentState: ContentState = .loading
+        var missing = false
         var pixelSize: CGSize?
     }
 
@@ -29,23 +24,18 @@ final class ClipboardPreviewPayload {
     }()
     private static var cacheGeneration: UInt64 = 0
 
-    static func purge() {
+    static func purgeSessionCaches() {
         cacheGeneration &+= 1
         cache.removeAllObjects()
-    }
-
-    static func purgeSessionCaches() {
-        purge()
         ImageSearchHighlightPayload.purge()
         ImageThumbnail.purgePreviews()
     }
 
     private init(
-        item: ClipboardItem, image: NSImage?, terminalText: TerminalTextLayout?, details: Details,
-        imageURL: URL?, imageVersion: UInt64
+        item: ClipboardItem, terminalText: TerminalTextLayout?, details: Details = Details(),
+        imageURL: URL? = nil, imageVersion: UInt64 = 0
     ) {
         self.itemID = item.id
-        self.image = image
         self.terminalText = terminalText
         self.details = details
         self.copiedAt = item.lastCopiedAt
@@ -65,57 +55,47 @@ final class ClipboardPreviewPayload {
     }
 
     static func load(
-        for item: ClipboardItem, imageURL: URL?, store: ClipboardStore? = nil
+        for item: ClipboardItem, imageURL: URL?, renderMarkdown: Bool
     ) async -> ClipboardPreviewPayload {
-        let generation = cacheGeneration
         if let hit = cached(for: item) { return hit }
-        let imageVersion = imageURL.map { ImageThumbnail.fileVersion(for: $0) } ?? 0
-        let detailsTask = Task.detached(priority: .userInitiated) { () -> (Details, TerminalTextLayout?) in
-            var details = Details()
-            var terminalText: TerminalTextLayout?
-            guard !Task.isCancelled else { return (details, nil) }
-            if let text = item.text {
-                if ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text) {
-                    terminalText = TerminalTextLayout(text)
-                } else if item.kind == .markdown {
-                    MarkdownPreview.prewarm(text)
-                }
-            }
-            if let imageURL,
-                FileManager.default.fileExists(atPath: imageURL.path)
-            {
-                details.pixelSize = ImageThumbnail.pixelSize(of: imageURL)
-            }
-            return (details, terminalText)
-        }
-        let payload = await withTaskCancellationHandler {
-            let image: NSImage?
-            if let imageURL {
-                image = await ImageThumbnail.loadAsync(imageURL, maxPixel: 900)
-            } else {
-                image = nil
-            }
-            let (loadedDetails, terminalText) = await detailsTask.value
-            var details = loadedDetails
-            if image != nil {
-                details.contentState = .ready
-            } else if item.hasImagePreview {
-                let exists = imageURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-                details.contentState = exists ? .unavailablePreview : .notFound
-            } else {
-                details.contentState = .ready
-            }
-            return ClipboardPreviewPayload(
-                item: item, image: image, terminalText: terminalText, details: details,
-                imageURL: imageURL, imageVersion: imageVersion)
-        } onCancel: {
-            detailsTask.cancel()
-        }
+        let generation = cacheGeneration
+        let version = imageURL.map { ImageThumbnail.fileVersion(for: $0) } ?? 0
+        let (details, layout) = await prepare(item, imageURL: imageURL, renderMarkdown: renderMarkdown)
+        let payload = ClipboardPreviewPayload(
+            item: item, terminalText: layout, details: details, imageURL: imageURL, imageVersion: version)
         if !Task.isCancelled, generation == cacheGeneration, payload.matches(item) {
-            let cost = (payload.image.map { Int($0.size.width * $0.size.height) * 4 } ?? 1)
-                + (payload.terminalText?.attributedText.length ?? 0) * MemoryLayout<unichar>.stride
+            let cost = 1 + (layout?.attributedText.length ?? 0) * MemoryLayout<unichar>.stride
             cache.setObject(payload, forKey: item.id as NSUUID, cost: cost)
         }
         return payload
+    }
+
+    @concurrent
+    private static func prepare(
+        _ item: ClipboardItem, imageURL: URL?, renderMarkdown: Bool
+    ) async -> (Details, TerminalTextLayout?) {
+        guard !Task.isCancelled else { return (Details(), nil) }
+        if item.hasImagePreview {
+            guard let imageURL, FileManager.default.fileExists(atPath: imageURL.path) else {
+                return (Details(missing: true), nil)
+            }
+            return (Details(pixelSize: ImageThumbnail.pixelSize(of: imageURL)), nil)
+        }
+        let layout = terminalLayout(for: item)
+        if layout == nil, renderMarkdown, item.kind == .markdown, let text = item.text, !Task.isCancelled {
+            MarkdownPreview.prewarm(text)
+        }
+        return (Details(), layout)
+    }
+
+    private nonisolated static func terminalLayout(for item: ClipboardItem) -> TerminalTextLayout? {
+        guard let text = item.text, ClipboardTextClassifier.preservesTerminalLayout(for: item, text: text)
+        else { return nil }
+        return TerminalTextLayout(text)
+    }
+
+    /// Quick Look can open before the first card's background formatting finishes.
+    static func immediateTextPreview(for item: ClipboardItem) -> ClipboardPreviewPayload {
+        cached(for: item) ?? ClipboardPreviewPayload(item: item, terminalText: terminalLayout(for: item))
     }
 }

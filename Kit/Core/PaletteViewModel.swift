@@ -133,7 +133,13 @@ final class PaletteViewModel {
     var stackCreateColor: ClipboardStackColor = .coral
     /// Anchor coordinates in window space (top-left flipped) for card-aligned menus and Quick Look.
     var selectedCardFrame: CGRect = .zero
-    var quickLookOpen = false
+    var quickLookOpen = false {
+        willSet {
+            guard newValue, previewTask != nil, let item = selectedItem else { return }
+            cancelPreview()
+            preparedPreview = ClipboardPreviewPayload.immediateTextPreview(for: item)
+        }
+    }
     /// True while the user holds Command inside the shelf, revealing quick-paste `1`–`9` badges.
     var isCommandHeld = false
     /// Top-bar tab pill currently performing a spring receive-bounce after a card glides in.
@@ -150,6 +156,7 @@ final class PaletteViewModel {
     private(set) var selectedID: ClipboardItem.ID? {
         didSet {
             if oldValue != selectedID {
+                cancelPreview()
                 quickLookOpen = false
             }
             if preparedPreview?.itemID != selectedID { preparedPreview = nil }
@@ -173,7 +180,9 @@ final class PaletteViewModel {
     @ObservationIgnored private unowned let core: AppCore
     private static let pageSize = 160
     @ObservationIgnored private var bounceClearTask: Task<Void, Never>?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshQueued = false
     @ObservationIgnored private var normalizedQuery = ""
     private var nextCursor: ClipboardSearchCursor?
     @ObservationIgnored private var loadedPageCount = 1
@@ -182,9 +191,9 @@ final class PaletteViewModel {
 
     init(core: AppCore) {
         self.core = core
-        revisionObserver = core.clipboardStore.observeRevision { [weak self] in
-            guard let self,
-                !self.core.clipboardStore.hasDeferredHistoryUpdates
+        revisionObserver = core.clipboardStore.observeRevision { [weak self] change in
+            guard let self, !refreshQueued, !self.core.clipboardStore.hasDeferredHistoryUpdates,
+                change == .history || !normalizedQuery.isEmpty
             else { return }
             refreshResults(resetSelection: !searchReady, blockCommands: false)
         }
@@ -390,10 +399,7 @@ final class PaletteViewModel {
     }
 
     func canCopy(_ item: ClipboardItem) -> Bool {
-        if item.hasImagePreview,
-            currentPreview(for: item)?.details.contentState == .notFound
-        { return false }
-        return true
+        !item.hasImagePreview || currentPreview(for: item)?.details.missing != true
     }
 
     func recordKeepOpenPasteSuccess(itemIDs: Set<ClipboardItem.ID>) {
@@ -425,6 +431,7 @@ final class PaletteViewModel {
     }
 
     private func resetPresentationState() {
+        cancelPreview()
         cancelStackName()
         quickLookOpen = false
         isSearchExpanded = false
@@ -443,32 +450,40 @@ final class PaletteViewModel {
         selectionAnchorID = id
     }
 
-    private func selectFirstResult() {
-        setSingleSelection(results.first?.id)
-        let payload = results.first.flatMap { ClipboardPreviewPayload.cached(for: $0) }
-        if preparedPreview !== payload { preparedPreview = payload }
+    private func cancelPreview() {
+        previewTask?.cancel()
+        previewTask = nil
     }
 
     func prepare() async {
         resetPresentationState()
-
-        // A revision can replace either the search or the first item while its image loads.
-        // Hold the prepared payload strongly until SwiftUI has consumed the first frame.
         while !Task.isCancelled {
             while let task = searchTask {
                 await task.value
                 guard !Task.isCancelled else { return }
             }
-            selectFirstResult()
-            guard let item = selectedItem else {
-                preparedPreview = nil
-                return
+            setSingleSelection(results.first?.id)
+            guard let item = results.first else { return }
+            preparedPreview = ClipboardPreviewPayload.cached(for: item)
+            if preparedPreview != nil { return }
+
+            if item.hasImagePreview {
+                // Missing files must disable copy before the first command can arrive.
+                let payload = await ClipboardPreviewPayload.load(
+                    for: item, imageURL: core.clipboardStore.imageURL(for: item), renderMarkdown: false)
+                guard !Task.isCancelled else { return }
+                guard searchTask == nil, results.first?.id == item.id else { continue }
+                acceptPreview(payload)
+            } else if item.kind == .text || item.kind == .markdown {
+                let renderMarkdown = core.settings.renderMarkdown
+                previewTask = Task { [weak self] in
+                    let payload = await ClipboardPreviewPayload.load(
+                        for: item, imageURL: nil, renderMarkdown: renderMarkdown)
+                    guard !Task.isCancelled else { return }
+                    self?.previewTask = nil
+                    self?.acceptPreview(payload)
+                }
             }
-            let payload = await ClipboardPreviewPayload.load(
-                for: item, imageURL: core.clipboardStore.imageURL(for: item), store: core.clipboardStore)
-            guard !Task.isCancelled else { return }
-            guard searchTask == nil, results.first?.id == item.id else { continue }
-            if preparedPreview !== payload { preparedPreview = payload }
             return
         }
     }
@@ -857,27 +872,29 @@ final class PaletteViewModel {
 
     private func refreshResults(resetSelection: Bool, blockCommands: Bool) {
         searchTask?.cancel()
-        nextCursor = nil
         if resetSelection { loadedPageCount = 1 }
-        if blockCommands { searchReady = false }
+        if blockCommands {
+            nextCursor = nil
+            searchReady = false
+        }
 
         let request = searchRequest
         let pageLimit = Self.pageSize * loadedPageCount
-        let startingPageCount = loadedPageCount
+        // Synchronous mutations share this task until it starts reading the store.
+        refreshQueued = true
         searchTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
+            refreshQueued = false
             let page = await core.clipboardStore.searchAsync(
                 request.query, kind: request.kind.kind, stackID: request.stackID,
                 after: nil, limit: pageLimit)
-            if page.failed {
-                self.keepCurrentResultsAfterFailedSearch(request)
-                return
-            }
-            guard self.searchIsCurrent(request) else { return }
-            nextCursor = page.nextCursor
-            loadedPageCount = startingPageCount
-            applyResults(page.items, resetSelection: resetSelection)
+            guard searchIsCurrent(request) else { return }
             searchTask = nil
+            // A failed query leaves the visible page intact.
+            guard !page.failed else { searchReady = true; return }
+            nextCursor = page.nextCursor
+            if !resetSelection && results == page.items { return }
+            applyResults(page.items, resetSelection: resetSelection)
         }
     }
 
@@ -885,7 +902,7 @@ final class PaletteViewModel {
         guard searchReady, let initialCursor = nextCursor, searchTask == nil else { return }
         let request = searchRequest
         searchTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             var cursor = initialCursor
             var seen = Set(results.map(\.id))
             while true {
@@ -907,13 +924,6 @@ final class PaletteViewModel {
             }
             searchTask = nil
         }
-    }
-
-    /// A database error is not an empty history. Leave the visible page in place when this search is still current.
-    private func keepCurrentResultsAfterFailedSearch(_ request: SearchRequest) {
-        guard searchIsCurrent(request) else { return }
-        searchReady = true
-        searchTask = nil
     }
 
     private func applyResults(

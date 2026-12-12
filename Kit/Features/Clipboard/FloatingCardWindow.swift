@@ -197,8 +197,8 @@ final class FloatingCardController: NSObject, NSWindowDelegate {
 
     private func observeTitlesIfNeeded() {
         guard titleObserver == nil else { return }
-        titleObserver = core.clipboardStore.observeRevision { [weak self] in
-            self?.syncPanelTitles()
+        titleObserver = core.clipboardStore.observeRevision { [weak self] change in
+            if change == .history { self?.syncPanelTitles() }
         }
     }
 

@@ -161,11 +161,10 @@ extension ClipboardStore {
             stackAddedAt.removeValue(forKey: id)
         }
         let remaining = items.filter { $0.lastCopiedAt >= cutoff }
-        if remaining.count != items.count {
+        // Deletions beyond the resident window also invalidate paginated results.
+        if remaining.count != items.count || deletedCount > 0 || !expiredMemberships.isEmpty {
             items = remaining
-        } else if deletedCount > 0 || !expiredMemberships.isEmpty {
-            // Even a deletion beyond the resident window invalidates paginated search results.
-            revision &+= 1
+            publish(.history)
         }
         refreshImageTextIndexState()
         return true

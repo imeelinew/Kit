@@ -36,8 +36,8 @@ actor ClipboardCapturePipeline {
         }
 
         if let text = snapshot.text,
-            text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }),
-            text.utf8.count <= Self.maxTextBytes
+            text.utf8.count <= Self.maxTextBytes,
+            text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
         {
             return ClipboardCapture(
                 content: .text(text), sourceBundleID: snapshot.sourceBundleID,
@@ -62,6 +62,8 @@ enum ClipboardCapturePolicy {
     /// Marker identifying a copied text selection from Kit's own interface.
     static let selectionType = NSPasteboard.PasteboardType("com.eli.Kit.selection")
 
+    private static let legacyFileURLsType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+
     /// Pasteboard markers password managers, browsers, and the OS put on secret copies.
     static let sensitiveTypes: Set<NSPasteboard.PasteboardType> = [
         .init("org.nspasteboard.ConcealedType"),
@@ -74,7 +76,10 @@ enum ClipboardCapturePolicy {
         sourceBundleID: String?,
         disabledApps: [String]
     ) -> Bool {
-        if types.contains(internalType) { return false }
+        // File copies are ignored immediately, even when they also advertise image data.
+        if types.contains(internalType) || types.contains(.fileURL) || types.contains(legacyFileURLsType) {
+            return false
+        }
         if types.contains(where: sensitiveTypes.contains) { return false }
         if let sourceBundleID, disabledApps.contains(sourceBundleID) { return false }
         return true

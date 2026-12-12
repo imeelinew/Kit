@@ -19,19 +19,16 @@ final class ObservationToken {
 @MainActor
 @Observable
 final class ClipboardStore {
+    enum Change { case history, searchIndex }
+
     /// The most recent in-memory history window; older rows are queried from SQLite.
-    var items: [ClipboardItem] = [] {
-        didSet { revision &+= 1 }
-    }
-    var revision: UInt64 = 0 {
-        didSet { notifyRevisionObservers() }
-    }
+    var items: [ClipboardItem] = []
+    private(set) var revision: UInt64 = 0
+
     /// Named stacks shown in the palette.
     var stacks: [ClipboardStack] = []
     // The clipboard uses nil in the stack picker. Tracks newly added unread item counts per stack.
     private(set) var unreadStackCounts: [ClipboardStack.ID?: Int] = [:]
-    var unreadStacks: Set<ClipboardStack.ID?> { Set(unreadStackCounts.keys) }
-    private(set) var stackMembershipVersion: UInt64 = 0
     @ObservationIgnored var viewedStackID: ClipboardStack.ID? {
         didSet { unreadStackCounts.removeValue(forKey: viewedStackID) }
     }
@@ -48,10 +45,6 @@ final class ClipboardStore {
 
     func clearStackIndicator(_ stackID: ClipboardStack.ID) {
         unreadStackCounts.removeValue(forKey: stackID)
-    }
-
-    func bumpStackMembershipVersion() {
-        stackMembershipVersion &+= 1
     }
 
     var imageTextIndexState: ImageTextIndexState = .none
@@ -79,7 +72,6 @@ final class ClipboardStore {
     @ObservationIgnored var insertStmt: OpaquePointer?
     @ObservationIgnored var loadStmt: OpaquePointer?
     @ObservationIgnored var refreshStmt: OpaquePointer?
-    @ObservationIgnored var refreshImageOCRStmt: OpaquePointer?
     @ObservationIgnored var deleteByIDStmt: OpaquePointer?
     @ObservationIgnored var staleImagesStmt: OpaquePointer?
     @ObservationIgnored var deleteStaleStmt: OpaquePointer?
@@ -101,7 +93,7 @@ final class ClipboardStore {
     @ObservationIgnored var imageOCRRebuildIDs: [ClipboardItem.ID]?
     @ObservationIgnored var imageTextSearchGeneration: UInt64 = 0
     @ObservationIgnored let recognizeImage: @Sendable (URL) async -> ClipboardImageOCRResult
-    @ObservationIgnored private var revisionObservers: [UUID: () -> Void] = [:]
+    @ObservationIgnored private var revisionObservers: [UUID: (Change) -> Void] = [:]
 
     init(
         directory: URL? = nil,
@@ -140,7 +132,7 @@ final class ClipboardStore {
         closeDatabase()
     }
 
-    func observeRevision(_ handler: @escaping () -> Void) -> ObservationToken {
+    func observeRevision(_ handler: @escaping (Change) -> Void) -> ObservationToken {
         let id = UUID()
         revisionObservers[id] = handler
         return ObservationToken { [weak self] in
@@ -148,10 +140,9 @@ final class ClipboardStore {
         }
     }
 
-    private func notifyRevisionObservers() {
-        for observer in revisionObservers.values {
-            observer()
-        }
+    func publish(_ change: Change) {
+        revision &+= 1
+        for observer in revisionObservers.values { observer(change) }
     }
 
     func load() {
@@ -174,6 +165,7 @@ final class ClipboardStore {
         hasLoadedResidentItems = true
         loadedDataVersion = currentDataVersion()
         items = loaded
+        publish(.history)
         // Age passes while the app isn't running; insert-time pruning alone can't catch that.
         enforceLimits()
         startMaintenanceIfNeeded()
@@ -271,6 +263,7 @@ final class ClipboardStore {
         stackAddedAt.removeValue(forKey: item.id)
         deleteBlob(item)
         items.removeAll { $0.id == item.id }
+        publish(.history)
         refreshImageTextIndexState()
         return true
     }
@@ -300,8 +293,8 @@ final class ClipboardStore {
         unreadStackCounts.removeAll()
         stackMembership.removeAll()
         stackAddedAt.removeAll()
-        stackMembershipVersion &+= 1
         items = []
+        publish(.history)
         try? FileManager.default.removeItem(at: imagesDir)
         ImageThumbnail.removeCachedRows(in: imagesDir)
         try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
@@ -386,7 +379,7 @@ final class ClipboardStore {
         } onCancel: {
             searchTask.cancel()
         }
-        guard !Task.isCancelled, imageGeneration == imageTextSearchGeneration, let page else {
+        guard !Task.isCancelled, trimmed.isEmpty || imageGeneration == imageTextSearchGeneration, let page else {
             return ClipboardSearchPage(items: [], nextCursor: nil, failed: true)
         }
         return page
@@ -434,21 +427,13 @@ final class ClipboardStore {
 
     /// Copy metadata and history position commit together before feedback
     @discardableResult
-    private func refresh(
-        _ updated: ClipboardItem, deferPublication: Bool = false,
-        resetImageOCR: Bool = false
-    ) -> Bool {
-        guard let stmt = resetImageOCR ? refreshImageOCRStmt : refreshStmt else { return false }
+    private func refresh(_ updated: ClipboardItem, deferPublication: Bool = false) -> Bool {
+        guard let stmt = refreshStmt else { return false }
         ClipboardSQLite.bindDouble(updated.lastCopiedAt.timeIntervalSince1970, to: stmt, at: 1)
         ClipboardSQLite.bindText(updated.sourceBundleID, to: stmt, at: 2)
         ClipboardSQLite.bindText(updated.id.uuidString, to: stmt, at: 3)
         ClipboardSQLite.bindText(updated.kind.rawValue, to: stmt, at: 4)
         ClipboardSQLite.bindInt64(Int64(updated.copyCount), to: stmt, at: 5)
-        if resetImageOCR {
-            let forms = Self.searchForms(for: updated, imageOCRText: updated.imageOCR?.text)
-            ClipboardSQLite.bindText(forms.full, to: stmt, at: 6)
-            ClipboardSQLite.bindText(forms.initials, to: stmt, at: 7)
-        }
         guard stepAndReset(stmt), sqlite3_changes(db) == 1 else { return false }
         if deferPublication {
             hasDeferredHistoryUpdates = true
@@ -457,6 +442,7 @@ final class ClipboardStore {
         publishDeferredHistoryUpdates()
         // Publish one complete revision, without briefly removing the selected item.
         items = [updated] + items.lazy.filter { $0.id != updated.id }.prefix(Self.memoryWindow - 1)
+        publish(.history)
         pruneIfDue()
         return true
     }
@@ -467,6 +453,7 @@ final class ClipboardStore {
         residentRowIDs[item.id] = sqlite3_last_insert_rowid(db)
         publishDeferredHistoryUpdates()
         items = [item] + items.lazy.filter { $0.id != item.id }.prefix(Self.memoryWindow - 1)
+        publish(.history)
         pruneIfDue()
         scheduleSearchMetadataUpdate(for: item)
         if item.hasImagePreview { startImageOCRWorkerIfNeeded() }
@@ -550,13 +537,6 @@ final class ClipboardStore {
             """)
         refreshStmt = prepare(
             "UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5 WHERE id = ?3")
-        refreshImageOCRStmt = prepare(
-            """
-            UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5,
-                             ocr_text = NULL, ocr_status = NULL, ocr_version = NULL,
-                             ocr_attempts = 0, pinyin = ?6, pinyin_initials = ?7
-            WHERE id = ?3
-            """)
         deleteByIDStmt = prepare("DELETE FROM items WHERE id = ?")
         staleImagesStmt = prepare(
             """
@@ -601,7 +581,7 @@ final class ClipboardStore {
     private func closeDatabase() {
         ClipboardSearch.closeConnections(for: dbURL.path)
         [
-            insertStmt, loadStmt, refreshStmt, refreshImageOCRStmt, deleteByIDStmt,
+            insertStmt, loadStmt, refreshStmt, deleteByIDStmt,
             staleImagesStmt, deleteStaleStmt, imageByFingerprintStmt, textByContentStmt,
             itemByIDStmt,
             insertStackStmt, upsertMembershipStmt, deleteMembershipStmt,

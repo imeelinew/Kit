@@ -83,12 +83,6 @@ enum ClipboardSQLite {
         sqlite3_bind_double(stmt, index, value)
     }
 
-    static func bindBlob(_ data: Data, to stmt: OpaquePointer, at index: Int32) {
-        _ = data.withUnsafeBytes {
-            sqlite3_bind_blob(stmt, index, $0.baseAddress, Int32($0.count), SQLITE_TRANSIENT)
-        }
-    }
-
     static func bindNull(to stmt: OpaquePointer, at index: Int32) {
         sqlite3_bind_null(stmt, index)
     }

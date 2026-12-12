@@ -32,6 +32,8 @@ final class ClipboardManager {
     }
 
     func start() {
+        guard timer == nil, !isPaused else { return }
+        // Ignore anything copied before launch or while paused.
         lastObservedChangeCount = NSPasteboard.general.changeCount
         let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
@@ -42,14 +44,17 @@ final class ClipboardManager {
     }
 
     func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
         isPaused = paused
         if paused {
+            timer?.invalidate()
+            timer = nil
             captureTail?.cancel()
             captureTail = nil
-            // Keep the read barrier until synchronous pasteboard access has returned
+            // Keep the read barrier until synchronous pasteboard access has returned.
+        } else {
+            start()
         }
-        // Ignore changes made during the pause instead of importing them when monitoring resumes.
-        lastObservedChangeCount = NSPasteboard.general.changeCount
     }
 
     /// Observe quickly, snapshot off-main, then process captures in observed order. Reading the
@@ -59,9 +64,9 @@ final class ClipboardManager {
         let changeCount = pasteboard.changeCount
         guard changeCount != lastObservedChangeCount else { return }
         lastObservedChangeCount = changeCount
-        guard !isPaused else { return }
 
         let types = pasteboard.types ?? []
+        let disabledApps = settings.clipboardDisabledApps
         let sourceBundleID =
             types.contains(ClipboardCapturePolicy.selectionType)
             ? Bundle.main.bundleIdentifier
@@ -69,11 +74,10 @@ final class ClipboardManager {
         guard ClipboardCapturePolicy.shouldCapture(
             types: types,
             sourceBundleID: sourceBundleID,
-            disabledApps: settings.clipboardDisabledApps
+            disabledApps: disabledApps
         ) else { return }
 
         let generation = store.captureGeneration
-        let disabledApps = settings.clipboardDisabledApps
         let previous = captureTail
         let previousRead = readTail
         let readTask = Task.detached(priority: .utility) { () -> PasteboardSnapshot? in
@@ -93,18 +97,12 @@ final class ClipboardManager {
                 readTask.cancel()
             }
             await previous?.value
-            guard !Task.isCancelled, let self else { return }
-            guard let snapshot else { return }
-            guard
-                let capture = await self.pipeline.process(snapshot), !Task.isCancelled
+            guard !Task.isCancelled, let self, let snapshot,
+                let (capture, kind) = await self.pipeline.classify(snapshot), !Task.isCancelled
             else { return }
 
             switch capture.content {
             case .text(let text):
-                let kind = await Task.detached(priority: .utility) {
-                    ClipboardTextClassifier.kind(for: text)
-                }.value
-                guard !Task.isCancelled else { return }
                 guard self.store.addText(
                     text, kind: kind, sourceBundleID: capture.sourceBundleID,
                     expectedGeneration: capture.generation) != nil else { return }
@@ -137,14 +135,11 @@ final class ClipboardManager {
                 !preferredImageTypes.contains($0)
                     && UTType($0.rawValue)?.conforms(to: .image) == true
             }
-            let snapshot = readAvailableSnapshot(
+            guard let snapshot = readAvailableSnapshot(
                 pasteboard: pasteboard, changeCount: changeCount, imageTypes: imageTypes,
                 sourceBundleID: sourceBundleID, generation: generation
-            )
-            if let snapshot {
-                let waitingForImage = !imageTypes.isEmpty && snapshot.imageData == nil
-                if !waitingForImage && !types.isEmpty { return snapshot }
-            }
+            ) else { return nil }
+            if !types.isEmpty && (imageTypes.isEmpty || snapshot.imageData != nil) { return snapshot }
             guard ContinuousClock.now < deadline else { return snapshot }
             do {
                 try await Task.sleep(for: .milliseconds(100))
@@ -161,13 +156,6 @@ final class ClipboardManager {
     ) -> PasteboardSnapshot? {
         guard !Task.isCancelled else { return nil }
         guard pasteboard.changeCount == changeCount else { return nil }
-        let legacyFileURLsType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
-        let types = pasteboard.types ?? []
-        // Ignore Finder file copies completely; Kit does not track file entries.
-        if types.contains(.fileURL) || types.contains(legacyFileURLsType) {
-            return nil
-        }
-
         let text = pasteboard.string(forType: .string)
         var imageData: Data?
         var imageIsPNG = false
@@ -193,5 +181,15 @@ final class ClipboardManager {
         return PasteboardSnapshot(
             text: text, imageData: imageData, imageIsPNG: imageIsPNG,
             sourceBundleID: sourceBundleID, generation: generation)
+    }
+}
+
+private extension ClipboardCapturePipeline {
+    func classify(_ snapshot: PasteboardSnapshot) -> (ClipboardCapture, ClipboardItem.Kind)? {
+        guard let capture = process(snapshot), !Task.isCancelled else { return nil }
+        switch capture.content {
+        case .text(let text): return (capture, ClipboardTextClassifier.kind(for: text))
+        case .image: return (capture, .image)
+        }
     }
 }

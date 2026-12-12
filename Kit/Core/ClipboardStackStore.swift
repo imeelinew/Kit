@@ -24,8 +24,7 @@ extension ClipboardStore {
         stackMembership[itemID] = stackID
         stackAddedAt[itemID] = date
         recordStackAddition(to: stackID)
-        bumpStackMembershipVersion()
-        revision &+= 1
+        publish(.history)
         return true
     }
 
@@ -35,8 +34,7 @@ extension ClipboardStore {
         stackMembership.removeValue(forKey: itemID)
         stackAddedAt.removeValue(forKey: itemID)
         recordStackAddition(to: nil)
-        bumpStackMembershipVersion()
-        revision &+= 1
+        publish(.history)
         return true
     }
 
@@ -51,7 +49,6 @@ extension ClipboardStore {
         ClipboardSQLite.bindText(chosenColor.rawValue, to: stmt, at: 4)
         guard stepAndReset(stmt) else { return nil }
         stacks.append(stack)
-        revision &+= 1
         return stack
     }
 
@@ -72,8 +69,6 @@ extension ClipboardStore {
         ClipboardSQLite.bindText(id.uuidString, to: stmt, at: 2)
         guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
         stacks[index].color = color
-        bumpStackMembershipVersion()
-        revision &+= 1
         return true
     }
 
@@ -89,7 +84,6 @@ extension ClipboardStore {
         ClipboardSQLite.bindText(id.uuidString, to: stmt, at: 2)
         guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
         stacks[index].name = trimmed
-        revision &+= 1
         return true
     }
 
@@ -111,13 +105,8 @@ extension ClipboardStore {
         let removedIDs = Set(stackMembership.compactMap { $0.value == id ? $0.key : nil })
         stackMembership = stackMembership.filter { $0.value != id }
         for itemID in removedIDs { stackAddedAt.removeValue(forKey: itemID) }
-        bumpStackMembershipVersion()
-        let remaining = items.filter { !contents.itemIDs.contains($0.id) }
-        if remaining.count != items.count {
-            items = remaining
-        } else {
-            revision &+= 1
-        }
+        items.removeAll { contents.itemIDs.contains($0.id) }
+        publish(.history)
         for url in contents.imageURLs {
             try? FileManager.default.removeItem(at: url)
             ImageThumbnail.removeCachedImage(for: url)
