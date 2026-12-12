@@ -165,6 +165,8 @@
 "Choose how pointer clicks paste a card. Hold helps prevent accidental pastes. Keyboard shortcuts are unaffected." = "Choose how pointer clicks paste a card. Hold helps prevent accidental pastes. Keyboard shortcuts are unaffected.";
 "Move to Front After Pasting" = "Move to Front After Pasting";
 "Moves an item to the front of the list when pasted or copied from Kit. When off, items keep their original order." = "Moves an item to the front of the list when pasted or copied from Kit. When off, items keep their original order.";
+"Record Clipboard from Other Devices" = "Record Clipboard from Other Devices";
+"Other Devices" = "Other Devices";
 "Keep History For" = "Keep History For";
 "Entries older than this are removed automatically. Shortening the period asks for confirmation first." = "Entries older than this are removed automatically. Shortening the period asks for confirmation first.";
 "Recognize Text in Images" = "Recognize Text in Images";

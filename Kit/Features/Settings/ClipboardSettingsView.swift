@@ -63,6 +63,11 @@ struct ClipboardSettingsView: View {
             }
 
             Section("History") {
+                SettingsToggleRow(
+                    title: "Record Clipboard from Other Devices",
+                    isOn: $settings.recordRemoteClipboard
+                )
+
                 PreferencesRow(
                     label: "Keep History For",
                     description: "Entries older than this are removed automatically. Shortening the period asks for confirmation first."

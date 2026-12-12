@@ -148,6 +148,7 @@ final class AppSettings {
 
     private enum Key {
         static let clipboardRetention = "clipboardRetentionDays"
+        static let recordRemoteClipboard = "recordRemoteClipboard"
         static let updateHistoryAfterAction = "updateHistoryAfterAction"
         static let holdToPaste = "holdToPaste"
         static let clipboardDisabledApps = "clipboardDisabledApps"
@@ -167,6 +168,10 @@ final class AppSettings {
 
     private(set) var clipboardRetention: ClipboardRetention {
         didSet { defaults.set(clipboardRetention.rawValue, forKey: Key.clipboardRetention) }
+    }
+
+    var recordRemoteClipboard: Bool {
+        didSet { defaults.set(recordRemoteClipboard, forKey: Key.recordRemoteClipboard) }
     }
 
     var updateHistoryAfterAction: Bool {
@@ -301,6 +306,7 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        recordRemoteClipboard = defaults.object(forKey: Key.recordRemoteClipboard) as? Bool ?? true
         updateHistoryAfterAction = defaults.object(forKey: Key.updateHistoryAfterAction) as? Bool ?? true
         holdToPaste = defaults.bool(forKey: Key.holdToPaste)
         clipboardRetention =

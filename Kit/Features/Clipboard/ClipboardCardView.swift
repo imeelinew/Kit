@@ -88,7 +88,6 @@ final class ClipboardCardView: NSView {
         headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerSubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        headerIconView.imageScaling = .scaleProportionallyUpOrDown
         headerIconView.translatesAutoresizingMaskIntoConstraints = false
 
         headerContainer.addSubview(headerIconView)
@@ -260,8 +259,9 @@ final class ClipboardCardView: NSView {
         cardSurface.needsDisplay = true
         updateShadow()
 
-        // Header color: Stack accent color in a Stack tab, or source App brand color in Clipboard tab
-        let headerColor = stackColor?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
+        let remote = item.sourceBundleID == ClipboardCapturePolicy.remoteType.rawValue
+        let accent = stackColor ?? (remote ? .indigo : nil)
+        let headerColor = accent?.nsColor ?? IconCache.accentColor(forBundleIdentifier: item.sourceBundleID)
         headerContainer.bannerColor = headerColor
         headerTitleLabel.textColor = .white
         headerSubtitleLabel.textColor = NSColor.white.withAlphaComponent(0.86)
@@ -274,19 +274,20 @@ final class ClipboardCardView: NSView {
         }
         headerSubtitleLabel.stringValue = Self.relativeTimestamp(for: item.lastCopiedAt, locale: locale)
 
-        // Oversized source app icon bleeding cleanly past the top-right header corner
-        if let bundleID = item.sourceBundleID,
+        let sourceName = remote ? AppLocalization.string("Other Devices", locale: locale) : nil
+        headerIconView.toolTip = sourceName
+        headerIconView.imageScaling = remote ? .scaleNone : .scaleProportionallyUpOrDown
+        if !remote, let bundleID = item.sourceBundleID,
             let appIcon = IconCache.appIcon(forBundleIdentifier: bundleID, size: 96)
         {
             headerIconView.image = appIcon
-            headerIconView.isHidden = false
         } else {
-            let symbol = NSImage(systemSymbolName: item.kind.symbolName, accessibilityDescription: nil)?
+            let name = remote ? "macbook.and.iphone" : item.kind.symbolName
+            headerIconView.image = NSImage(systemSymbolName: name, accessibilityDescription: sourceName)?
                 .withSymbolConfiguration(.init(pointSize: 24, weight: .medium)
                     .applying(.init(hierarchicalColor: .white.withAlphaComponent(0.88))))
-            headerIconView.image = symbol
-            headerIconView.isHidden = symbol == nil
         }
+        headerIconView.isHidden = headerIconView.image == nil
 
         updateIndexBadge(index: index, commandHeld: commandHeld, animated: false)
 

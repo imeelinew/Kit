@@ -61,6 +61,8 @@ enum ClipboardCapturePolicy {
     static let internalType = NSPasteboard.PasteboardType("com.eli.Kit.internal")
     /// Marker identifying a copied text selection from Kit's own interface.
     static let selectionType = NSPasteboard.PasteboardType("com.eli.Kit.selection")
+    /// Universal Clipboard has no local source app. Persist the marker itself as its source ID.
+    static let remoteType = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
 
     private static let legacyFileURLsType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
 
@@ -74,13 +76,15 @@ enum ClipboardCapturePolicy {
     static func shouldCapture(
         types: [NSPasteboard.PasteboardType],
         sourceBundleID: String?,
-        disabledApps: [String]
+        disabledApps: [String],
+        recordRemote: Bool = true
     ) -> Bool {
         // File copies are ignored immediately, even when they also advertise image data.
         if types.contains(internalType) || types.contains(.fileURL) || types.contains(legacyFileURLsType) {
             return false
         }
         if types.contains(where: sensitiveTypes.contains) { return false }
+        if types.contains(remoteType) { return recordRemote }
         if let sourceBundleID, disabledApps.contains(sourceBundleID) { return false }
         return true
     }

@@ -60,7 +60,7 @@ enum SettingsTab: Int, CaseIterable, Hashable, Identifiable {
             return [
                 "Clipboard", "Behavior", "Card Paste Gesture", "Click", "Hold",
                 "Move to Front After Pasting",
-                "History", "Keep History For", "Clear History",
+                "History", "Record Clipboard from Other Devices", "Keep History For", "Clear History",
                 "Image Text Search", "Recognize Text in Images", "Image Text Index",
                 "Ignored Apps", "Add Application…",
                 "System Integration", "Disable Spotlight Clipboard History",
