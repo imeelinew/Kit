@@ -218,18 +218,17 @@ final class AppCore {
             if keepingOpen { pasteKeepingWindowOpen(single) } else { paste(single) }
             return
         }
-        let ids = Set(items.map(\.id))
         if let target = windowController.pasteTargetTextField {
             if keepingOpen {
                 startTransfer { [weak self, clipboardStore] in
-                    let succeeded = await Paster.pasteMultiple(
+                    let ids = await Paster.pasteMultiple(
                         items, store: clipboardStore, into: target, keepingPaletteOpen: true)
-                    if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+                    if let ids { self?.palette.recordKeepOpenPasteSuccess(itemIDs: Set(ids)) }
                 }
             } else {
                 startHidingTransfer { [clipboardStore] willDeliver in
                     await Paster.pasteMultiple(
-                        items, store: clipboardStore, into: target, willDeliver: willDeliver)
+                        items, store: clipboardStore, into: target, willDeliver: willDeliver) != nil
                 }
             }
             return
@@ -237,14 +236,14 @@ final class AppCore {
         guard let previous = windowController.pasteTargetApp else { return }
         if keepingOpen {
             startTransfer { [weak self, clipboardStore] in
-                let succeeded = await Paster.pasteMultiple(
+                let ids = await Paster.pasteMultiple(
                     items, store: clipboardStore, previousApp: previous, keepingPaletteOpen: true)
-                if succeeded { self?.palette.recordKeepOpenPasteSuccess(itemIDs: ids) }
+                if let ids { self?.palette.recordKeepOpenPasteSuccess(itemIDs: Set(ids)) }
             }
         } else {
             startHidingTransfer { [clipboardStore] willDeliver in
                 await Paster.pasteMultiple(
-                    items, store: clipboardStore, previousApp: previous, willDeliver: willDeliver)
+                    items, store: clipboardStore, previousApp: previous, willDeliver: willDeliver) != nil
             }
         }
     }

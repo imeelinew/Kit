@@ -25,7 +25,7 @@ enum Paster {
     ) async -> Bool {
         guard !app.isTerminated else { return false }
         let pid = app.processIdentifier
-        return await PasteTransaction.run(
+        guard await PasteTransaction.run(
             permission: Permissions.ensureAccessibility,
             prepare: { await prepare(item, store: store, targetBundleID: app.bundleIdentifier) },
             willDeliver: willDeliver,
@@ -33,10 +33,10 @@ enum Paster {
                 if keepingPaletteOpen { return !app.isTerminated }
                 return await activateAndWait(app)
             },
-            validate: { _ in !Task.isCancelled },
             write: write,
-            deliver: { postCommandV(toPid: pid) },
-            didDeliver: { store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen) })
+            deliver: { postCommandV(toPid: pid) }) != nil else { return false }
+        store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+        return true
     }
 
     /// Paste directly into our own field editors and restore the saved selection before delivery
@@ -45,15 +45,15 @@ enum Paster {
         _ item: ClipboardItem, store: ClipboardStore, into target: TextFieldPasteTarget,
         keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
     ) async -> Bool {
-        await PasteTransaction.run(
+        guard await PasteTransaction.run(
             permission: { true },
             prepare: { await prepare(item, store: store, targetBundleID: Bundle.main.bundleIdentifier) },
             willDeliver: willDeliver,
             targetReady: { target.restoreEditing(activateWindow: !keepingPaletteOpen) },
-            validate: { _ in !Task.isCancelled },
             write: write,
-            deliver: { target.paste() },
-            didDeliver: { store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen) })
+            deliver: { target.paste() }) != nil else { return false }
+        store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
+        return true
     }
 
     /// Paste multiple selected entries in visual order: text entries join with newlines,
@@ -62,10 +62,10 @@ enum Paster {
     static func pasteMultiple(
         _ items: [ClipboardItem], store: ClipboardStore, previousApp app: NSRunningApplication,
         keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
-    ) async -> Bool {
-        guard !items.isEmpty, !app.isTerminated else { return false }
+    ) async -> [ClipboardItem.ID]? {
+        guard !items.isEmpty, !app.isTerminated else { return nil }
         let pid = app.processIdentifier
-        return await PasteTransaction.run(
+        guard let batch = await PasteTransaction.run(
             permission: Permissions.ensureAccessibility,
             prepare: { prepareMultiple(items, store: store) },
             willDeliver: willDeliver,
@@ -73,69 +73,78 @@ enum Paster {
                 if keepingPaletteOpen { return !app.isTerminated }
                 return await activateAndWait(app)
             },
-            validate: { _ in !Task.isCancelled },
-            write: write,
-            deliver: { postCommandV(toPid: pid) },
-            didDeliver: {
-                for item in items.reversed() {
-                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
-                }
-            })
+            write: { write($0.payload) },
+            deliver: { postCommandV(toPid: pid) }) else { return nil }
+        batch.record(in: store, keepingOpen: keepingPaletteOpen)
+        return batch.ids
     }
 
     @MainActor @discardableResult
     static func pasteMultiple(
         _ items: [ClipboardItem], store: ClipboardStore, into target: TextFieldPasteTarget,
         keepingPaletteOpen: Bool = false, willDeliver: () -> Void = {}
-    ) async -> Bool {
-        guard !items.isEmpty else { return false }
-        return await PasteTransaction.run(
+    ) async -> [ClipboardItem.ID]? {
+        guard !items.isEmpty else { return nil }
+        guard let batch = await PasteTransaction.run(
             permission: { true },
             prepare: { prepareMultiple(items, store: store) },
             willDeliver: willDeliver,
             targetReady: { target.restoreEditing(activateWindow: !keepingPaletteOpen) },
-            validate: { _ in !Task.isCancelled },
-            write: write,
-            deliver: { target.paste() },
-            didDeliver: {
-                for item in items.reversed() {
-                    store.recordHistoryAction(id: item.id, deferPublication: keepingPaletteOpen)
-                }
-            })
+            write: { write($0.payload) },
+            deliver: { target.paste() }) else { return nil }
+        batch.record(in: store, keepingOpen: keepingPaletteOpen)
+        return batch.ids
     }
 
     @MainActor @discardableResult
     static func copyMultiple(
         _ items: [ClipboardItem], store: ClipboardStore, willWrite: () -> Void
     ) async -> Bool {
-        guard !items.isEmpty, let payload = prepareMultiple(items, store: store), !Task.isCancelled else {
-            return false
-        }
+        guard let batch = prepareMultiple(items, store: store), !Task.isCancelled else { return false }
         willWrite()
-        guard write(payload) else { return false }
-        for item in items.reversed() {
-            store.recordHistoryAction(id: item.id)
-        }
+        guard write(batch.payload) else { return false }
+        batch.record(in: store, keepingOpen: false)
         return true
     }
 
+    private struct Batch {
+        let payload: Payload
+        let ids: [ClipboardItem.ID]
+
+        @MainActor
+        func record(in store: ClipboardStore, keepingOpen: Bool) {
+            for id in ids.reversed() {
+                store.recordHistoryAction(id: id, deferPublication: keepingOpen)
+            }
+        }
+    }
+
+    static func joinedText(_ items: [ClipboardItem]) -> (text: String, ids: [ClipboardItem.ID])? {
+        var texts: [String] = []
+        var ids: [ClipboardItem.ID] = []
+        for item in items where !item.hasImagePreview {
+            guard let text = item.text, !text.isEmpty else { continue }
+            texts.append(text)
+            ids.append(item.id)
+        }
+        return texts.isEmpty ? nil : (texts.joined(separator: "\n"), ids)
+    }
+
     @MainActor
-    private static func prepareMultiple(_ items: [ClipboardItem], store: ClipboardStore) -> Payload? {
-        let texts = items.compactMap { item -> String? in
-            guard !item.hasImagePreview, let text = item.text, !text.isEmpty else { return nil }
-            return text
+    private static func prepareMultiple(_ items: [ClipboardItem], store: ClipboardStore) -> Batch? {
+        if let joined = joinedText(items) {
+            return Batch(payload: .text(joined.text), ids: joined.ids)
         }
-        if !texts.isEmpty {
-            return .text(texts.joined(separator: "\n"))
-        }
-        let urls = items.compactMap { item -> URL? in
-            guard item.hasImagePreview, let url = store.imageURL(for: item),
-                FileManager.default.fileExists(atPath: url.path)
-            else { return nil }
-            return url
+        var urls: [URL] = []
+        var ids: [ClipboardItem.ID] = []
+        for item in items where item.hasImagePreview {
+            guard let url = store.imageURL(for: item), FileManager.default.fileExists(atPath: url.path)
+            else { continue }
+            urls.append(url)
+            ids.append(item.id)
         }
         guard !urls.isEmpty else { return nil }
-        return .imageFileURLs(urls)
+        return Batch(payload: .imageFileURLs(urls), ids: ids)
     }
 
     /// Put the item on the pasteboard without pasting. Image bytes are loaded before the caller

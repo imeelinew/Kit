@@ -85,6 +85,8 @@ final class ClipboardStore {
     @ObservationIgnored var inFlightSearchMetadataIDs: Set<ClipboardItem.ID> = []
     @ObservationIgnored var residentRowIDs: [ClipboardItem.ID: Int64] = [:]
     @ObservationIgnored var hasLoadedResidentItems = false
+    // Deleting a resident row leaves a shorter window, not necessarily the end of history.
+    @ObservationIgnored private var hasOlderHistory = false
     @ObservationIgnored var loadedDataVersion: Int32 = -1
     @ObservationIgnored var searchMetadataTask: Task<Void, Never>?
     @ObservationIgnored var imageOCRTask: Task<Void, Never>?
@@ -151,14 +153,22 @@ final class ClipboardStore {
     }
 
     private func reloadHistory() {
-        guard let stmt = loadStmt else { return }
-        ClipboardSQLite.bindInt(Self.memoryWindow, to: stmt, at: 1)
+        guard reloadResidentItems() else { return }
+        // Age passes while the app isn't running; insert-time pruning alone can't catch that.
+        enforceLimits()
+        startMaintenanceIfNeeded()
+        startImageOCRWorkerIfNeeded()
+    }
+
+    private func reloadResidentItems() -> Bool {
+        guard let stmt = loadStmt else { return false }
+        ClipboardSQLite.bindInt(Self.memoryWindow + 1, to: stmt, at: 1)
         var loaded: [ClipboardItem] = []
         var rowIDs: [ClipboardItem.ID: Int64] = [:]
         loaded.reserveCapacity(Self.memoryWindow)
         rowIDs.reserveCapacity(Self.memoryWindow)
         var status = sqlite3_step(stmt)
-        while status == SQLITE_ROW {
+        while status == SQLITE_ROW, loaded.count < Self.memoryWindow {
             if let item = ClipboardSQLite.row(stmt) {
                 loaded.append(item)
                 rowIDs[item.id] = sqlite3_column_int64(stmt, 14)
@@ -166,16 +176,14 @@ final class ClipboardStore {
             status = sqlite3_step(stmt)
         }
         ClipboardSQLite.reset(stmt)
-        guard status == SQLITE_DONE else { return }
+        guard status == SQLITE_DONE || status == SQLITE_ROW else { return false }
+        hasOlderHistory = status == SQLITE_ROW
         residentRowIDs = rowIDs
         hasLoadedResidentItems = true
         loadedDataVersion = currentDataVersion()
         items = loaded
         publish(.history)
-        // Age passes while the app isn't running; insert-time pruning alone can't catch that.
-        enforceLimits()
-        startMaintenanceIfNeeded()
-        startImageOCRWorkerIfNeeded()
+        return true
     }
 
     @discardableResult
@@ -299,6 +307,7 @@ final class ClipboardStore {
         pendingSearchMetadata.removeAll()
         inFlightSearchMetadataIDs.removeAll()
         residentRowIDs.removeAll()
+        hasOlderHistory = false
         hasLoadedResidentItems = true
         loadedDataVersion = currentDataVersion()
         hasDeferredHistoryUpdates = false
@@ -326,65 +335,22 @@ final class ClipboardStore {
         after cursor: ClipboardSearchCursor?, limit: Int
     ) async -> ClipboardSearchPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let membership = stackMembership
-
-        // Serve empty-query page 1 directly from the in-memory window when synchronized with SQLite
         if trimmed.isEmpty, cursor == nil, !hasDeferredHistoryUpdates,
-            hasLoadedResidentItems, currentDataVersion() == loadedDataVersion,
-            stackID == nil || items.count < Self.memoryWindow
+            hasLoadedResidentItems, loadedDataVersion >= 0, currentDataVersion() == loadedDataVersion,
+            let page = residentPage(kind: kind, stackID: stackID, limit: limit)
         {
-            var matched: [ClipboardItem] = []
-            matched.reserveCapacity(min(limit + 1, items.count))
-            if stackID != nil {
-                for item in items {
-                    if let kind, item.kind != kind { continue }
-                    if membership[item.id] != stackID { continue }
-                    matched.append(item)
-                }
-                let addedMap = stackAddedAt
-                let rowIDMap = residentRowIDs
-                matched.sort { lhs, rhs in
-                    let lTime = max(addedMap[lhs.id] ?? lhs.lastCopiedAt, lhs.lastCopiedAt)
-                    let rTime = max(addedMap[rhs.id] ?? rhs.lastCopiedAt, rhs.lastCopiedAt)
-                    if lTime != rTime { return lTime > rTime }
-                    return (rowIDMap[lhs.id] ?? 0) > (rowIDMap[rhs.id] ?? 0)
-                }
-                if matched.count > limit, let last = matched.prefix(limit).last,
-                    let rowID = rowIDMap[last.id]
-                {
-                    let sortTime = max(addedMap[last.id] ?? last.lastCopiedAt, last.lastCopiedAt)
-                    return ClipboardSearchPage(
-                        items: Array(matched.prefix(limit)),
-                        nextCursor: ClipboardSearchCursor(lastCopiedAt: sortTime, rowID: rowID))
-                }
-                return ClipboardSearchPage(items: matched, nextCursor: nil)
-            }
-            for item in items {
-                if let kind, item.kind != kind { continue }
-                if membership[item.id] != nil { continue }
-                matched.append(item)
-                if matched.count > limit { break }
-            }
-            if matched.count > limit, let last = matched.dropLast().last, let rowID = residentRowIDs[last.id] {
-                return ClipboardSearchPage(
-                    items: Array(matched.prefix(limit)),
-                    nextCursor: ClipboardSearchCursor(lastCopiedAt: last.lastCopiedAt, rowID: rowID))
-            }
-            if items.count < Self.memoryWindow {
-                return ClipboardSearchPage(items: matched, nextCursor: nil)
-            }
+            return page
         }
 
         let path = dbURL.path
         let includesImageText = imageTextSearchEnabled
         let imageGeneration = imageTextSearchGeneration
-        let resident = residentOverlay(for: trimmed, kind: kind, stackID: stackID, cursor: cursor)
-        let addedTimestamps = stackID == nil ? [:] : stackAddedAt
+        let resident = residentOverlay(for: trimmed, kind: kind, stackID: stackID)
         let searchTask = Task.detached(priority: .userInitiated) {
-            ClipboardSearch.query(
+            ClipboardSearch.queryDatabase(
                 path: path, query: trimmed, kind: kind, stackID: stackID,
                 after: cursor, limit: limit, includesImageText: includesImageText,
-                residentItems: resident, stackAddedAt: addedTimestamps)
+                residentItems: resident)
         }
         let page = await withTaskCancellationHandler {
             await searchTask.value
@@ -397,11 +363,41 @@ final class ClipboardStore {
         return page
     }
 
+    private func residentPage(
+        kind: ClipboardItem.Kind?, stackID: ClipboardStack.ID?, limit: Int
+    ) -> ClipboardSearchPage? {
+        // Older rows can be newly assigned to a Stack, so it needs the complete history.
+        guard stackID == nil || !hasOlderHistory else { return nil }
+        var matches: [ClipboardItem] = []
+        matches.reserveCapacity(min(limit + 1, items.count))
+        for item in items where stackMembership[item.id] == stackID {
+            if let kind, item.kind != kind { continue }
+            matches.append(item)
+            if stackID == nil, matches.count > limit { break }
+        }
+        guard !hasOlderHistory || matches.count > limit else { return nil }
+
+        func sortTime(_ item: ClipboardItem) -> TimeInterval {
+            let copied = item.lastCopiedAt.timeIntervalSince1970
+            return max(copied, stackAddedAt[item.id]?.timeIntervalSince1970 ?? copied)
+        }
+        if stackID != nil {
+            matches.sort {
+                (sortTime($0), residentRowIDs[$0.id] ?? 0) > (sortTime($1), residentRowIDs[$1.id] ?? 0)
+            }
+        }
+        guard matches.count > limit else { return ClipboardSearchPage(items: matches, nextCursor: nil) }
+        let page = matches.prefix(limit)
+        guard let last = page.last, let rowID = residentRowIDs[last.id] else { return nil }
+        let time = Date(timeIntervalSince1970: sortTime(last))
+        return ClipboardSearchPage(
+            items: Array(page), nextCursor: ClipboardSearchCursor(lastCopiedAt: time, rowID: rowID))
+    }
+
     private func residentOverlay(
-        for query: String, kind: ClipboardItem.Kind?,
-        stackID: ClipboardStack.ID?, cursor: ClipboardSearchCursor?
+        for query: String, kind: ClipboardItem.Kind?, stackID: ClipboardStack.ID?
     ) -> [ClipboardItem] {
-        guard cursor == nil, !query.isEmpty else { return [] }
+        guard !query.isEmpty else { return [] }
         var pendingIDs = inFlightSearchMetadataIDs
         for update in pendingSearchMetadata {
             if let id = UUID(uuidString: update.id) { pendingIDs.insert(id) }
@@ -414,11 +410,7 @@ final class ClipboardStore {
         let membership = stackMembership
         return items.filter { item in
             if let kind, item.kind != kind { return false }
-            if let stackID {
-                if membership[item.id] != stackID { return false }
-            } else if membership[item.id] != nil {
-                return false
-            }
+            guard membership[item.id] == stackID else { return false }
             if needsUnicodeCaseScan || pendingIDs.contains(item.id) { return true }
             // Custom titles aren't indexed in the pinyin column; check only titled Han items
             if latinQuery, let title = item.customTitle, Pinyin.containsHan(title) { return true }
@@ -459,6 +451,13 @@ final class ClipboardStore {
 
     private func publishRecent(_ item: ClipboardItem, rowID: Int64) {
         publishDeferredHistoryUpdates()
+        // A tied timestamp or a clock correction can put this row behind the current head.
+        if let first = items.first, let firstRowID = residentRowIDs[first.id],
+            (item.lastCopiedAt.timeIntervalSince1970, rowID) < (first.lastCopiedAt.timeIntervalSince1970, firstRowID)
+        {
+            if reloadResidentItems() { pruneIfDue() }
+            return
+        }
         // Publish once so the selected item never briefly disappears.
         let wasResident = residentRowIDs.updateValue(rowID, forKey: item.id) != nil
         if items.first?.id == item.id {
@@ -467,6 +466,7 @@ final class ClipboardStore {
             items.replaceSubrange(...index, with: [item] + items.prefix(index))
         } else {
             if items.count == Self.memoryWindow, let last = items.last {
+                hasOlderHistory = true
                 residentRowIDs[last.id] = nil
             }
             items = [item] + items.prefix(Self.memoryWindow - 1)

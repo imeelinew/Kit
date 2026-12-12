@@ -477,25 +477,17 @@ struct ClipboardCardShelf: NSViewRepresentable {
             }
 
             var writers: [NSPasteboardItem] = []
-            if dragItems.count == 1, let single = dragItems.first {
-                if let pb = makeSinglePasteboardItem(for: single) {
-                    writers.append(pb)
-                }
+            var transferredIDs: [ClipboardItem.ID] = []
+            if dragItems.count > 1, let joined = Paster.joinedText(dragItems) {
+                let writer = NSPasteboardItem()
+                guard writer.setString(joined.text, forType: .string) else { return nil }
+                writers.append(writer)
+                transferredIDs = joined.ids
             } else {
-                let texts = dragItems.compactMap { entry -> String? in
-                    guard !entry.hasImagePreview, let text = entry.text, !text.isEmpty else { return nil }
-                    return text
-                }
-                if !texts.isEmpty {
-                    let pb = NSPasteboardItem()
-                    pb.setString(texts.joined(separator: "\n"), forType: .string)
-                    writers.append(pb)
-                } else {
-                    for entry in dragItems {
-                        if let pb = makeSinglePasteboardItem(for: entry) {
-                            writers.append(pb)
-                        }
-                    }
+                for entry in dragItems {
+                    guard let writer = makeSinglePasteboardItem(for: entry) else { continue }
+                    writers.append(writer)
+                    transferredIDs.append(entry.id)
                 }
             }
             guard !writers.isEmpty else { return nil }
@@ -508,7 +500,7 @@ struct ClipboardCardShelf: NSViewRepresentable {
                 primaryItemID: primaryItem.id,
                 itemIDs: dragItems.map(\.id),
                 pasteboardItems: writers,
-                badgeCount: dragItems.count,
+                transferredIDs: transferredIDs,
                 previewImage: preview,
                 cardFrameInCollection: cardFrameInCollection,
                 cardSurfaceWindowRect: cardSurfaceWindowRect)
@@ -519,13 +511,13 @@ struct ClipboardCardShelf: NSViewRepresentable {
             if item.hasImagePreview, let imageURL = store?.imageURL(for: item),
                 FileManager.default.fileExists(atPath: imageURL.path)
             {
-                pasteboardItem.setString(imageURL.absoluteString, forType: .fileURL)
+                guard pasteboardItem.setString(imageURL.absoluteString, forType: .fileURL) else { return nil }
                 if let data = try? Data(contentsOf: imageURL, options: [.mappedIfSafe]) {
                     pasteboardItem.setData(data, forType: .png)
                 }
                 return pasteboardItem
             } else if let text = item.text, !text.isEmpty {
-                pasteboardItem.setString(text, forType: .string)
+                guard pasteboardItem.setString(text, forType: .string) else { return nil }
                 if item.kind == .link,
                     let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
                     url.scheme != nil
@@ -867,7 +859,7 @@ struct ClipboardCardDragPayload {
     let primaryItemID: ClipboardItem.ID
     let itemIDs: [ClipboardItem.ID]
     let pasteboardItems: [NSPasteboardItem]
-    let badgeCount: Int
+    let transferredIDs: [ClipboardItem.ID]
     let previewImage: NSImage?
     let cardFrameInCollection: CGRect
     let cardSurfaceWindowRect: CGRect
@@ -1130,7 +1122,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
             width: (rawSize.width * previewScale).rounded(),
             height: (rawSize.height * previewScale).rounded())
         let dragImage = Self.styledDragPreview(
-            from: payload.previewImage, size: previewSize, badgeCount: payload.badgeCount)
+            from: payload.previewImage, size: previewSize, badgeCount: payload.itemIDs.count)
         let dragFrame = NSRect(
             x: startPoint.x - dragImage.size.width / 2,
             y: startPoint.y - dragImage.size.height / 2,
@@ -1145,7 +1137,7 @@ final class ClipboardShelfCollectionView: NSCollectionView, PaletteHoverHandling
 
         activeDrag = ActiveDragSession(
             primaryItemID: payload.primaryItemID,
-            itemIDs: payload.itemIDs,
+            itemIDs: payload.transferredIDs,
             previewImage: payload.previewImage,
             previewSize: previewSize,
             fallbackSurfaceWindowRect: payload.cardSurfaceWindowRect)

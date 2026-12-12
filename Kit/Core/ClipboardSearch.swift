@@ -118,62 +118,24 @@ enum ClipboardSearch {
         readerPool.close(path: path)
     }
 
-    /// Combine indexed hits with a filtered resident snapshot while pinyin indexing catches up
-    static func query(
-        path: String, query: String, kind: ClipboardItem.Kind?,
-        stackID: ClipboardStack.ID?, after cursor: ClipboardSearchCursor?, limit: Int,
-        includesImageText: Bool, residentItems: [ClipboardItem],
-        stackAddedAt: [ClipboardItem.ID: Date] = [:]
-    ) -> ClipboardSearchPage? {
-        guard let page = queryDatabase(
-            path: path, query: query, kind: kind, stackID: stackID,
-            after: cursor, limit: limit, includesImageText: includesImageText),
-            !Task.isCancelled
-        else { return nil }
-        guard !residentItems.isEmpty else { return page }
-
-        // Database hits are authoritative, only missing residents need literal or pinyin matching
-        let databaseIDs = Set(page.items.map(\.id))
-        var additions: [ClipboardItem] = []
-        for item in residentItems {
-            guard !Task.isCancelled else { return nil }
-            if !databaseIDs.contains(item.id),
-                item.matches(query, includeImageText: includesImageText)
-            {
-                additions.append(item)
-            }
-        }
-        guard !Task.isCancelled else { return nil }
-        guard !additions.isEmpty else { return page }
-        let ordered: [ClipboardItem]
-        if stackID != nil {
-            ordered = displayOrder(page.items + additions, stackAddedAt: stackAddedAt)
-        } else {
-            ordered = displayOrder(page.items + additions)
-        }
-        return ClipboardSearchPage(items: ordered, nextCursor: page.nextCursor)
-    }
-
-    /// One canonical order for the normal list and every search path: newest copy first.
-    /// Original offsets make exact timestamp ties stable.
-    static func displayOrder(
-        _ values: [ClipboardItem], stackAddedAt: [ClipboardItem.ID: Date] = [:]
-    ) -> [ClipboardItem] {
-        values.enumerated().sorted { lhs, rhs in
-            let lTime = max(stackAddedAt[lhs.element.id] ?? lhs.element.lastCopiedAt, lhs.element.lastCopiedAt)
-            let rTime = max(stackAddedAt[rhs.element.id] ?? rhs.element.lastCopiedAt, rhs.element.lastCopiedAt)
-            if lTime != rTime {
-                return lTime > rTime
-            }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
-    }
-
     static func queryDatabase(
         path: String, query: String, kind: ClipboardItem.Kind?,
         stackID: ClipboardStack.ID?, after cursor: ClipboardSearchCursor?, limit: Int,
-        includesImageText: Bool = true
+        includesImageText: Bool = true, residentItems: [ClipboardItem] = []
     ) -> ClipboardSearchPage? {
+        // Include pending pinyin and Unicode matches before SQLite applies the cursor and limit.
+        var predicate = textPredicate(query: query, includesImageText: includesImageText)
+        var extraIDs: [ClipboardItem.ID] = []
+        for item in residentItems {
+            guard !Task.isCancelled else { return nil }
+            if item.matches(query, includeImageText: includesImageText) { extraIDs.append(item.id) }
+        }
+        if !extraIDs.isEmpty {
+            // One parameter keeps the prepared statement reusable for any number of matches.
+            guard let data = try? JSONEncoder().encode(extraIDs) else { return nil }
+            predicate.sql = "(\(predicate.sql) OR i.id IN (SELECT value FROM json_each(?)))"
+            predicate.bindings.append(String(decoding: data, as: UTF8.self))
+        }
         guard !Task.isCancelled, let reader = readerPool.checkout(path: path) else { return nil }
         var keepConnection = true
         defer {
@@ -182,7 +144,6 @@ enum ClipboardSearch {
         // Interrupt cancelled scans inside sqlite3_step, including no-result short queries.
         sqlite3_progress_handler(reader.db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
 
-        let predicate = textPredicate(query: query, includesImageText: includesImageText)
         let sortExpr = stackID == nil
             ? "i.created_at"
             : "MAX(COALESCE(si.added_at, i.created_at), i.created_at)"
