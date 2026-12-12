@@ -17,13 +17,6 @@ enum ClipboardSQLite {
     static let itemSelection = """
         SELECT id, kind, text, image_path, created_at, source_app,
                image_fingerprint, custom_title, first_copied_at,
-               ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count
-        FROM items
-        """
-
-    static let itemSelectionWithRowID = """
-        SELECT id, kind, text, image_path, created_at, source_app,
-               image_fingerprint, custom_title, first_copied_at,
                ocr_text, ocr_status, ocr_version, ocr_attempts, copy_count, rowid
         FROM items
         """

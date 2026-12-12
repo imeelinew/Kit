@@ -17,14 +17,36 @@ final class ClipboardCardThumbnailCache: Sendable {
         var accessed: Date
     }
 
+    private struct Inventory: Sendable {
+        var entries: [URL: Entry] = [:]
+        var bytes = 0
+
+        mutating func record(_ url: URL, bytes size: Int, accessed: Date) {
+            let old = entries.updateValue(Entry(bytes: size, accessed: accessed), forKey: url)
+            bytes += size - (old?.bytes ?? 0)
+        }
+
+        mutating func remove(_ url: URL) {
+            if ClipboardStore.removeImageFile(at: url), let old = entries.removeValue(forKey: url) {
+                bytes -= old.bytes
+            }
+        }
+
+        mutating func removeVersions(of source: URL) {
+            let prefix = ClipboardCardThumbnailCache.prefix(for: source)
+            for url in entries.keys.filter({ $0.lastPathComponent.hasPrefix(prefix) }) {
+                remove(url)
+            }
+        }
+    }
+
     private struct State: Sendable {
         var generation: UInt64 = 0
-        var directories: [URL: [URL: Entry]] = [:]
+        var directories: [URL: Inventory] = [:]
     }
 
     private let state = Mutex(State())
     private let byteLimit: Int
-    private static let fileKeys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
     private static let entryKeys: Set<URLResourceKey> = [
         .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
     ]
@@ -68,16 +90,17 @@ final class ClipboardCardThumbnailCache: Sendable {
             let freshURL = URL(fileURLWithPath: ticket.destination.path)
             guard ticket.generation == state.generation,
                 Self.isCacheDirectory(ticket.destination.deletingLastPathComponent()),
-                let values = try? freshURL.resourceValues(forKeys: Self.fileKeys),
+                let values = try? freshURL.resourceValues(forKeys: Self.entryKeys),
                 values.isRegularFile == true, values.isSymbolicLink != true
             else { return nil }
             // Persist recency so eviction remains useful after restarting the app, throttled to avoid per-hit writes.
             let now = Date()
             let directory = Self.directory(for: ticket.source)
-            let lastAccessed = state.directories[directory]?[ticket.destination]?.accessed
-            if lastAccessed == nil || now.timeIntervalSince(lastAccessed!) >= 60 {
+            let lastAccessed = state.directories[directory]?.entries[ticket.destination]?.accessed
+                ?? values.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(lastAccessed) >= 60 {
                 try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: ticket.destination.path)
-                state.directories[directory]?[ticket.destination]?.accessed = now
+                state.directories[directory]?.entries[ticket.destination]?.accessed = now
             }
             return ticket.destination
         }
@@ -93,41 +116,40 @@ final class ClipboardCardThumbnailCache: Sendable {
             guard ticket.generation == state.generation, Self.signature(for: ticket.source) == ticket.signature
             else { return }
             let directory = Self.directory(for: ticket.source)
-            if !FileManager.default.fileExists(atPath: directory.path) { state.directories[directory] = nil }
-            guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil
-                && Self.isCacheDirectory(directory)
+            if !Self.isCacheDirectory(directory) {
+                state.directories[directory] = nil
+                guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
+                    Self.isCacheDirectory(directory) else { return }
+            }
+            // Take ownership while locked so mutating the index doesn't copy its dictionary.
+            var index = state.directories.removeValue(forKey: directory) ?? inventory(in: directory)
+            defer { state.directories[directory] = index }
+            index.removeVersions(of: ticket.source)
+            let available = byteLimit - data.length
+            if index.bytes > available {
+                for (url, _) in index.entries.sorted(by: { $0.value.accessed < $1.value.accessed }) {
+                    index.remove(url)
+                    if index.bytes <= available { break }
+                }
+            }
+            guard index.bytes <= available,
+                (try? (data as Data).write(to: ticket.destination, options: .atomic)) != nil
             else { return }
-            var entries = state.directories[directory] ?? inventory(in: directory)
-            defer { state.directories[directory] = entries }
-            // A replaced source must not leave multiple versions of its thumbnail behind.
-            let prefix = Self.prefix(for: ticket.source)
-            for url in entries.keys.filter({ $0.lastPathComponent.hasPrefix(prefix) }) {
-                if ClipboardStore.removeImageFile(at: url) { entries[url] = nil }
-            }
-            var bytes = entries.values.reduce(0) { $0 + $1.bytes }
-            for (url, entry) in entries.sorted(by: { $0.value.accessed < $1.value.accessed }) {
-                guard bytes + data.length > byteLimit else { break }
-                if ClipboardStore.removeImageFile(at: url) { bytes -= entry.bytes; entries[url] = nil }
-            }
-            guard bytes + data.length <= byteLimit else { return }
-            if (try? (data as Data).write(to: ticket.destination, options: .atomic)) != nil {
-                entries[ticket.destination] = Entry(bytes: data.length, accessed: Date())
-            }
+            index.record(ticket.destination, bytes: data.length, accessed: Date())
         }
     }
 
     func remove(for source: URL) {
         state.withLock { state in
             state.generation &+= 1
-            let prefix = Self.prefix(for: source)
             let directory = Self.directory(for: source)
-            guard Self.isCacheDirectory(directory) else { state.directories[directory] = nil; return }
-            var entries = state.directories[directory] ?? inventory(in: directory)
-            for url in entries.keys.filter({ $0.lastPathComponent.hasPrefix(prefix) }) {
-                if ClipboardStore.removeImageFile(at: url) { entries[url] = nil }
+            guard Self.isCacheDirectory(directory) else {
+                state.directories[directory] = nil
+                return
             }
-            // Do not retain empty directories belonging to discarded temporary stores.
-            state.directories[directory] = entries.isEmpty ? nil : entries
+            var index = state.directories.removeValue(forKey: directory) ?? inventory(in: directory)
+            index.removeVersions(of: source)
+            if !index.entries.isEmpty { state.directories[directory] = index }
         }
     }
 
@@ -140,18 +162,19 @@ final class ClipboardCardThumbnailCache: Sendable {
         }
     }
 
-    private func inventory(in directory: URL) -> [URL: Entry] {
-        guard Self.isCacheDirectory(directory) else { return [:] }
+    private func inventory(in directory: URL) -> Inventory {
+        var index = Inventory()
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: Array(Self.entryKeys),
             options: [.skipsHiddenFiles])) ?? []
-        return Dictionary(uniqueKeysWithValues: urls.compactMap { url in
+        for url in urls {
             guard url.pathExtension == "png",
                 let values = try? url.resourceValues(forKeys: Self.entryKeys),
                 values.isRegularFile == true, values.isSymbolicLink != true, let bytes = values.fileSize
-            else { return nil }
-            return (url, Entry(bytes: bytes, accessed: values.contentModificationDate ?? .distantPast))
-        })
+            else { continue }
+            index.record(url, bytes: bytes, accessed: values.contentModificationDate ?? .distantPast)
+        }
+        return index
     }
 
     private static func isCacheDirectory(_ directory: URL) -> Bool {

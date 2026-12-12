@@ -105,6 +105,7 @@ extension ClipboardStore {
         let removedIDs = Set(stackMembership.compactMap { $0.value == id ? $0.key : nil })
         stackMembership = stackMembership.filter { $0.value != id }
         for itemID in removedIDs { stackAddedAt.removeValue(forKey: itemID) }
+        for itemID in contents.itemIDs { residentRowIDs[itemID] = nil }
         items.removeAll { contents.itemIDs.contains($0.id) }
         publish(.history)
         for url in contents.imageURLs {

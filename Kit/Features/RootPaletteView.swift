@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import SwiftUI
 
 struct RootPaletteView: View {
@@ -762,7 +761,7 @@ private struct CardQuickLookHost: NSViewRepresentable {
             let root: AnyView
 
             if item.hasImagePreview, let imageURL = store.imageURL(for: item) {
-                let pixel = Self.imagePixelSize(at: imageURL)
+                let pixel = ImageThumbnail.pixelSize(of: imageURL)
                     ?? vm.preparedPreview?.details.pixelSize
                     ?? CGSize(width: 1200, height: 900)
                 let naturalW = max(pixel.width / backing, 1)
@@ -871,17 +870,6 @@ private struct CardQuickLookHost: NSViewRepresentable {
             let width = min(max(pinned.width + 4, 200), maxWidth)
             let height = min(max(pinned.height - 24, 84), maxHeight)
             return NSSize(width: width, height: height)
-        }
-
-        private static func imagePixelSize(at url: URL) -> CGSize? {
-            let options = [kCGImageSourceShouldCache: false] as CFDictionary
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
-                let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
-                let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
-                w > 0, h > 0
-            else { return nil }
-            return CGSize(width: w, height: h)
         }
     }
 }

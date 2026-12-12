@@ -46,6 +46,7 @@ enum ImageThumbnail {
     /// `NSCache` is thread-safe but not annotated `Sendable`, so cross-thread use (a detached decode populating what the main actor reads) needs the guarantee asserted once here.
     final class ImageCache: @unchecked Sendable {
         let values = NSCache<NSString, NSImage>()
+        let pixelSizes = NSCache<NSString, NSValue>()
         private struct State: Sendable {
             var generation: UInt64 = 0
             var invalidationGeneration: UInt64 = 0
@@ -105,6 +106,13 @@ enum ImageThumbnail {
             }
         }
 
+        func storeSize(_ size: CGSize, for path: String, snapshot: Snapshot) {
+            state.withLock { state in
+                guard snapshot.generation == state.generation, snapshot.epoch == (state.epochs[path] ?? 0) else { return }
+                pixelSizes.setObject(NSValue(size: size), forKey: path as NSString)
+            }
+        }
+
         /// Drops one source. In-flight decodes of that path cannot repopulate the cache.
         func invalidate(path: String) {
             state.withLock { state in
@@ -114,6 +122,7 @@ enum ImageThumbnail {
                     return
                 }
                 state.epochs[path] = (state.epochs[path] ?? 0) &+ 1
+                pixelSizes.removeObject(forKey: path as NSString)
                 let keys = state.keysByPath.removeValue(forKey: path) ?? []
                 state.trackedKeyCount -= keys.count
                 for key in keys { values.removeObject(forKey: key as NSString) }
@@ -134,12 +143,14 @@ enum ImageThumbnail {
             state.keysByPath.removeAll()
             state.trackedKeyCount = 0
             values.removeAllObjects()
+            pixelSizes.removeAllObjects()
         }
     }
 
     /// Small row thumbnails (≤ `rowThreshold` px), byte-bounded and kept warm across palette dismissals so re-opening draws instantly.
     private static let rowCache: ImageCache = {
         let cache = ImageCache()
+        cache.pixelSizes.countLimit = 512
         cache.values.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
@@ -457,13 +468,24 @@ enum ImageThumbnail {
         }
     }
 
-    /// Pixel dimensions read from image metadata — no full decode.
+    static func cachedPixelSize(of url: URL) -> CGSize? {
+        rowCache.pixelSizes.object(forKey: url.standardizedFileURL.path as NSString)?.sizeValue
+    }
+
+    /// Read the original dimensions once for cards, the palette and Quick Look.
     static func pixelSize(of url: URL) -> CGSize? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = props[kCGImagePropertyPixelWidth] as? Int,
-            let height = props[kCGImagePropertyPixelHeight] as? Int
+        if let size = cachedPixelSize(of: url) { return size }
+        let path = url.standardizedFileURL.path
+        let snapshot = rowCache.snapshot(for: path)
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+            let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+            let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+            width > 0, height > 0
         else { return nil }
-        return CGSize(width: width, height: height)
+        let size = CGSize(width: width, height: height)
+        rowCache.storeSize(size, for: path, snapshot: snapshot)
+        return size
     }
 }

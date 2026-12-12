@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import QuartzCore
 
 /// Paste-style horizontal clipboard card item managed by `NSCollectionView`.
@@ -928,12 +927,6 @@ private final class CardIndexCircleView: NSView {
 // MARK: - Image Body (Checkerboard placeholder + crisp aspect-fit, never blurred/cropped)
 
 private final class CardImageBodyView: NSView {
-    private static let pixelSizeCache: NSCache<NSURL, NSValue> = {
-        let cache = NSCache<NSURL, NSValue>()
-        cache.countLimit = 512
-        return cache
-    }()
-
     private static let lightCheckerboard = makeCheckerboard(light: 0.96, dark: 0.89)
     private static let darkCheckerboard = makeCheckerboard(light: 0.20, dark: 0.16)
 
@@ -1002,7 +995,8 @@ private final class CardImageBodyView: NSView {
             return
         }
 
-        if let cachedSize = Self.pixelSizeCache.object(forKey: imageURL as NSURL)?.sizeValue {
+        let cachedSize = ImageThumbnail.cachedPixelSize(of: imageURL)
+        if let cachedSize {
             onDimensions?(Self.formatPixelSize(cachedSize))
         }
 
@@ -1013,11 +1007,10 @@ private final class CardImageBodyView: NSView {
         currentURL = imageURL
         fallbackSymbol.isHidden = true
 
-        let needsDimensions = Self.pixelSizeCache.object(forKey: imageURL as NSURL) == nil
         let cachedImage = ImageThumbnail.cached(imageURL, maxPixel: ImageThumbnail.rowMaxPixel)
         if let cachedImage {
             setImage(cachedImage)
-            if !needsDimensions { return }
+            if cachedSize != nil { return }
         } else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1028,8 +1021,8 @@ private final class CardImageBodyView: NSView {
         let expectedURL = imageURL
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            async let pixelSizeResult: CGSize? = needsDimensions
-                ? Task.detached(priority: .utility) { Self.readPixelSize(at: expectedURL) }.value
+            async let pixelSizeResult: CGSize? = cachedSize == nil
+                ? Task.detached(priority: .utility) { ImageThumbnail.pixelSize(of: expectedURL) }.value
                 : nil
             let loaded: NSImage?
             if let cachedImage {
@@ -1041,7 +1034,6 @@ private final class CardImageBodyView: NSView {
             let pixelSize = await pixelSizeResult
             guard !Task.isCancelled, self.currentURL == expectedURL else { return }
             if let pixelSize {
-                Self.pixelSizeCache.setObject(NSValue(size: pixelSize), forKey: expectedURL as NSURL)
                 onDimensions?(Self.formatPixelSize(pixelSize))
             }
             if let loaded {
@@ -1105,17 +1097,6 @@ private final class CardImageBodyView: NSView {
             NSBezierPath.fill(NSRect(x: 8, y: 8, width: 8, height: 8))
             return true
         }
-    }
-
-    nonisolated private static func readPixelSize(at url: URL) -> CGSize? {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
-            let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
-            let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
-            width > 0, height > 0
-        else { return nil }
-        return CGSize(width: width, height: height)
     }
 
     private static func formatPixelSize(_ size: CGSize) -> String {

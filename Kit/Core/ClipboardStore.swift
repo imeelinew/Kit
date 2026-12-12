@@ -147,10 +147,16 @@ final class ClipboardStore {
 
     func load() {
         loadStackState()
+        reloadHistory()
+    }
+
+    private func reloadHistory() {
         guard let stmt = loadStmt else { return }
         ClipboardSQLite.bindInt(Self.memoryWindow, to: stmt, at: 1)
         var loaded: [ClipboardItem] = []
         var rowIDs: [ClipboardItem.ID: Int64] = [:]
+        loaded.reserveCapacity(Self.memoryWindow)
+        rowIDs.reserveCapacity(Self.memoryWindow)
         var status = sqlite3_step(stmt)
         while status == SQLITE_ROW {
             if let item = ClipboardSQLite.row(stmt) {
@@ -178,9 +184,9 @@ final class ClipboardStore {
         expectedGeneration: UInt64? = nil
     ) -> ClipboardItem? {
         if let expectedGeneration, expectedGeneration != captureGeneration { return nil }
-        if let existing = textItem(matching: text, sourceBundleID: sourceBundleID) {
+        if let (existing, rowID) = findItem(using: textByContentStmt, matching: text, sourceBundleID) {
             let updated = existing.recopied(sourceBundleID: sourceBundleID).withKind(kind)
-            return refresh(updated) ? updated : nil
+            return refresh(updated, rowID: rowID) ? updated : nil
         }
         let item = ClipboardItem(text: text, kind: kind, sourceBundleID: sourceBundleID)
         return insert(item) ? item : nil
@@ -196,8 +202,9 @@ final class ClipboardStore {
             ImageFingerprint.digest(data: data)
         }.value
         guard !Task.isCancelled, generation == captureGeneration else { return false }
-        if let existing = image(matching: fingerprint) {
-            guard refresh(existing.recopied(sourceBundleID: sourceBundleID)) else { return false }
+        if let (existing, rowID) = findItem(using: imageByFingerprintStmt, matching: fingerprint) {
+            let updated = existing.recopied(sourceBundleID: sourceBundleID)
+            guard refresh(updated, rowID: rowID) else { return false }
             if let url = imageURL(for: existing) { warmImageRow(url) }
             startImageOCRWorkerIfNeeded()
             return true
@@ -238,17 +245,21 @@ final class ClipboardStore {
     ) -> Bool {
         guard updateHistoryAfterAction else { return true }
         // Read persisted metadata because a previous keep-open paste may not be published yet
-        guard let existing = loadItem(id: id) else { return false }
+        guard let (existing, rowID) = findItem(using: itemByIDStmt, matching: id.uuidString) else { return false }
         return refresh(
             existing.recopied(at: date, sourceBundleID: existing.sourceBundleID),
-            deferPublication: deferPublication)
+            rowID: rowID, deferPublication: deferPublication)
     }
 
     /// Keep the visible list and preview stable until the palette closes
     func publishDeferredHistoryUpdates() {
         guard hasDeferredHistoryUpdates else { return }
         hasDeferredHistoryUpdates = false
-        load()
+        // Local recopies only change history. Another connection may have changed stacks.
+        if loadedDataVersion < 0 || currentDataVersion() != loadedDataVersion {
+            loadStackState()
+        }
+        reloadHistory()
     }
 
     @discardableResult
@@ -262,6 +273,7 @@ final class ClipboardStore {
         stackMembership.removeValue(forKey: item.id)
         stackAddedAt.removeValue(forKey: item.id)
         deleteBlob(item)
+        residentRowIDs[item.id] = nil
         items.removeAll { $0.id == item.id }
         publish(.history)
         refreshImageTextIndexState()
@@ -427,7 +439,9 @@ final class ClipboardStore {
 
     /// Copy metadata and history position commit together before feedback
     @discardableResult
-    private func refresh(_ updated: ClipboardItem, deferPublication: Bool = false) -> Bool {
+    private func refresh(
+        _ updated: ClipboardItem, rowID: Int64, deferPublication: Bool = false
+    ) -> Bool {
         guard let stmt = refreshStmt else { return false }
         ClipboardSQLite.bindDouble(updated.lastCopiedAt.timeIntervalSince1970, to: stmt, at: 1)
         ClipboardSQLite.bindText(updated.sourceBundleID, to: stmt, at: 2)
@@ -439,22 +453,32 @@ final class ClipboardStore {
             hasDeferredHistoryUpdates = true
             return true
         }
+        publishRecent(updated, rowID: rowID)
+        return true
+    }
+
+    private func publishRecent(_ item: ClipboardItem, rowID: Int64) {
         publishDeferredHistoryUpdates()
-        // Publish one complete revision, without briefly removing the selected item.
-        items = [updated] + items.lazy.filter { $0.id != updated.id }.prefix(Self.memoryWindow - 1)
+        // Publish once so the selected item never briefly disappears.
+        let wasResident = residentRowIDs.updateValue(rowID, forKey: item.id) != nil
+        if items.first?.id == item.id {
+            items[0] = item
+        } else if wasResident, let index = items.firstIndex(where: { $0.id == item.id }) {
+            items.replaceSubrange(...index, with: [item] + items.prefix(index))
+        } else {
+            if items.count == Self.memoryWindow, let last = items.last {
+                residentRowIDs[last.id] = nil
+            }
+            items = [item] + items.prefix(Self.memoryWindow - 1)
+        }
         publish(.history)
         pruneIfDue()
-        return true
     }
 
     @discardableResult
     private func insert(_ item: ClipboardItem) -> Bool {
         guard let stmt = insertStmt, bindAndInsert(stmt, item) else { return false }
-        residentRowIDs[item.id] = sqlite3_last_insert_rowid(db)
-        publishDeferredHistoryUpdates()
-        items = [item] + items.lazy.filter { $0.id != item.id }.prefix(Self.memoryWindow - 1)
-        publish(.history)
-        pruneIfDue()
+        publishRecent(item, rowID: sqlite3_last_insert_rowid(db))
         scheduleSearchMetadataUpdate(for: item)
         if item.hasImagePreview { startImageOCRWorkerIfNeeded() }
         recordStackAddition(to: nil)
@@ -489,27 +513,19 @@ final class ClipboardStore {
     }
 
     func loadItem(id: UUID) -> ClipboardItem? {
-        findItem(using: itemByIDStmt, matching: id.uuidString)
-    }
-
-    private func image(matching fingerprint: String) -> ClipboardItem? {
-        findItem(using: imageByFingerprintStmt, matching: fingerprint)
-    }
-
-    private func textItem(matching text: String, sourceBundleID: String?) -> ClipboardItem? {
-        findItem(using: textByContentStmt, matching: text, sourceBundleID)
+        findItem(using: itemByIDStmt, matching: id.uuidString)?.item
     }
 
     private func findItem(
         using stmt: OpaquePointer?, matching values: String?...
-    ) -> ClipboardItem? {
+    ) -> (item: ClipboardItem, rowID: Int64)? {
         guard let stmt else { return nil }
+        defer { ClipboardSQLite.reset(stmt) }
         for (index, value) in values.enumerated() {
             ClipboardSQLite.bindText(value, to: stmt, at: Int32(index + 1))
         }
-        let item = sqlite3_step(stmt) == SQLITE_ROW ? ClipboardSQLite.row(stmt) : nil
-        ClipboardSQLite.reset(stmt)
-        return item
+        guard sqlite3_step(stmt) == SQLITE_ROW, let item = ClipboardSQLite.row(stmt) else { return nil }
+        return (item, sqlite3_column_int64(stmt, 14))
     }
 
     private func openDatabase() {
@@ -533,7 +549,7 @@ final class ClipboardStore {
         )
         loadStmt = prepare(
             """
-            \(ClipboardSQLite.itemSelectionWithRowID) ORDER BY created_at DESC, rowid DESC LIMIT ?
+            \(ClipboardSQLite.itemSelection) ORDER BY created_at DESC, rowid DESC LIMIT ?
             """)
         refreshStmt = prepare(
             "UPDATE items SET created_at = ?1, source_app = ?2, kind = ?4, copy_count = ?5 WHERE id = ?3")
