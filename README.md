@@ -9,9 +9,5 @@
 </p>
 
 <p align="center">
-  <a href="https://imeelinew.github.io/Kit/">https://imeelinew.github.io/Kit/</a>
-</p>
-
-<p align="center">
-  <img src=".github/assets/readme-screenshot.jpg" alt="Kit clipboard history shelf" width="100%">
+  <a href="https://imeelinew.github.io/Kit/"><strong>Download</strong></a>
 </p>
