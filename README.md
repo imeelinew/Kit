@@ -5,7 +5,7 @@
 <h1 align="center">Kit</h1>
 
 <p align="center">
-  A native macOS clipboard history tool built for keyboard workflows.
+  A native macOS clipboard tool.
 </p>
 
 <p align="center">
