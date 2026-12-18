@@ -6,6 +6,15 @@
         <description>Sparkle appcast for Kit</description>
         <language>en</language>
         <item>
+            <title>0.8.0</title>
+            <pubDate>Fri, 18 Dec 2026 06:44:52 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>400</sparkle:version>
+            <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.8.0/Kit-0.8.0.zip" length="5688870" type="application/octet-stream" sparkle:edSignature="kiWHf01mFjwef+hFBx+NnjDEcB02ZY6XAyvWA1BX+0hiPWA7OejaRz9IyHRX3614ArI2Yi5eWKE3nIs+Pw97BA=="/>
+        </item>
+        <item>
             <title>0.7.2</title>
             <pubDate>Tue, 15 Dec 2026 10:22:28 +0000</pubDate>
             <link>https://github.com/imeelinew/Kit</link>
@@ -85,15 +94,6 @@
             <sparkle:shortVersionString>0.4.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.4.5/Kit-0.4.5.zip" length="5233137" type="application/octet-stream" sparkle:edSignature="kJedqeFYX5mLCSXlk/s6zcyYGwQWdVIO8ohfJgoMxUETtWIH8HnHlJcmZAglatDqiUgjhl68GCgpmfanTXmnAw=="/>
-        </item>
-        <item>
-            <title>0.4.4</title>
-            <pubDate>Tue, 20 Oct 2026 14:13:32 +0000</pubDate>
-            <link>https://github.com/imeelinew/Kit</link>
-            <sparkle:version>210</sparkle:version>
-            <sparkle:shortVersionString>0.4.4</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.4.4/Kit-0.4.4.zip" length="5280534" type="application/octet-stream" sparkle:edSignature="pDvHo80P2xbd9ixwXc/TmWBGfBu4NDvb3NnfXuD54FNla5NkxM4Gqn9g6OSyZHW7VcJgO/xzMMlwB5T7iR8XCA=="/>
         </item>
         <item>
             <title>0.4.0</title>
