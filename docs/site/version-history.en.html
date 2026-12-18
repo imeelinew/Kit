@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<title>Kit Version History</title>
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+<style>
+  :root { color-scheme: light; }
+
+  html { background: #fff; }
+
+  body {
+    margin: 0;
+    background: #fff;
+    color: #252525;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
+                 "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.75;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  main {
+    max-width: 32rem;
+    margin: 0 auto;
+    padding: 84px 24px 120px;
+  }
+
+  section + section { margin-top: 76px; }
+
+  .tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: #ffd740;
+    color: #252525;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .date {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: #696969;
+  }
+
+  .group { margin-top: 32px; }
+
+  h3 {
+    margin: 0 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: #696969;
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: item;
+  }
+
+  li {
+    position: relative;
+    padding-left: 1.5em;
+    counter-increment: item;
+  }
+
+  li::before {
+    content: counter(item) ".";
+    position: absolute;
+    left: 0;
+    color: #696969;
+  }
+
+  li + li { margin-top: 6px; }
+
+  @media (max-width: 480px) {
+    main { padding: 64px 20px 96px; }
+    section + section { margin-top: 60px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<section>
+  <span class="tag">v0.7.2</span>
+  <p class="date">December 15, 2026</p>
+  <div class="group">
+    <h3>New</h3>
+    <ul>
+      <li>Added file clipboard support for single and multiple Finder files, with dedicated file cards (single image files render as full-bleed image cards), file Quick Look, drag-out, Copy Path / Paste as Path, Open, Reveal in Finder, and automatic handling of missing files</li>
+      <li>Added batch operations across selected clipboard items, exempted favorited items from history retention expiry, and recopied existing items into a new entry at the front</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Reworked link cards into a cleaner two-state layout with compact semantic URL formatting and search highlighting</li>
+      <li>Removed Pause Kit controls and the Move to Front After Pasting setting, and added smooth move animations when copied items jump to the front</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed shelf card reloading when scrolled during copy animations, preserved terminal checklist marker layout in Rex text, and adjusted menu bar icon vertical alignment</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.7.1</span>
+  <p class="date">December 14, 2026</p>
+  <div class="group">
+    <h3>New</h3>
+    <ul>
+      <li>Record Universal Clipboard items silently with a distinct source label and a settings toggle to opt out</li>
+      <li>Added an option to switch to an English input source while searching, plus item counts in Clear History actions</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Redesigned plain link cards without cover art with centered site icons and titles, readable addresses, and a single domain footer</li>
+      <li>Sized Quick Look previews to fit rendered text content and select clicked cards directly when dismissing Quick Look</li>
+      <li>Added sliding stack transitions, card fade-out while dragging, and fly-back animation when a drag is canceled</li>
+      <li>Aligned context and app menus, default shortcuts, and floating card interactions, restoring the cascading Share submenu</li>
+      <li>Refined Settings Liquid Glass controls, section layout, and window bounds, and simplified palette filter icons and shortcuts</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed Shift+Hold paste behavior and search field focus and keyboard handling</li>
+      <li>Fixed creating a stack switching away from the current tab and hid macOS 27 auto-generated menu icons</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.7.0</span>
+  <p class="date">December 10, 2026</p>
+  <div class="group">
+    <h3>New</h3>
+    <ul>
+      <li>Redesigned the palette as a bottom-docked Liquid Glass horizontal card shelf with centered search and stack pills</li>
+      <li>Rebuilt Settings with a native split sidebar, history navigation, live search, appearance previews, and an update status card</li>
+      <li>Added ⌘-click and ⇧-range multi-selection for batch paste, copy, drag-out, stack moves, and deletion</li>
+      <li>Added drag-out-to-paste from cards and a Hold to Paste setting to prevent accidental clicks</li>
+      <li>Added async link previews with local caching for page titles, preview images, and site favicons</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Replaced third-party shortcut handling with a native hotkey engine and recorder (defaulting to ⌥Space) with per-row hover reset</li>
+      <li>Aligned stack exclusivity so items moved to Favorites or a stack leave the main list and sort by added or last-used time</li>
+      <li>Added glide transitions with numeric unread badges for stack moves, shrink-dissolve on delete, and a green glow on ⇧↩ keep-open paste</li>
+      <li>Matched Quick Look sizing to pinned previews with click-outside dismissal, and refined menu bar alignment and Dark Mode contrast</li>
+      <li>Removed the File category, haptic feedback, and deletion undo</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed a layout crash when opening Quick Look on very long text items</li>
+      <li>Fixed header color flashes on stack switches, ghost pills after canceling stack creation, lingering horizontal scrollbars, and accidental Spacebar search</li>
+      <li>Fixed context menus folding near the bottom edge when right-clicking the upper half of a card</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.6.0</span>
+  <p class="date">December 7, 2026</p>
+  <div class="group">
+    <h3>New</h3>
+    <ul>
+      <li>Added a built-in Favorites stack with Add to Favorites and Remove from Favorites actions</li>
+      <li>Added screen pinning for text and terminal snippets with custom edge resizing and reference highlighting</li>
+      <li>Added text selection and copying in image Quick Look, plus an image Share action</li>
+      <li>Added unread dot indicators for stacks with new items and a Universal Clipboard sound toggle</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Reworked clipboard list scrolling with ProMotion-synced smooth mouse wheel gliding and zero-jank native trackpad tracking</li>
+      <li>Overhauled performance across FTS5 and pinyin search, cold database startup, preview pane reuse, menu diffing, single-pass syntax highlighting, and shortcut/localization caching</li>
+      <li>Migrated Settings to MacAppSettingsUI and unified SF Symbols, filter, and tray icon alignment</li>
+      <li>Reused fixed-cell terminal text layout in clipboard previews and removed the redundant Code category</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed global toggle hotkey key-repeat handling, FTS5 migration, missing-image removal, and terminal CRLF line endings</li>
+      <li>Fixed pinned card drags breaking palette keyboard focus and unverified file previews flashing before availability resolves</li>
+      <li>Added retry handling for promised clipboard image data</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.5.3</span>
+  <p class="date">November 13, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Unified spring animations across the palette, menus, buttons, and row highlights, with cascading row entrances on open and filter switches</li>
+      <li>Added a dimmed backdrop layer behind the Liquid Glass palette and top/bottom edge fade masks to the clipboard list</li>
+      <li>Adjusted the palette's top snap and default vertical placement across screen sizes</li>
+      <li>Removed the image preview hover scale effect and allowed hover lift shadows to render unclipped</li>
+      <li>Prewarmed and cached Markdown previews for immediate rendering without blank frames</li>
+      <li>Fine-tuned alignment of the Information header in the preview pane</li>
+      <li>Streamlined search, pagination, and row height caching for smoother typing, undo, and scrolling</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed Stack metadata in the preview Information section not refreshing after changes</li>
+      <li>Fixed the Add to Stack action still appearing when an item is already in the only Stack</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.5.2</span>
+  <p class="date">November 6, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Updated the missing file indicator icon and spacing in the clipboard list</li>
+      <li>Refactored core clipboard storage, state observation, and concurrency handling to reduce overhead and improve stability</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.5.1</span>
+  <p class="date">October 30, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Optimized pasteboard reads so rapid copies are read and processed in the order they arrive, without concurrent reads interfering with each other</li>
+      <li>Improved thumbnail and file icon caching to reduce repeated decoding and placeholder flicker when cache capacity changes or a single image is invalidated</li>
+      <li>Improved OCR language detection and pinyin indexing so new copies can still be saved promptly while background indexing is in progress</li>
+      <li>Moved Markdown classification outside the AppKit renderer to reduce background processing overhead</li>
+      <li>Disabled vertical scroll elasticity in previews, file lists, settings forms, and the settings sidebar for consistent scrolling</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed failed searches clearing the current result page</li>
+      <li>Fixed missing file indicators not being vertically centered with clipboard row titles</li>
+      <li>Fixed invalidating one image clearing thumbnail cache entries for other images</li>
+      <li>Fixed completed thumbnail decodes being discarded when cache capacity was reached</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.5.0</span>
+  <p class="date">October 26, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added a Files content type</li>
+      <li>Support selecting partial text in previews for copying</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Image files are now classified as files, while keeping thumbnails, Quick Look, text recognition, and pinning</li>
+      <li>Missing files now show an indicator in the list, missing image files collapse into compact rows, and multi-file entries can copy the files that are still available</li>
+      <li>Improved file access and permission handling, refreshing previews and text indexes when files change</li>
+      <li>Separated list hover highlighting from selection, so moving the pointer no longer changes the current preview</li>
+      <li>Added icons to action menu items and improved hover feedback for filter buttons</li>
+      <li>Pinned images can be resized by dragging window edges</li>
+      <li>Right-click an image Quick Look preview to open the action menu</li>
+      <li>Updated the app icon</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed image Quick Look not reopening immediately after closing</li>
+      <li>Fixed pinned images potentially shrinking below the minimum size while resizing</li>
+      <li>Fixed multi-file previews overflowing and overlapping the top buttons and bottom info section</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.5</span>
+  <p class="date">October 23, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Removed LLM classification and its API settings in favor of local rule-based text classification</li>
+      <li>Removed the frosted glass visual style, with the palette now using Liquid Glass</li>
+      <li>Click the preview image to open or close Quick Look</li>
+      <li>Move items to another Stack or remove them from their current Stack</li>
+      <li>Unified opening and closing animations for overlay menus</li>
+      <li>Removed the clipboard list edge dissolve and restored native scrolling</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed scrollbars briefly appearing during palette layout</li>
+      <li>Fixed Markdown previews not relaying out after rendering</li>
+      <li>Fixed incorrect image Quick Look placement before preview layout completed</li>
+      <li>Fixed dismissing clicks passing through Quick Look and reopening it</li>
+      <li>Fixed unstable overlay menu dismissal when the pointer remains stationary</li>
+      <li>Fixed clipboard preview container layout issues during scrolling and window resizing</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.4</span>
+  <p class="date">October 20, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Drag the palette, with snapping and guides near the left, right, and top positions</li>
+      <li>Menu rows provide haptic feedback on hover, only as the pointer moves</li>
+      <li>Faster palette opening</li>
+      <li>Reorganized history and image index settings, with system alerts for clear actions</li>
+      <li>Animated transitions when switching filters</li>
+      <li>Gear icon for the Settings menu item</li>
+      <li>Control-Delete shortcut to delete the selected action menu row</li>
+      <li>Tighter clipboard info header and preview height, with a shorter text fade</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed preview scrollbars scrolling the wrong region, with wheel scrolling over the scrollbar working again</li>
+      <li>Fixed stale scrollbar state after switching preview content</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.3</span>
+  <p class="date">October 15, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Embedded JetBrains Mono font for code snippet previews with polished typography</li>
+      <li>Replaced default system scrollers with custom thin scrollbars in previews, and added smooth fading for the metadata section</li>
+      <li>Added Control-Click support to invoke contextual menus on clipboard items</li>
+      <li>Vertically centered single-line clipboard item titles for a cleaner, more balanced list layout</li>
+      <li>Redesigned copy audio feedback with named sound options (Crisp Ping, Double Tap, Low Knock, and Wood Tap)</li>
+      <li>Added a setting to configure whether recopying existing content creates a new entry or bumps the existing one</li>
+      <li>Filtered out copied file objects from Finder to keep text history free of file path clutter</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.2</span>
+  <p class="date">October 13, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added a translucent checkerboard background for pinned images, making transparent PNGs and assets easily distinguishable</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Vertically centered date section headers in the clipboard list for a more balanced layout</li>
+      <li>Refactored core storage and paste transaction handling, streamlining state management and improving responsiveness</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed an issue where dismissing the palette during an image Quick Look could momentarily flash the reset selection</li>
+      <li>Fixed row highlight layer lifecycle and backing-layer restoration during window event dispatching, ensuring robust hover tracking</li>
+      <li>Fixed pointer hover states not resuming properly after closing contextual menus</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.1</span>
+  <p class="date">October 8, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added optional LLM-powered clipboard text classification with custom OpenRouter model support</li>
+      <li>Added preferences to configure image OCR text indexing and trigger manual re-indexing</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Introduced row thumbnail caching and prioritized on-demand decoding for visible images to reduce system resource usage</li>
+      <li>Added subtle trackpad haptic feedback when opening image previews</li>
+      <li>Search queries can now be cancelled mid-flight, with cached pinyin indexes for faster keystroke response</li>
+      <li>Added confirmation dialogs before changing clipboard history retention limits, and retry handling for image cache cleanup</li>
+      <li>Consolidated LLM classification settings into the Clipboard preferences tab</li>
+      <li>Raised the minimum required operating system to macOS 27</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.4.0</span>
+  <p class="date">October 4, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added on-device OCR text search for images, backed by a persistent index without repeated recognition</li>
+      <li>Group clipboard history chronologically (Today, Yesterday, Earlier) with configurable section rules</li>
+      <li>Search matches are now visually highlighted directly inside image previews</li>
+      <li>Added ⇧Enter (Shift-Return) to paste items sequentially while keeping the palette open</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Optimized image decoding pipeline with limited concurrency and full cancellation support for a steadier memory footprint</li>
+      <li>Smooth opacity cross-fade transitions when switching palette views and type filters</li>
+      <li>Image Quick Look now requires a sustained hover to prevent accidental triggers while navigating the list</li>
+      <li>Streamlined keyboard shortcuts by removing Backspace deletion and Spacebar Quick Look to prevent accidental actions</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed an issue where a stationary mouse pointer could inadvertently override keyboard selection</li>
+      <li>Fixed cancelled or stale preview tasks repopulating cleared caches with outdated data</li>
+      <li>Fixed Markdown previews momentarily flashing half-rendered layouts before parsing finishes</li>
+      <li>Eliminated unwanted horizontal bounce elasticity in the clipboard table</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.3.1</span>
+  <p class="date">September 30, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Streamlined deletion undo to retain only the most recent operation, keeping preview updates lean and reliable</li>
+      <li>Enhanced TypeSafe AI classification accuracy and prompt rules</li>
+      <li>Securely stored the TypeSafe API key in local application preferences</li>
+      <li>Added descriptive helper text for the TypeSafe AI toggle in Experiments settings</li>
+      <li>Added third-party open-source license notices in About</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed palette search interrupting input method composition (IME) during Chinese and Japanese typing</li>
+      <li>Fixed unnecessary clipboard cell re-instantiations during non-animated row updates</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.3.0</span>
+  <p class="date">September 28, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Support ⌘Z to undo accidental clipboard item deletions</li>
+      <li>Introduced experimental TypeSafe AI content classification to accurately recognize structured text and data kinds</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Replaced the Settings menu item with a dedicated About pane in the main application menu</li>
+      <li>Adopted a native SwiftUI overlay to render the search bar placeholder</li>
+      <li>Smart preview placement: automatically positions previews on the left or below based on available display space</li>
+      <li>Improved keyboard navigation by deferring follow-scroll until row animations have completely settled</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed the search field losing focus and its blinking cursor caret when contextual menus dismiss</li>
+      <li>Fixed standard keyboard editing shortcuts failing to work in text fields when the app menu bar is hidden</li>
+      <li>Rebuilt the API key field using native secure text fields to resolve keystroke input issues</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.2.4</span>
+  <p class="date">September 26, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added Delete/Backspace shortcut to quickly remove selected items from history</li>
+      <li>Added optional trackpad haptic feedback when navigating list items</li>
+      <li>Added configurable keyboard shortcuts to cycle through content type filters</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Polished palette animations for smoother view transitions</li>
+      <li>Clicking any clipboard item now directly pastes it into the active frontmost application</li>
+      <li>Increased thumbnail preview dimensions within list rows for clearer visual identification</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed an issue where reusing an existing clipboard entry disrupted the chronological history order</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.2.3</span>
+  <p class="date">September 25, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added dedicated palette shortcuts to quickly switch between Clipboard History and Stacks</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Streamlined pinned card controls and relocated the window size reset button to the top-right corner</li>
+      <li>Removed custom card titles and relaunch persistence for a cleaner, distraction-free pinning workflow</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed the app icon rendering an unwanted white border/square background on earlier macOS releases</li>
+      <li>Fixed the Settings window title failing to update dynamically when changing interface language</li>
+      <li>Unified zoom anchor points on pinned cards to eliminate position drift during resizing</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.2.2</span>
+  <p class="date">September 25, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Relocated automatic update check controls into the About pane</li>
+      <li>Refreshed settings sidebar icons with clean, modern Lucide iconography</li>
+      <li>Palette now triggers immediately on key-down, significantly improving first-frame appearance speed</li>
+      <li>Redesigned the application icon in accordance with modern macOS design guidelines</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed sidebar selection highlight styles breaking on newer macOS versions</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.2.1</span>
+  <p class="date">September 24, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Intelligently detect local file paths in clipboard items with a one-click action to reveal them in Finder</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Rebuilt the Settings window with a native macOS split-view layout</li>
+      <li>Pre-calculates layouts before presentation so the palette appears fully formed with zero first-frame flicker</li>
+      <li>Refined title typography and symbol rendering for clipboard entries</li>
+      <li>Made preview text non-selectable to keep focus and navigation crisp</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed an issue where preview text could still be highlighted while context menus were active</li>
+      <li>Resolved missing localizations and naming inconsistencies following the rebrand to Kit</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.2.0</span>
+  <p class="date">September 23, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Introduced Stacks: organize, bookmark, and group frequently used clipboard items into custom collections</li>
+      <li>Support manually creating custom text notes and snippets directly within the palette</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Officially renamed the application to Kit with a refreshed, lightweight brand identity</li>
+      <li>Introduced a modern Liquid Glass translucent window backdrop for the main palette</li>
+      <li>Menu bar icon now features an elegant spinning animation whenever new content is captured</li>
+      <li>Clipboard capture pause state now persists seamlessly across application restarts</li>
+      <li>Streamlined architecture by removing the experimental Past palette and redundant visual style toggles</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.9</span>
+  <p class="date">August 30, 2026</p>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Migrated to native macOS AppIcon asset catalog standards, improving icon rendering fidelity and packaging reliability</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Resolved minor packaging and update distribution edge cases</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.8</span>
+  <p class="date">August 21, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added a content type filter next to the search field to quickly filter by text, rich text, images, and links</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Updated app icon artwork and added a full unit test suite with CI automated testing workflows</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed the type filter displaying categories that do not exist in the current clipboard history</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.7</span>
+  <p class="date">August 18, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added a persistent menu bar status item with spinning animation and optional audio feedback upon copying</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Implemented a Safe Triangle (Menu Aim) hover tracking algorithm, making cursor movement toward action menus seamless and accidental-trigger free</li>
+      <li>Polished interface copy across settings and integrated Lucide icon styling</li>
+      <li>Improved text scaling and scroll position preservation for pinned items</li>
+      <li>Removed legacy auto-spotlight behavior for cleaner, predictable focus control</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed rendering instability and flickering of paste-target application icons</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.6</span>
+  <p class="date">August 17, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Expanded Pin to Screen: plain text snippets and web links can now be pinned as floating desktop cards</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Refined and clarified descriptive text across settings pages</li>
+      <li>Stabilized search field focus management and inline rename interactions in the palette</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed pinned cards zooming beyond display boundaries and clipping outside the screen frame</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.5</span>
+  <p class="date">August 16, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Enhanced pinned cards with custom titles, inline renaming, and edge-hiding capabilities</li>
+      <li>Added customizable window opacity and frosted background blur settings for pinned cards</li>
+      <li>Adopted a standardized text typography scale across pinned cards</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Introduced inline renaming in the palette and clarified search focus transitions</li>
+      <li>Reorganized Preferences into a structured Clipboard pane with native grouped sections</li>
+      <li>Open pinned cards are automatically restored when relaunching the application</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed ⌘W inadvertently closing the Settings window while recording a keyboard shortcut</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.4</span>
+  <p class="date">August 15, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Support pinning Markdown documents and syntax-highlighted code snippets to the screen</li>
+      <li>Added default size preferences and dedicated management shortcuts for pinned image windows</li>
+      <li>Added an "Open with focus" preference to automatically focus the search bar upon invocation</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Enhanced Markdown previews with comprehensive syntax highlighting for fenced code blocks</li>
+      <li>Hardened clipboard I/O pipeline and added cancellation support for in-flight preview generation</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed pinned floating windows failing to hide when switching to fullscreen macOS Spaces</li>
+      <li>Fixed inline code detection misclassifying broader Markdown content</li>
+      <li>Fixed leading whitespace in the search bar causing empty query results</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.3</span>
+  <p class="date">August 12, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added full AST-rendered Markdown previews with native table layouts and syntax-highlighted code blocks</li>
+      <li>Added fully customizable global keyboard shortcuts to invoke the clipboard palette</li>
+      <li>Introduced Pin to Screen: pin clipboard images as floating, borderless desktop overlays</li>
+      <li>Integrated Sparkle 2 framework for secure, seamless background update checking and installation</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Optimized clipboard image capture with intelligent deduplication and data integrity checks</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed Spacebar Quick Look triggering conditions and debounce sensitivity</li>
+      <li>Fixed an issue preventing images copied directly in Finder from pasting correctly</li>
+      <li>Fixed Markdown table header parsing errors on complex multi-column tables</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.2</span>
+  <p class="date">August 6, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added a dedicated About pane in Settings, supporting dismissal via standard ⌘W</li>
+      <li>Added Spacebar Quick Look preview for image items in the clipboard list</li>
+      <li>Enhanced smart URL classification to automatically identify standalone HTTP/HTTPS links</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Refined chronological sorting and added structured date section headers in the history list</li>
+      <li>Migrated text previews to native AppKit views with standard macOS text editing shortcuts</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Fixes</h3>
+    <ul>
+      <li>Fixed the Settings interface failing to refresh immediately when changing languages</li>
+      <li>Fixed stale paste-target application icons appearing in the menu bar popover</li>
+      <li>Fixed Return key failing to paste the selected item after clicking on the list</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.1</span>
+  <p class="date">August 3, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Added Chinese Pinyin full-spelling and initial-letter search with matched character highlighting</li>
+      <li>Support selecting and copying arbitrary text snippets directly within the preview pane</li>
+      <li>Automatic programming language detection and syntax highlighting for copied code snippets</li>
+      <li>Adaptive macOS light/dark appearance support, with controls for system clipboard history</li>
+      <li>Fully localized bilingual interface (English and Simplified Chinese) with in-app language switching</li>
+      <li>Display original source application icons and names alongside clipboard entries</li>
+    </ul>
+  </div>
+  <div class="group">
+    <h3>Improvements</h3>
+    <ul>
+      <li>Durable SQLite persistence for clipboard history, ensuring complete recovery after unexpected quits</li>
+      <li>Moved full-history search to background threads, eliminating typing latency and UI stutters</li>
+      <li>Redesigned Settings into a clean single-column layout adhering to macOS Human Interface Guidelines</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="tag">v0.1.0</span>
+  <p class="date">July 31, 2026</p>
+  <div class="group">
+    <h3>New Features</h3>
+    <ul>
+      <li>Initial release of Kit: complete clipboard history management, global hotkey palette, high-fidelity image thumbnails, launch at login, and accessibility permissions setup</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

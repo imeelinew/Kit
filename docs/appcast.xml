@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Kit Updates</title>
+        <link>https://github.com/imeelinew/Kit</link>
+        <description>Sparkle appcast for Kit</description>
+        <language>en</language>
+        <item>
+            <title>0.7.2</title>
+            <pubDate>Tue, 15 Dec 2026 10:22:28 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>360</sparkle:version>
+            <sparkle:shortVersionString>0.7.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.7.2/Kit-0.7.2.zip" length="5599271" type="application/octet-stream" sparkle:edSignature="OrexPjSkf+4g4HxCDEQRdeaOQypHoQa0FvUeg05oBohjxZs3BQ5UM7yHWepd7C/fOQoKQgIWh/IsI+dvM9Y5DQ=="/>
+        </item>
+        <item>
+            <title>0.7.1</title>
+            <pubDate>Mon, 14 Dec 2026 03:03:03 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>350</sparkle:version>
+            <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.7.1/Kit-0.7.1.zip" length="5533693" type="application/octet-stream" sparkle:edSignature="BkGjlCD7EhDKXrnCcpbdIHCdL/q/YsvrVj9gSR/etNfJnY7KBGoImtMnitjwj/LrFbOjcvYhm+g8RIVa04ZBCw=="/>
+        </item>
+        <item>
+            <title>0.7.0</title>
+            <pubDate>Thu, 10 Dec 2026 08:27:21 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>340</sparkle:version>
+            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.7.0/Kit-0.7.0.zip" length="5508934" type="application/octet-stream" sparkle:edSignature="Sxn0FAyIHESllRLJcp8cWaHuMWRlWPyhWh7c3qrV+Aj+EbjRlZ1Pqfp1N4tVB56TW0PA12Z4WNW04K4rEhYfBw=="/>
+        </item>
+        <item>
+            <title>0.6.0</title>
+            <pubDate>Mon, 07 Dec 2026 09:49:53 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>330</sparkle:version>
+            <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.6.0/Kit-0.6.0.zip" length="5696506" type="application/octet-stream" sparkle:edSignature="HTmHHr2esV9kZwO80biUixRYwMhUJNFCrGp43GhiRSkEMjAyRm5ET7PS6Igf43chZdX+pydwRX2kW+uVurA2CA=="/>
+        </item>
+        <item>
+            <title>0.5.3</title>
+            <pubDate>Fri, 13 Nov 2026 08:04:44 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>320</sparkle:version>
+            <sparkle:shortVersionString>0.5.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.5.3/Kit-0.5.3.zip" length="5555831" type="application/octet-stream" sparkle:edSignature="4ck7l3Py/Lx47qXHRllZD79owQ5AwTcgyB7MSynKms1LJokW/g50fnPp601Srv62kSYmnjiOg/bf3duNZPzaCw=="/>
+        </item>
+        <item>
+            <title>0.5.2</title>
+            <pubDate>Fri, 06 Nov 2026 06:02:43 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>310</sparkle:version>
+            <sparkle:shortVersionString>0.5.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.5.2/Kit-0.5.2.zip" length="5562207" type="application/octet-stream" sparkle:edSignature="0KNy5Z/F/kK686pgsHp26v56Xrluoqevrer3HDMbUsf+CajxUdid4RKjXroOzSNdGbF/Hl/tty1nD39oRjOFDQ=="/>
+        </item>
+        <item>
+            <title>0.5.1</title>
+            <pubDate>Fri, 30 Oct 2026 14:45:42 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>300</sparkle:version>
+            <sparkle:shortVersionString>0.5.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.5.1/Kit-0.5.1.zip" length="5552684" type="application/octet-stream" sparkle:edSignature="ZD0ZQgJpAw4Is4tRTa+HU5OzRmRS5FghiLg4roNSSj6vJhtOz2bgEDDHDIYXO4AqJksATHNpI73WHbPIqOKzAw=="/>
+        </item>
+        <item>
+            <title>0.5.0</title>
+            <pubDate>Mon, 26 Oct 2026 07:01:38 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>260</sparkle:version>
+            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.5.0/Kit-0.5.0.zip" length="5543880" type="application/octet-stream" sparkle:edSignature="3p0g5HDKJB1w5Kzn5ei8vQunp3EV5jv4OpEXxcVA+RUMrS+LHz6W2U9mpFxDVQxf6Z1Ri2zN9sVxsRdz2sHsCw=="/>
+        </item>
+        <item>
+            <title>0.4.5</title>
+            <pubDate>Fri, 23 Oct 2026 08:02:18 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>230</sparkle:version>
+            <sparkle:shortVersionString>0.4.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.4.5/Kit-0.4.5.zip" length="5233137" type="application/octet-stream" sparkle:edSignature="kJedqeFYX5mLCSXlk/s6zcyYGwQWdVIO8ohfJgoMxUETtWIH8HnHlJcmZAglatDqiUgjhl68GCgpmfanTXmnAw=="/>
+        </item>
+        <item>
+            <title>0.4.4</title>
+            <pubDate>Tue, 20 Oct 2026 14:13:32 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>210</sparkle:version>
+            <sparkle:shortVersionString>0.4.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.4.4/Kit-0.4.4.zip" length="5280534" type="application/octet-stream" sparkle:edSignature="pDvHo80P2xbd9ixwXc/TmWBGfBu4NDvb3NnfXuD54FNla5NkxM4Gqn9g6OSyZHW7VcJgO/xzMMlwB5T7iR8XCA=="/>
+        </item>
+        <item>
+            <title>0.4.0</title>
+            <pubDate>Sun, 04 Oct 2026 15:37:26 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>150</sparkle:version>
+            <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.4.0/Kit-0.4.0.zip" length="6234079" type="application/octet-stream" sparkle:edSignature="qhZqi5hnFgXeRk0q+KApDr7qqNXMtFdolfyi28NRDHaKfBRQw2CJsBoNc6UwqVYNGtGrSiKcTVDTeJADbd4IBQ=="/>
+        </item>
+        <item>
+            <title>0.3.1</title>
+            <pubDate>Wed, 30 Sep 2026 04:33:53 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>120</sparkle:version>
+            <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.3.1/Kit-0.3.1.zip" length="6075619" type="application/octet-stream" sparkle:edSignature="AAjkKCYtd+9xTvTjWp30E4UurZ/+7M1ZY01/pNagNGnDAV56x3i2E2uPsfG6TMpw11KtG7Z/FWI+2EkjJ0vgAg=="/>
+        </item>
+        <item>
+            <title>0.3.0</title>
+            <pubDate>Mon, 28 Sep 2026 15:53:29 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>100</sparkle:version>
+            <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.3.0/Kit-0.3.0.zip" length="6065302" type="application/octet-stream" sparkle:edSignature="Y6ekCfPbt60KKvoBQvt9BaNRQ1GHjpHnTW7b/BhCViWEOcL1vdzAQKR4QJqZTA37M+Dx707wLbCX8aQzhU0PDw=="/>
+        </item>
+        <item>
+            <title>0.2.4</title>
+            <pubDate>Sat, 26 Sep 2026 08:56:49 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>80</sparkle:version>
+            <sparkle:shortVersionString>0.2.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.2.4/Kit-0.2.4.zip" length="5982745" type="application/octet-stream" sparkle:edSignature="TD8x+2TlUvjAyBYNX3EwHFCWItgkcsZLzRr8CqnXmhirDIm1v4vtlVccpF/hGbZ9Hm0plvLwxOZjmRvsJOsMBA=="/>
+        </item>
+        <item>
+            <title>0.2.3</title>
+            <pubDate>Fri, 25 Sep 2026 06:28:26 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>70</sparkle:version>
+            <sparkle:shortVersionString>0.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.2.3/Kit-0.2.3.zip" length="5950933" type="application/octet-stream" sparkle:edSignature="Q/Qi+8at2lWYIEbzQYzWohJgNBEAgGe1T3iBkLyv1kGAQ9SGJFb4V9F+DsdkAUBZR2zbVlRfjJq0fZUqu3R5DQ=="/>
+        </item>
+        <item>
+            <title>0.2.2</title>
+            <pubDate>Fri, 25 Sep 2026 03:42:50 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>67</sparkle:version>
+            <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.2.2/Kit-0.2.2.zip" length="6098591" type="application/octet-stream" sparkle:edSignature="BuSugE8DezkUETqAs+KiGFLjH16no+6ZyQ1eL0/X45QDHmXusgclQOnXQYLZdHlJ0G0sndHzdobF0OpS10Q8DA=="/>
+        </item>
+        <item>
+            <title>0.2.1</title>
+            <pubDate>Thu, 24 Sep 2026 12:58:56 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>63</sparkle:version>
+            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.2.1/Kit-0.2.1.zip" length="6032388" type="application/octet-stream" sparkle:edSignature="Zk477hbos901CQWK+WNw2BUisgwBuRSzj7Y0m7Mkj2fNEai2TtS+nl+vKrcEWQri/N0pJjG5hLsTFzWLJeZiDQ=="/>
+        </item>
+        <item>
+            <title>0.2.0</title>
+            <pubDate>Wed, 23 Sep 2026 15:20:59 +0000</pubDate>
+            <link>https://github.com/imeelinew/Kit</link>
+            <sparkle:version>60</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/imeelinew/Kit/releases/download/v0.2.0/Kit-0.2.0.zip" length="6151203" type="application/octet-stream" sparkle:edSignature="/lafcvGZYHTzHKm+qmsJrXhUjKW+oV9dTEiiVCmgg4uBpEv+qqrq+W9abQbkc0/qTJfg55emaXPwDwrPUMmBAg=="/>
+        </item>
+    </channel>
+</rss>
