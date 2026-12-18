@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-size: 14px; line-height: 1.7; }
-main { max-width: 744px; margin: auto; padding: 84px 28px 64px; }
+main { max-width: 744px; margin: auto; padding: 64px 28px calc(min(218px, (100vw - 24px) * 0.194) + 56px); }
 a { color: inherit; text-decoration: none; text-underline-offset: 4px; }
 a:hover { color: #916c24; }
 a:focus-visible { outline: 2px solid #916c24; outline-offset: 5px; }
@@ -26,8 +26,10 @@ h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -.04em; }
 .button.primary:hover { background: #484137; border-color: #484137; }
 .button svg { width: 15px; height: 15px; }
 .meta { display: flex; flex-wrap: wrap; gap: 9px 16px; color: #757575; font-size: 12px; margin-top: 14px; }
-figure { width: 100%; margin: 36px 0 44px; }
-.screenshot { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(0, 0, 0, 0.08); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.07); }
+.hero + section { margin-top: 42px; }
+.shelf-dock { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(1120px, calc(100vw - 24px)); margin: 0; z-index: 20; pointer-events: none; }
+.shelf-dock::before { content: ""; position: fixed; left: 50%; bottom: -12px; transform: translateX(-50%); width: 100vw; height: calc(100% + 44px); background: linear-gradient(to top, rgba(255, 255, 255, 0.94) 45%, rgba(255, 255, 255, 0)); z-index: -1; pointer-events: none; }
+.screenshot { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid rgba(0, 0, 0, 0.08); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.14), 0 4px 14px rgba(0, 0, 0, 0.06); }
 section + section { margin-top: 38px; }
 h2 { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; color: #777; font-size: 12px; font-weight: 400; }
 h2::after { content: ""; height: 1px; flex: 1; background: #ededed; }
@@ -41,11 +43,11 @@ dd { color: #696969; }
 footer { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 48px; padding-top: 22px; border-top: 1px solid #ededed; color: #777; font-size: 12px; }
 footer .copyright { margin-left: auto; }
 @media (max-width: 520px) {
-  main { padding: 42px 22px; }
+  main { padding: 42px 22px 116px; }
   .tagline { font-size: 17px; }
   .features { grid-template-columns: 1fr; gap: 10px; }
   .shortcuts div { grid-template-columns: 130px 1fr; gap: 12px; }
-  figure { margin: 28px 0 34px; }
-  .screenshot { border-radius: 10px; }
+  .shelf-dock { bottom: 8px; width: calc(100vw - 16px); }
+  .screenshot { border-radius: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
